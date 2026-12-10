@@ -343,7 +343,8 @@ dialogs = true
 ## Proxy
 
 To send everything (search, thumbnails, playback, downloads) through an HTTP
-proxy, add this to `config.toml` and restart tubetui:
+proxy, type its address in **Settings → HTTP proxy**, or add this to
+`config.toml`, and restart tubetui:
 
 ```toml
 [network]

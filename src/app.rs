@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::config::{
-    Config, EffectsConfig, Language, PlayerMode, codec_name, language_name, next_codec, next_language, next_quality,
+    Config, EffectsConfig, Language, NetworkConfig, PlayerMode, codec_name, language_name, next_codec, next_language,
+    next_quality,
 };
 use crate::doctor::{Check, Manager};
 use crate::domain::{Download, DownloadState, HistoryEntry, Size, TabId, Video, clock, resume_point};
@@ -216,6 +217,7 @@ pub enum Setting {
     MusicDirs,
     DownloadDir,
     DiscoverTopics,
+    Proxy,
     SystemCheck,
     HideWatched,
     HideShorts,
@@ -226,7 +228,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -253,6 +255,7 @@ impl Setting {
         Self::MusicDirs,
         Self::DownloadDir,
         Self::DiscoverTopics,
+        Self::Proxy,
         Self::SystemCheck,
         Self::HideWatched,
         Self::HideShorts,
@@ -292,6 +295,7 @@ impl Setting {
             Self::MusicDirs => ("Carpetas de música", "Music folders"),
             Self::DownloadDir => ("Carpeta de descargas", "Downloads folder"),
             Self::DiscoverTopics => ("Temas de Descubrir", "Discover topics"),
+            Self::Proxy => ("Proxy HTTP", "HTTP proxy"),
             Self::SystemCheck => ("Revisar el sistema (mpv, yt-dlp…)", "Check the system (mpv, yt-dlp…)"),
             Self::HideWatched => {
                 ("Ocultar los vistos en Inicio (v los muestra)", "Hide watched in Home (v shows them)")
@@ -351,6 +355,8 @@ pub enum Prompt {
     MediaDirs(MediaKind),
     /// Comma-separated topics for "Descubrir".
     Topics,
+    /// The HTTP proxy; empty takes it away.
+    Proxy,
     /// Narrows a list of local files or downloads as I type.
     Filter,
     /// The folder these files go to.
@@ -469,6 +475,16 @@ impl Listing {
                 f(files);
             }
         }
+    }
+}
+
+/// A proxy address as shown on screen: `user:password@host` without the password.
+fn hide_password(proxy: &str) -> String {
+    let Some((login, host)) = proxy.rsplit_once('@') else { return proxy.into() };
+    let Some((scheme, login)) = login.split_once("://") else { return proxy.into() };
+    match login.split_once(':') {
+        Some((user, _)) => format!("{scheme}://{user}:***@{host}"),
+        None => proxy.into(),
     }
 }
 
@@ -1350,6 +1366,10 @@ impl State {
                 [] => self.tr("ninguno", "none").into(),
                 topics => topics.join(", "),
             },
+            Setting::Proxy => match self.config.network.proxy.trim() {
+                "" => self.tr("ninguno", "none").into(),
+                proxy => hide_password(proxy),
+            },
         }
     }
 
@@ -2224,6 +2244,11 @@ impl State {
                 self.start_prompt(Prompt::Topics, current);
                 Vec::new()
             }
+            Setting::Proxy => {
+                let current = self.config.network.proxy.clone();
+                self.start_prompt(Prompt::Proxy, current);
+                Vec::new()
+            }
             Setting::EditFile => vec![Effect::EditConfig],
         }
     }
@@ -2298,7 +2323,7 @@ impl State {
     fn submit(&mut self, prompt: Prompt) -> Vec<Effect> {
         let query = self.query.trim().to_owned();
         if query.is_empty()
-            && !matches!(prompt, Prompt::DownloadDir | Prompt::MediaDirs(_) | Prompt::Topics | Prompt::Filter)
+            && !matches!(prompt, Prompt::DownloadDir | Prompt::MediaDirs(_) | Prompt::Topics | Prompt::Proxy | Prompt::Filter)
         {
             return Vec::new();
         }
@@ -2348,6 +2373,24 @@ impl State {
                 vec![Effect::SaveSetting { table: "media", key, value: SettingValue::List(dirs) }]
             }
             Prompt::Filter => Vec::new(),
+            Prompt::Proxy => {
+                let network = NetworkConfig { proxy: query.clone() };
+                if network.proxy().is_err() {
+                    // The box stays open with what was typed, to fix it.
+                    self.prompt = Some(Prompt::Proxy);
+                    self.status = self
+                        .tr(
+                            "Solo sirven proxies http://, por ejemplo http://127.0.0.1:8080",
+                            "Only http:// proxies work, e.g. http://127.0.0.1:8080",
+                        )
+                        .into();
+                    return Vec::new();
+                }
+                self.config.network = network;
+                self.status =
+                    self.tr("Cerrá y volvé a abrir tubetui para aplicarlo", "Restart tubetui to apply it").into();
+                vec![Effect::SaveSetting { table: "network", key: "proxy", value: SettingValue::Text(query) }]
+            }
             Prompt::Move(files) => {
                 self.status = format!("{} {}…", self.tr("Moviendo", "Moving"), files.len());
                 vec![Effect::MoveFiles { files, dir: query }]
@@ -5373,6 +5416,25 @@ mod tests {
         type_text(&mut s, "~/Descargas");
         assert_eq!(s.update(Action::Enter), [saved("download", "dir", text("~/Descargas"))]);
         assert_eq!(s.config.download.dir, "~/Descargas");
+    }
+
+    #[test]
+    fn the_proxy_is_edited_in_place() {
+        let mut s = state();
+        assert_eq!(s.setting_value(Setting::Proxy), "ninguno");
+        assert!(change(&mut s, Setting::Proxy).is_empty());
+        assert_eq!(s.prompt, Some(Prompt::Proxy));
+        type_text(&mut s, "socks5://host:1080");
+        assert!(s.update(Action::Enter).is_empty(), "not saved");
+        assert_eq!(s.prompt, Some(Prompt::Proxy), "still there to fix it");
+        assert!(s.status.contains("http://"));
+        s.query = "http://ana:secreto@host:8080".into();
+        assert_eq!(s.update(Action::Enter), [saved("network", "proxy", text("http://ana:secreto@host:8080"))]);
+        assert_eq!(s.setting_value(Setting::Proxy), "http://ana:***@host:8080");
+        change(&mut s, Setting::Proxy);
+        s.query.clear();
+        assert_eq!(s.update(Action::Enter), [saved("network", "proxy", text(""))]);
+        assert_eq!(s.setting_value(Setting::Proxy), "ninguno");
     }
 
     #[test]

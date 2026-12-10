@@ -103,6 +103,16 @@ impl Section {
         Self::Salir,
     ];
 
+    /// Position in `Section::ALL`.
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
+    /// The menu entry it lives in; "Salir" is only a key now.
+    pub fn hub(self) -> Option<Hub> {
+        Hub::ALL.into_iter().find(|hub| hub.sections().contains(&self))
+    }
+
     pub fn group(self) -> Group {
         match self {
             Self::MisVideos | Self::MiMusica | Self::Descargas => Group::Local,
@@ -130,6 +140,48 @@ impl Section {
             Self::Configuracion => ("Configuración", "Settings"),
             Self::AcercaDe => ("Acerca de", "About"),
             Self::Salir => ("Salir", "Quit"),
+        };
+        lang.pick(es, en)
+    }
+}
+
+/// The entries of the menu. Each holds one or more sections, shown as
+/// sub-tabs above the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hub {
+    Home,
+    Channels,
+    Search,
+    Library,
+    Local,
+    Settings,
+}
+
+impl Hub {
+    pub const ALL: [Self; 6] =
+        [Self::Home, Self::Channels, Self::Search, Self::Library, Self::Local, Self::Settings];
+
+    /// Its sections, in sub-tab order; the first one is what it opens.
+    pub fn sections(self) -> &'static [Section] {
+        use Section::*;
+        match self {
+            Self::Home => &[Inicio, ParaVos, Descubrir],
+            Self::Channels => &[Suscripciones, Canales, DescubrirCanales],
+            Self::Search => &[BuscarVideos, BuscarCanales],
+            Self::Library => &[VerDespues, Historial, MisListas],
+            Self::Local => &[MisVideos, MiMusica, Descargas],
+            Self::Settings => &[Configuracion, AcercaDe],
+        }
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let (es, en) = match self {
+            Self::Home => ("Inicio", "Home"),
+            Self::Channels => ("Canales", "Channels"),
+            Self::Search => ("Buscar", "Search"),
+            Self::Library => ("Biblioteca", "Library"),
+            Self::Local => ("En tu equipo", "On this computer"),
+            Self::Settings => ("Ajustes", "Settings"),
         };
         lang.pick(es, en)
     }
@@ -510,6 +562,8 @@ pub enum Action {
     Down,
     Enter,
     Back,
+    /// `←` / `→`: the previous or next sub-tab.
+    SubTab(isize),
     /// Search videos from anywhere (`/`, `C-y /`).
     FocusSearch,
     /// Next search scope (Tab in the search box).
@@ -967,6 +1021,8 @@ pub struct State {
     pub focus: Focus,
     /// Selected entry of `Section::ALL`.
     pub menu: usize,
+    /// The section opened last: its sub-tab is the highlighted one.
+    pub opened: Option<Section>,
     pub prompt: Option<Prompt>,
     pub query: String,
     /// Lists on Inicio; the last one is shown.
@@ -1049,6 +1105,7 @@ impl State {
             help: false,
             fullscreen: false,
             menu: 0,
+            opened: None,
             prompt: None,
             query: String::new(),
             stack: Vec::new(),
@@ -1380,6 +1437,7 @@ impl State {
                 };
             }
             Action::ContextMenu { x, y, row } => self.open_context_menu(x, y, row),
+            Action::SubTab(delta) => return self.switch_sub_tab(delta),
             Action::MenuPick(_) => {}
             Action::EndSplash => self.splash = false,
             Action::ToggleFullscreen => {
@@ -1751,11 +1809,16 @@ impl State {
         }
         match self.focus {
             // One step past an end goes round to the other end; jumps stop there.
-            Focus::Menu if delta.abs() == 1 => {
-                let len = Section::ALL.len() as isize;
-                self.menu = (self.menu as isize + delta).rem_euclid(len) as usize;
+            Focus::Menu => {
+                let hub = Section::ALL[self.menu].hub().unwrap_or(Hub::Home);
+                let at = Hub::ALL.iter().position(|h| *h == hub).unwrap_or(0);
+                let next = if delta.abs() == 1 {
+                    (at as isize + delta).rem_euclid(Hub::ALL.len() as isize) as usize
+                } else {
+                    step(at, Hub::ALL.len())
+                };
+                self.menu = self.entry(Hub::ALL[next]).index();
             }
-            Focus::Menu => self.menu = step(self.menu, Section::ALL.len()),
             Focus::List => {
                 if let Some(l) = self.stack.last_mut() {
                     l.selected = step(l.selected, l.items.len());
@@ -1864,7 +1927,46 @@ impl State {
         }
     }
 
+    /// What a menu entry opens: the sub-tab in use if it is one of its own.
+    pub fn entry(&self, hub: Hub) -> Section {
+        self.opened.filter(|s| s.hub() == Some(hub)).unwrap_or(hub.sections()[0])
+    }
+
+    /// The highlighted sub-tab, when the sub-tabs are shown: on Inicio, not
+    /// inside a channel or a playlist.
+    pub fn sub_tab(&self) -> Option<Section> {
+        if self.active != 0 || self.stack.len() > 1 {
+            return None;
+        }
+        let section = match self.prompt {
+            Some(Prompt::Videos { .. }) => Section::BuscarVideos,
+            Some(Prompt::Channels) => Section::BuscarCanales,
+            Some(_) => return None,
+            None => self.opened?,
+        };
+        section.hub().map(|_| section)
+    }
+
+    /// `←` / `→`: the sub-tab beside this one. Without sub-tabs, `←` goes back.
+    fn switch_sub_tab(&mut self, delta: isize) -> Vec<Effect> {
+        // Typing: the arrows switch only an empty search, and never close a box.
+        if self.prompt.is_some() && (self.sub_tab().is_none() || !self.query.is_empty()) {
+            return Vec::new();
+        }
+        let Some((current, hub)) = self.sub_tab().and_then(|s| Some((s, s.hub()?))) else {
+            if delta < 0 {
+                self.back();
+            }
+            return Vec::new();
+        };
+        let sections = hub.sections();
+        let at = sections.iter().position(|s| *s == current).unwrap_or(0);
+        let next = sections[(at as isize + delta).rem_euclid(sections.len() as isize) as usize];
+        self.apply(Action::OpenSection(next.index()))
+    }
+
     fn open_section(&mut self, section: Section) -> Vec<Effect> {
+        self.opened = Some(section);
         let title = section.label(self.lang()).to_owned();
         match section {
             // YouTube's home feed, only my channels; "Descubrir canales" has the rest.
@@ -2201,6 +2303,11 @@ impl State {
             return Vec::new();
         }
         self.prompt = None;
+        match prompt {
+            Prompt::Videos { .. } => self.opened = Some(Section::BuscarVideos),
+            Prompt::Channels => self.opened = Some(Section::BuscarCanales),
+            _ => {}
+        }
         match prompt {
             Prompt::Videos { scope: Scope::All, .. } => {
                 let id = self.request(query.clone(), Filter::None, false, ListKind::Plain);
@@ -3768,9 +3875,42 @@ mod tests {
         s.focus = Focus::Menu;
         s.menu = 0;
         s.update(Action::Up);
-        assert_eq!(s.menu, Section::ALL.len() - 1, "from the top to the bottom");
+        assert_eq!(s.menu, Section::Configuracion.index(), "from the top to the bottom");
         s.update(Action::Down);
         assert_eq!(s.menu, 0, "from the bottom to the top");
+    }
+
+    #[test]
+    fn every_section_but_quit_is_in_one_menu_entry() {
+        for section in Section::ALL {
+            let entries = Hub::ALL.iter().filter(|h| h.sections().contains(&section)).count();
+            assert_eq!(entries, usize::from(section != Section::Salir), "{section:?}");
+        }
+    }
+
+    #[test]
+    fn arrows_walk_the_sub_tabs_and_the_menu_remembers_them() {
+        let mut s = state();
+        s.update(Action::OpenSection(Section::VerDespues.index()));
+        assert_eq!(s.sub_tab(), Some(Section::VerDespues));
+        s.update(Action::SubTab(1));
+        assert_eq!(s.sub_tab(), Some(Section::Historial));
+        s.update(Action::SubTab(-1));
+        s.update(Action::SubTab(-1));
+        assert_eq!(s.sub_tab(), Some(Section::MisListas), "round to the last one");
+        assert_eq!(s.entry(Hub::Library), Section::MisListas);
+        assert_eq!(s.entry(Hub::Local), Section::MisVideos);
+    }
+
+    #[test]
+    fn arrows_switch_only_an_empty_search() {
+        let mut s = state();
+        s.update(Action::OpenSection(Section::BuscarVideos.index()));
+        s.update(Action::SubTab(1));
+        assert_eq!(s.prompt, Some(Prompt::Channels));
+        s.update(Action::Input('x'));
+        s.update(Action::SubTab(-1));
+        assert_eq!((s.prompt.clone(), s.query.as_str()), (Some(Prompt::Channels), "x"));
     }
 
     #[test]

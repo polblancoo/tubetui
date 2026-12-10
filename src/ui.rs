@@ -12,7 +12,7 @@ use ratatui::widgets::{
 };
 
 use crate::app::{
-    Confirm, ContextMenu, Focus, Group, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
+    Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
 use crate::config::{IconSet, Language, donations};
 use crate::doctor::{Manager, Tool};
@@ -259,6 +259,37 @@ pub fn areas(area: Rect, sidebar: bool) -> Areas {
     Areas { sidebar: sidebar.then_some(side), tabs, content, status, hints }
 }
 
+/// [`areas`], with a line taken from the content for the sub-tabs when they show.
+fn layout(state: &State, screen: Rect) -> (Areas, Option<Rect>) {
+    let mut areas = areas(screen, state.sidebar);
+    if state.sub_tab().is_none() {
+        return (areas, None);
+    }
+    let [bar, content] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(areas.content);
+    areas.content = content;
+    (areas, Some(bar))
+}
+
+/// The sub-tabs of the open menu entry: each with its section and its text.
+fn sub_tabs(state: &State) -> Vec<(Section, String)> {
+    let Some(hub) = state.sub_tab().and_then(Section::hub) else { return Vec::new() };
+    hub.sections().iter().map(|s| (*s, format!(" {}{} ", s.label(state.lang()), badge(state, *s)))).collect()
+}
+
+fn draw_sub_tabs(frame: &mut Frame, state: &State, area: Rect) {
+    let mut spans = Vec::new();
+    for (section, text) in sub_tabs(state) {
+        let style = if state.sub_tab() == Some(section) {
+            Style::new().fg(magenta()).bg(highlight()).bold()
+        } else {
+            Style::new().fg(muted())
+        };
+        spans.push(Span::styled(text, style));
+        spans.push(Span::raw(" "));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
 /// What is under the mouse pointer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Spot {
@@ -289,7 +320,18 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
     if state.fullscreen {
         return Some(Spot::Video);
     }
-    let areas = areas(screen, state.sidebar);
+    let (areas, bar) = layout(state, screen);
+    if bar.is_some_and(|bar| bar.contains(at)) {
+        let mut start = areas.content.x;
+        for (section, text) in sub_tabs(state) {
+            let end = start + Span::raw(text.as_str()).width() as u16;
+            if x < end {
+                return (x >= start).then_some(Spot::Section(section.index()));
+            }
+            start = end + 1;
+        }
+        return None;
+    }
     if let Some(side) = areas.sidebar.filter(|a| a.contains(at)) {
         let inner = Block::bordered().inner(side);
         let line = usize::from(y.checked_sub(inner.y)?);
@@ -407,7 +449,10 @@ pub fn draw(frame: &mut Frame, state: &State, view: &View) {
         }
         return;
     }
-    let areas = areas(frame.area(), state.sidebar);
+    let (areas, bar) = layout(state, frame.area());
+    if let Some(bar) = bar {
+        draw_sub_tabs(frame, state, bar);
+    }
     if let Some(side) = areas.sidebar {
         draw_sidebar(frame, state, icons, side);
     }
@@ -725,39 +770,37 @@ fn panel<'a>(title: impl Into<Line<'a>>, color: Color) -> Block<'a> {
     Block::bordered().border_type(border().border_type()).border_style(Style::new().fg(color)).title(title)
 }
 
+/// What a section has waiting, shown after its name.
+fn badge(state: &State, section: Section) -> String {
+    let lang = state.lang();
+    match section {
+        Section::VerDespues if !state.later.is_empty() => format!(" ({})", state.later.len()),
+        Section::Suscripciones if !state.fresh.is_empty() => {
+            format!(" ({} {})", state.fresh.len(), lang.pick("nuevos", "new"))
+        }
+        Section::Descargas if state.downloading() > 0 => format!(" ({} ⬇)", state.downloading()),
+        Section::AcercaDe if state.update.is_some() => " ⬆".into(),
+        _ => String::new(),
+    }
+}
+
+fn hub_icon(icons: &Icons, hub: Hub) -> &'static str {
+    icons.section(match hub {
+        Hub::Library => Section::MisListas,
+        hub => hub.sections()[0],
+    })
+}
+
 /// The menu's lines, each with what a click on it does.
 fn sidebar_items(state: &State, icons: &Icons) -> Vec<(ListItem<'static>, Option<Spot>)> {
     let lang = state.lang();
     let on_inicio = state.active == 0;
     let mut items: Vec<(ListItem, Option<Spot>)> = Vec::new();
-    let mut group = None;
-    for (i, section) in Section::ALL.iter().enumerate() {
-        if group != Some(section.group()) {
-            group = Some(section.group());
-            if i > 0 {
-                items.push((ListItem::new(""), None));
-            }
-            if section.group() != Group::App {
-                items.push((
-                    ListItem::new(Line::from(format!(" {}", section.group().label(lang))).fg(muted()).bold()),
-                    None,
-                ));
-            }
-        }
-        let mut label = section.label(lang).to_owned();
-        if *section == Section::VerDespues && !state.later.is_empty() {
-            label.push_str(&format!(" ({})", state.later.len()));
-        }
-        if *section == Section::Suscripciones && !state.fresh.is_empty() {
-            label.push_str(&format!(" ({} {})", state.fresh.len(), lang.pick("nuevos", "new")));
-        }
-        if *section == Section::Descargas && state.downloading() > 0 {
-            label.push_str(&format!(" ({} ⬇)", state.downloading()));
-        }
-        if *section == Section::AcercaDe && state.update.is_some() {
-            label.push_str(" ⬆");
-        }
-        let selected = i == state.menu;
+    for hub in Hub::ALL {
+        // "Ver después" stays a count in its sub-tab; the menu only says what is new.
+        let waiting: String =
+            hub.sections().iter().filter(|s| **s != Section::VerDespues).map(|s| badge(state, *s)).collect();
+        let selected = Section::ALL[state.menu].hub() == Some(hub);
         let focused = selected && on_inicio && state.focus == Focus::Menu;
         let color = magenta();
         let mut style = Style::new().fg(if selected { color } else { fg() });
@@ -768,10 +811,10 @@ fn sidebar_items(state: &State, icons: &Icons) -> Vec<(ListItem<'static>, Option
         }
         let line = Line::from(vec![
             Span::styled(if focused { "▌" } else { " " }, color),
-            Span::raw(format!("{} ", icons.sections[i])),
-            Span::raw(label),
+            Span::raw(format!("{} ", hub_icon(icons, hub))),
+            Span::raw(format!("{}{waiting}", hub.label(lang))),
         ]);
-        items.push((ListItem::new(line).style(style), Some(Spot::Section(i))));
+        items.push((ListItem::new(line).style(style), Some(Spot::Section(state.entry(hub).index()))));
     }
     if !state.tabs.is_empty() {
         items.push((ListItem::new(""), None));
@@ -858,7 +901,7 @@ pub fn thumbnail_area(state: &State, screen: Rect) -> Option<(String, Rect)> {
         return under_context_menu(state, screen, cells).filter(|c| c.height > 0).map(|c| (video.id.clone(), c));
     }
     let video = state.videos_from_selection(0).first()?;
-    let (_, list) = split_prompt(state, areas(screen, state.sidebar).content);
+    let (_, list) = split_prompt(state, layout(state, screen).0.content);
     let (_, preview) = split_preview(list);
     Some((video.id.clone(), under_context_menu(state, screen, thumbnail_cells(preview?))?))
 }
@@ -2218,10 +2261,16 @@ mod tests {
         let mut s = state();
         s.later = vec![video("x"), video("y")];
         let screen = render(&s);
-        for (section, icon) in Section::ALL.iter().zip(UNICODE.sections) {
-            assert!(screen.contains(&format!("{icon} {}", section.label(Lang::Es))), "{section:?}\n{screen}");
+        for hub in Hub::ALL {
+            let entry = format!("{} {}", hub_icon(&UNICODE, hub), hub.label(Lang::Es));
+            assert!(screen.contains(&entry), "{hub:?}\n{screen}");
         }
-        assert!(screen.contains("Ver después (2)"));
+        assert!(!screen.contains("Salir"), "{screen}");
+        s.update(Action::OpenSection(Section::VerDespues.index()));
+        let screen = render(&s);
+        assert!(screen.contains("Ver después (2)") && screen.contains("Historial"), "{screen}");
+        let s = state();
+        let screen = render(&s);
         assert!(screen.contains("Elegí una sección"));
     }
 
@@ -2357,7 +2406,7 @@ mod tests {
     #[test]
     fn hints_follow_the_context() {
         let mut s = state();
-        assert_eq!(hint_keys(&s), ["↑ ↓", "Enter", "Tab", "/", "Ctrl+y + ?"]);
+        assert_eq!(hint_keys(&s), ["↑ ↓  ← →", "Enter", "Tab", "/", "Ctrl+y + ?"]);
         s.update(Action::Prefix);
         assert!(hint_keys(&s).contains(&"b".to_string()) && hint_keys(&s).contains(&"0-9".to_string()));
         let tab = with_tab();
@@ -2436,11 +2485,13 @@ mod tests {
     }
 
     #[test]
-    fn menu_shows_group_headers() {
-        let screen = render(&state());
-        assert!(screen.contains("YOUTUBE"));
-        assert!(screen.contains("EN TU EQUIPO"));
-        assert!(screen.contains("▷ Mis videos") && screen.contains("♫ Mi música"));
+    fn sub_tabs_can_be_clicked() {
+        let mut s = state();
+        s.update(Action::OpenSection(Section::VerDespues.index()));
+        let screen = render(&s);
+        let (x, y) = find(&screen, "Historial");
+        let spot = spot(&s, None, Rect::new(0, 0, 130, 40), x, y);
+        assert_eq!(spot, Some(Spot::Section(Section::Historial.index())), "{screen}");
     }
 
     #[test]
@@ -2498,7 +2549,7 @@ mod tests {
         s.update(Action::ToggleUiLang);
         s.update(Action::GoTab(0));
         let screen = render(&s);
-        for text in ["Home", "Watch later", "ON THIS COMPUTER", "Settings", "About", "TABS", "every shortcut"] {
+        for text in ["Home", "Library", "On this computer", "Settings", "TABS", "every shortcut"] {
             assert!(screen.contains(text), "{text} missing\n{screen}");
         }
         assert!(!screen.contains("Ver después"), "{screen}");
@@ -2642,8 +2693,8 @@ mod tests {
         let mut s = with_items(Items::Videos(videos));
         let screen = render(&s);
         let spot_at = |s: &State, (x, y): (u16, u16)| spot(s, None, screen_area, x, y);
-        let musica = Section::ALL.iter().position(|x| *x == Section::MiMusica).unwrap();
-        assert_eq!(spot_at(&s, find(&screen, Section::MiMusica.label(Lang::Es))), Some(Spot::Section(musica)));
+        let local = Section::MisVideos.index();
+        assert_eq!(spot_at(&s, find(&screen, Hub::Local.label(Lang::Es))), Some(Spot::Section(local)));
         assert_eq!(spot_at(&s, find(&screen, "title 2  1:00")), Some(Spot::Row(2)));
         assert_eq!(spot_at(&s, (0, 39)), None, "the key hints");
         // Scrolled: the selection is the last visible row.
@@ -2727,7 +2778,7 @@ mod tests {
         s.update(Action::UpdateFound(update));
         assert!(s.status.contains("⬆ tubetui 9.9.9 disponible"), "{}", s.status);
         let screen = render(&s);
-        assert!(screen.contains("Acerca de ⬆"), "{screen}");
+        assert!(screen.contains("Ajustes ⬆"), "{screen}");
         let about = Section::ALL.iter().position(|x| *x == Section::AcercaDe).unwrap();
         s.update(Action::OpenSection(about));
         let screen = render(&s);

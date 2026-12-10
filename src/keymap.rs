@@ -58,7 +58,7 @@ pub const ON_VIDEO: &[(&str, Text)] = &[
 ];
 
 pub const IN_MENU: &[(&str, Text)] = &[
-    ("↑ ↓", Text::new("elegir sección", "choose a section")),
+    ("↑ ↓  ← →", Text::new("elegir sección y solapa", "choose a section and sub-tab")),
     ("Enter", Text::new("abrir", "open")),
     ("Tab", Text::new("ir a la lista", "go to the list")),
     ("/", Text::new("buscar videos", "search videos")),
@@ -212,6 +212,8 @@ fn typing(code: KeyCode) -> Option<Action> {
         KeyCode::Enter => Some(Action::Enter),
         KeyCode::Esc => Some(Action::Back),
         KeyCode::Tab => Some(Action::CycleScope),
+        KeyCode::Left => Some(Action::SubTab(-1)),
+        KeyCode::Right => Some(Action::SubTab(1)),
         _ => None,
     }
 }
@@ -267,7 +269,9 @@ fn lists(code: KeyCode) -> Option<Action> {
         KeyCode::Char('j') | KeyCode::Down => Some(Action::Down),
         KeyCode::Char('k') | KeyCode::Up => Some(Action::Up),
         KeyCode::Enter => Some(Action::Enter),
-        KeyCode::Esc | KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace => Some(Action::Back),
+        KeyCode::Esc | KeyCode::Char('h') | KeyCode::Backspace => Some(Action::Back),
+        KeyCode::Left => Some(Action::SubTab(-1)),
+        KeyCode::Right => Some(Action::SubTab(1)),
         KeyCode::Char('/') => Some(Action::FocusSearch),
         KeyCode::Tab => Some(Action::ToggleFocus),
         _ => None,

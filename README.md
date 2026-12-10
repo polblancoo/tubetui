@@ -28,26 +28,26 @@ an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
 
 | Menu | Sub-tabs |
 |---|---|
-| **Inicio** (Home) | Mis recomendados · Según lo que vi · Descubrir |
-| **Canales** (Channels) | Suscripciones · Mis canales · Descubrir canales |
-| **Buscar** (Search) | Buscar videos · Buscar canales |
-| **Biblioteca** (Library) | Ver después · Historial · Mis listas |
-| **En tu equipo** (On this computer) | Mis videos · Mi música · Descargas |
-| **Ajustes** (Settings) | Configuración · Acerca de |
+| **Home** | My recommendations · From what I watched · Discover |
+| **Channels** | Subscriptions · My channels · Discover channels |
+| **Search** | Search videos · Search channels |
+| **Library** | Watch later · History · My playlists |
+| **On this computer** | My videos · My music · Downloads |
+| **Settings** | Settings · About |
 
 ## What it does
 
 **YouTube**
-- **Mis recomendados** (your home feed, in YouTube's own order, only your
-  channels; `t` switches to everything YouTube recommends, as in the browser), **Descubrir** (this week's most watched videos on your topics,
-  e.g. `rust, nba, jazz`, outside your channels and your history), **Suscripciones** (newest from your
-  channels, live and upcoming first), **Mis canales**, **Descubrir canales**
+- **My recommendations** (your home feed, in YouTube's own order, only your
+  channels; `t` switches to everything YouTube recommends, as in the browser), **Discover** (this week's most watched videos on your topics,
+  e.g. `rust, nba, jazz`, outside your channels and your history), **Subscriptions** (newest from your
+  channels, live and upcoming first), **My channels**, **Discover channels**
   (YouTube's picks from channels you don't follow yet)
-- **Según lo que vi**: what YouTube puts *Up next* to the last 10 videos you
+- **From what I watched**: what YouTube puts *Up next* to the last 10 videos you
   watched, all together and taking turns, without the ones you already saw
-- **Mis listas**: your YouTube playlists, plus *Liked videos* and *Watch
+- **My playlists**: your YouTube playlists, plus *Liked videos* and *Watch
   later*; `Enter` opens one, `x` deletes it from YouTube (after asking)
-- **Historial**: everything you watched, newest first, with the day you
+- **History**: everything you watched, newest first, with the day you
   watched it: in tubetui and, logged in, on YouTube too (the browser, the
   phone), more pages coming as you scroll down (`x` removes one from the list)
 - **Resume where you left off**: closing a video remembers the second; opening
@@ -55,12 +55,12 @@ an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
   ones you barely started) start from the beginning
 - **New videos notice**: every 15 minutes your subscriptions are checked;
   new videos are announced in the status bar, counted in the menu
-  (*Suscripciones (3 nuevos)*), marked NUEVO in the list and, with
+  (*Subscriptions (3 new)*), marked NEW in the list and, with
   `notify-send`, as a desktop notification
 - **Shorts hidden** from every list (a setting turns them back on)
 - **Your favorite channels first**: the channels you watch most (3 videos or
   more in the last 30 days, up to 10) are marked ⭐. Their videos from the last
-  week go first in *Suscripciones* (after live ones), they top *Mis canales*
+  week go first in *Subscriptions* (after live ones), they top *My channels*
   with how many of their videos you watched, and new video notices name them
   first
 - **Search** videos in all of YouTube (about a second, more results load as
@@ -117,9 +117,9 @@ an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
   in the same tab (on by default; Settings turns it off)
 
 **On your computer**
-- **Mis videos** and **Mi música** list the files in the folders you choose
+- **My videos** and **My music** list the files in the folders you choose
   (several per kind); music plays from the chosen song to the end of the list
-- **Descargas**: what you download with `d`, with live progress, speed and
+- **Downloads**: what you download with `d`, with live progress, speed and
   time left, and its size. `x` cancels one (its half-downloaded pieces are
   deleted) or removes a finished one from the list (the file stays), `Enter`
   plays the file. Quitting with downloads running asks
@@ -225,10 +225,10 @@ Global commands use a **`Ctrl+y` prefix** (tmux style): press `Ctrl+y`, then:
 | `b` | show / hide the menu |
 | `m` | go to the menu |
 | `f` | fullscreen |
-| `n` `p` `0-9` | next / previous / numbered tab (`0` = Inicio) |
+| `n` `p` `0-9` | next / previous / numbered tab (`0` = Home) |
 | `x` | close the tab |
 | `/` | search videos |
-| `l` | English / español |
+| `l` | English / Spanish |
 | `?` | every shortcut, explained |
 | `q` | quit |
 
@@ -297,7 +297,7 @@ kitty.
 ## Configuration
 
 `~/.config/tubetui/config.toml` (or the platform equivalent). Every key is
-optional; everything can also be changed from the app (⚙ Configuración).
+optional; everything can also be changed from the app (⚙ Settings).
 
 ```toml
 [session]
@@ -317,7 +317,7 @@ autoplay = true          # play the next Up next video when one ends
 
 [media]
 video_dirs = ["~/Videos"]
-music_dirs = ["~/Música", "/mnt/discos"]
+music_dirs = ["~/Music", "/mnt/drive/music"]
 
 [ui]
 icons = "emoji"          # emoji | nerd | unicode
@@ -328,8 +328,8 @@ splash = true            # the tubetui logo for a moment when it opens (any key 
 check_updates = true     # once a day, tell me about new versions and how to install them here
 hide_shorts = true       # leave Shorts out of every list
 notify_new = true        # check my subscriptions every 15 minutes and tell me about new videos
-favorites_first = true   # my most watched channels first in Suscripciones and Mis canales
-home_all = false         # Mis recomendados: only my channels, or all YouTube recommends (t switches)
+favorites_first = true   # my most watched channels first in Subscriptions and My channels
+home_all = false         # My recommendations: only my channels, or all YouTube recommends (t switches)
 
 [network]
 proxy = ""               # "http://host:port" (or user:pass@host:port) for everything; HTTP only, no SOCKS
@@ -372,7 +372,7 @@ redraw and action is logged with its timing.
 
 ## Support
 
-If tubetui is useful to you, the **About** page (Acerca de) lists donation
+If tubetui is useful to you, the **About** page lists donation
 addresses. They live in [`donate.toml`](donate.toml).
 
 ## Disclaimer

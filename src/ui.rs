@@ -273,16 +273,21 @@ fn layout(state: &State, screen: Rect) -> (Areas, Option<Rect>) {
 /// The sub-tabs of the open menu entry: each with its section and its text.
 fn sub_tabs(state: &State) -> Vec<(Section, String)> {
     let Some(hub) = state.sub_tab().and_then(Section::hub) else { return Vec::new() };
-    hub.sections().iter().map(|s| (*s, format!(" {}{} ", s.label(state.lang()), badge(state, *s)))).collect()
+    let icons = icons(state.config.ui.icons);
+    hub.sections()
+        .iter()
+        .map(|s| (*s, format!(" {} {}{} ", icons.section(*s), s.label(state.lang()), badge(state, *s))))
+        .collect()
 }
 
 fn draw_sub_tabs(frame: &mut Frame, state: &State, area: Rect) {
     let mut spans = Vec::new();
     for (section, text) in sub_tabs(state) {
+        // The open one is a solid button; the others sit on a soft background.
         let style = if state.sub_tab() == Some(section) {
-            Style::new().fg(magenta()).bg(highlight()).bold()
+            Style::new().fg(palette().background.unwrap_or(Color::Black)).bg(magenta()).bold()
         } else {
-            Style::new().fg(muted())
+            Style::new().fg(fg()).bg(highlight())
         };
         spans.push(Span::styled(text, style));
         spans.push(Span::raw(" "));

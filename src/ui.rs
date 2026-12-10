@@ -503,7 +503,8 @@ pub fn draw(frame: &mut Frame, state: &State, view: &View) {
             } else {
                 Paragraph::new(lang.pick("Se reproduce en una ventana de mpv", "Playing in an mpv window")).fg(muted())
             };
-            let mut block = panel(title, blue());
+            let on_related = state.related_shown().is_some_and(|t| t.on_related);
+            let mut block = panel(title, if on_related { muted() } else { blue() });
             if let Some(info) = &view.playing {
                 block = block.title_top(Line::from(playing_label(info, icons, dubbed_wanted(state), tab.voice, lang)).fg(cyan()).right_aligned());
                 if let Some(progress) = progress_line(info, &tab.segments, areas.content.width) {
@@ -560,6 +561,12 @@ fn watch_layout(inner: Rect) -> WatchLayout {
     WatchLayout { thumbnail: Rect { height: rows.min(card.height), ..thumbnail }, details, related, comments }
 }
 
+/// A solid label on the part of the screen the keys act on.
+fn focus_label(text: &str) -> Span<'static> {
+    let style = Style::new().fg(palette().background.unwrap_or(Color::Black)).bg(magenta()).bold();
+    Span::styled(text.to_owned(), style)
+}
+
 /// The video plays in its own window: the tab shows its details and what to watch next.
 fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab: &Tab, inner: Rect) {
     let lang = state.lang();
@@ -593,6 +600,11 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
         when.push(format!("{age} ({date})"));
     }
     let mut lines = vec![Line::from(video.title.as_str()).fg(fg()).bold(), Line::from(""), Line::from(channel)];
+    if state.related_shown().is_some_and(|t| !t.on_related) {
+        let keys = lang.pick("  Tab: ir a los recomendados", "  Tab: go to Up next");
+        let label = lang.pick(" ▶ Estás en el video ", " ▶ You are on the video ");
+        lines[1] = Line::from(vec![focus_label(label), Span::styled(keys, muted())]);
+    }
     for row in [numbers, when] {
         let row: Vec<String> = row.into_iter().filter(|p| !p.is_empty()).collect();
         if !row.is_empty() {
@@ -619,15 +631,21 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
 
     let related = tab.related_videos();
     let focused = tab.on_related && !related.is_empty();
+    let next = lang.pick("A continuación", "Up next");
     let title = match watch {
-        None => format!(" {} ", lang.pick("Buscando videos relacionados…", "Looking for related videos…")),
-        Some(_) if related.is_empty() => format!(" {} ", lang.pick("Sin videos relacionados", "No related videos")),
-        Some(_) if focused => format!(" {} · {} ", lang.pick("A continuación", "Up next"), related.len()),
-        Some(_) => format!(" {} · {} · Tab ", lang.pick("A continuación", "Up next"), related.len()),
+        None => Line::from(format!(" {} ", lang.pick("Buscando videos relacionados…", "Looking for related videos…"))),
+        Some(_) if related.is_empty() => {
+            Line::from(format!(" {} ", lang.pick("Sin videos relacionados", "No related videos")))
+        }
+        Some(_) if focused => Line::from(vec![
+            focus_label(&format!(" ▶ {next} · {} ", related.len())),
+            Span::styled(lang.pick(" Tab: volver al video ", " Tab: back to the video "), muted()),
+        ]),
+        Some(_) => Line::from(format!(" {next} · {} · Tab ", related.len())),
     };
     let highlight = if focused { Style::new().bg(highlight()).add_modifier(Modifier::BOLD) } else { Style::new() };
     let list = List::new(related.iter().map(|v| video_row(state, icons, view, v)))
-        .block(panel(title, if focused { blue() } else { muted() }))
+        .block(panel(title, if focused { magenta() } else { muted() }))
         .highlight_symbol(if focused { "▌" } else { " " })
         .highlight_style(highlight);
     let selected = (!related.is_empty()).then_some(tab.related);
@@ -2773,6 +2791,20 @@ mod tests {
         assert_eq!(hints(&s)[0].1, "ver");
         s.video_window = false;
         assert_eq!(thumbnail_area(&s, screen_area), None, "embedded: the video covers the tab");
+    }
+
+    #[test]
+    fn the_video_tab_says_where_the_keys_go() {
+        let mut s = with_tab();
+        s.video_window = true;
+        let id = s.active_tab().unwrap().id;
+        let watch = crate::youtube::Watch { related: vec![video("next")], ..Default::default() };
+        s.update(Action::Watched(id, Ok(watch)));
+        let screen = render(&s);
+        assert!(screen.contains("Estás en el video") && !screen.contains("volver al video"), "{screen}");
+        s.update(Action::ToggleFocus);
+        let screen = render(&s);
+        assert!(!screen.contains("Estás en el video") && screen.contains("volver al video"), "{screen}");
     }
 
     #[test]

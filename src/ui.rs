@@ -1637,9 +1637,9 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             key("l", "ver después", "watch later"),
             key("c", "canal", "channel"),
             if state.active_tab().is_some_and(|t| t.ended) {
-                key("espacio", "volver a verlo", "play it again")
+                key(lang.pick("espacio", "space"), "volver a verlo", "play it again")
             } else {
-                key("espacio", "pausa", "pause")
+                key(lang.pick("espacio", "space"), "pausa", "pause")
             },
         ]
     } else if state.active_tab().is_some() {

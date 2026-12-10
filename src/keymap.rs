@@ -131,9 +131,21 @@ pub fn rows(table: &[(&str, Text)], lang: Lang) -> Vec<(String, &'static str)> {
     table.iter().map(|(k, d)| (space_key(k, lang), d.get(lang))).collect()
 }
 
-/// The space bar is named in the interface language.
+/// Keys named with words (space bar, mouse) follow the interface language.
+/// The tables write them in Spanish.
 fn space_key(keys: &str, lang: Lang) -> String {
-    if keys == "espacio" { lang.pick("espacio", "space").into() } else { keys.into() }
+    let english = match keys {
+        "espacio" => "space",
+        "espacio m r" => "space m r",
+        "clic" => "click",
+        "doble clic" => "double click",
+        "rueda" => "wheel",
+        "clic video" => "click video",
+        "clic der." => "right click",
+        "clic barra" => "click bar",
+        other => other,
+    };
+    lang.pick(keys, english).into()
 }
 
 /// `Ctrl+y` commands plus the digits, in `lang`.
@@ -341,6 +353,15 @@ mod tests {
         assert_eq!(map(char('0'), PREFIXED), Some(Action::GoTab(0)));
         assert_eq!(map(char('3'), PREFIXED), Some(Action::GoTab(3)));
         assert_eq!(map(char('?'), PREFIXED), Some(Action::ToggleHelp));
+    }
+
+    #[test]
+    fn the_english_help_has_no_spanish_key_names() {
+        for (_, rows) in help(Lang::En) {
+            for (keys, _) in rows {
+                assert!(!["espacio", "clic ", "rueda"].iter().any(|w| keys.contains(w)) && keys != "clic", "{keys}");
+            }
+        }
     }
 
     #[test]

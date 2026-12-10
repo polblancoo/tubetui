@@ -37,6 +37,12 @@ pub fn in_multiplexer(env: impl Fn(&str) -> Option<String>) -> bool {
     MULTIPLEXERS.iter().any(|var| env(var).is_some())
 }
 
+/// Whether mpv can hand frames to the terminal through shared memory. Zellij
+/// rejects that transmission, so the video never shows.
+fn shared_memory(env: impl Fn(&str) -> Option<String>) -> bool {
+    cfg!(unix) && env("ZELLIJ").is_none()
+}
+
 /// `Auto` embeds only in kitty itself, not inside a multiplexer.
 pub fn resolve_mode(mode: PlayerMode, env: impl Fn(&str) -> Option<String>) -> Mode {
     match mode {
@@ -260,7 +266,7 @@ pub fn mpv_args(launch: &Launch, geometry: Option<Geometry>, ipc: &str) -> Vec<S
             // When the CPU falls behind, skip decoding frames too: dropping them
             // only at the output still lets the picture drift from the sound.
             args.extend(["--framedrop=decoder+vo", "--vd-lavc-skiploopfilter=all", "--vd-lavc-fast"].map(String::from));
-            if cfg!(unix) {
+            if shared_memory(|var| std::env::var(var).ok()) {
                 args.push("--vo-kitty-use-shm=yes".into());
             }
             if let Some(g) = geometry {
@@ -1124,6 +1130,12 @@ mod tests {
         ] {
             assert!(args.contains(&expected.to_string()), "missing {expected}: {args:?}");
         }
+    }
+
+    #[test]
+    fn no_shared_memory_inside_zellij() {
+        assert!(!shared_memory(|var| (var == "ZELLIJ").then(|| "0".to_owned())));
+        assert_eq!(shared_memory(|_| None), cfg!(unix));
     }
 
     #[test]

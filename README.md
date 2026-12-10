@@ -143,6 +143,9 @@ Inside tmux or screen images are off unless you force a protocol. To force one
 TUBETUI_GRAPHICS=sixel xterm -ti vt340 -e tubetui
 ```
 
+st with the [kitty graphics patch](https://st.suckless.org/patches/kitty-graphics-protocol/)
+is not detected on its own (it looks like any other st): run `TUBETUI_GRAPHICS=kitty tubetui`.
+
 ## Requirements
 
 - [`mpv`](https://mpv.io) and [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) in `PATH` (on Windows they are

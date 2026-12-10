@@ -15,9 +15,25 @@ Every video opens in its own tab.
 
 ![Search results with the preview panel and the selected video's thumbnail](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/preview.png)
 
-![A YouTube video playing inside tubetui, in kitty, with its voice translated](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/video.png)
+![A YouTube video playing inside tubetui, in kitty](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/video.png)
+
+![A video tab with its details and Up next, which has the focus](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/watch.png)
 
 ![The keyboard shortcuts help, with the video tab's keys](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/help.png)
+
+## The menu
+
+Six entries; each one's pages are **sub-tabs** above the list. `↑` `↓` choose
+an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
+
+| Menu | Sub-tabs |
+|---|---|
+| **Inicio** (Home) | Mis recomendados · Según lo que vi · Descubrir |
+| **Canales** (Channels) | Suscripciones · Mis canales · Descubrir canales |
+| **Buscar** (Search) | Buscar videos · Buscar canales |
+| **Biblioteca** (Library) | Ver después · Historial · Mis listas |
+| **En tu equipo** (On this computer) | Mis videos · Mi música · Descargas |
+| **Ajustes** (Settings) | Configuración · Acerca de |
 
 ## What it does
 
@@ -56,7 +72,7 @@ Every video opens in its own tab.
   on it
 - With the video in its own window, its tab shows the **video's details**
   (thumbnail, subscribers, views, likes, date) and **Up next**: `Tab` moves
-  into it, `Enter` opens one in a new tab. When the video ends, the first
+  into it (the part the keys act on is highlighted), `Enter` opens one in a new tab. When the video ends, the first
   unwatched Up next video plays in the same tab (on by default; Settings
   turns it off). Closing it early keeps the tab with its details and
   Up next; `Enter` plays it again where you left it
@@ -216,13 +232,13 @@ Global commands use a **`Ctrl+y` prefix** (tmux style): press `Ctrl+y`, then:
 | `?` | every shortcut, explained |
 | `q` | quit |
 
-With the mouse: click selects (menu sections and tabs open), double click
+With the mouse: click selects (menu entries, sub-tabs and tabs open), double click
 plays / opens, the wheel scrolls lists and sets the volume over the video,
 a click on the video pauses (double click: fullscreen), a click on the
 progress bar jumps there. A right click opens the options of what is under
 it (each with its key). Hold Shift to select text.
 
-In lists: `↑↓` / `jk`, `Enter`, `Esc` to go back, `Tab` menu ↔ list,
+In lists: `↑↓` / `jk`, `←→` sub-tabs, `Enter`, `Esc` to go back, `Tab` menu ↔ list,
 `l` watch later, `s` subscribe, `g` / `G` like / dislike, `d` download, `c` channel, `a` play as
 audio only. In **History** `x` removes the video; in **Downloads** it cancels
 the download (or forgets a finished one). In **My videos**

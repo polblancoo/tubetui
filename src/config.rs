@@ -22,6 +22,33 @@ pub struct Config {
     pub download: DownloadConfig,
     pub media: MediaConfig,
     pub effects: EffectsConfig,
+    pub network: NetworkConfig,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkConfig {
+    /// HTTP proxy for everything, e.g. `http://user:pass@host:8080`. Empty
+    /// leaves the system's proxy variables as they are. Read when the app starts.
+    pub proxy: String,
+}
+
+/// The variables tubetui, yt-dlp, mpv (lowercase only) and streamlink read.
+pub const PROXY_VARS: [&str; 6] = ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"];
+
+impl NetworkConfig {
+    /// The proxy to use, if one is set. Only `http://`: mpv can't play through
+    /// SOCKS, and would go around it.
+    pub fn proxy(&self) -> Result<Option<&str>, String> {
+        let proxy = self.proxy.trim();
+        if proxy.is_empty() {
+            Ok(None)
+        } else if proxy.strip_prefix("http://").is_some_and(|rest| !rest.is_empty()) {
+            Ok(Some(proxy))
+        } else {
+            Err("config.toml, [network] proxy: only http:// proxies work, e.g. http://127.0.0.1:8080".into())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -448,6 +475,18 @@ pub(crate) fn temp_dir(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_http_proxies_are_accepted() {
+        let with = |proxy: &str| NetworkConfig { proxy: proxy.into() };
+        assert_eq!(with("").proxy(), Ok(None));
+        assert_eq!(with(" http://127.0.0.1:8080 ").proxy(), Ok(Some("http://127.0.0.1:8080")));
+        for bad in ["socks5://127.0.0.1:9050", "127.0.0.1:8080", "http://"] {
+            assert!(with(bad).proxy().is_err(), "{bad}");
+        }
+        let config: Config = toml::from_str("[network]\nproxy = \"http://h:1\"").unwrap();
+        assert_eq!(config.network.proxy(), Ok(Some("http://h:1")));
+    }
 
     #[test]
     fn defaults() {

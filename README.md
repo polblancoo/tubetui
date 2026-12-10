@@ -331,11 +331,28 @@ notify_new = true        # check my subscriptions every 15 minutes and tell me a
 favorites_first = true   # my most watched channels first in Suscripciones and Mis canales
 home_all = false         # Mis recomendados: only my channels, or all YouTube recommends (t switches)
 
+[network]
+proxy = ""               # "http://host:port" (or user:pass@host:port) for everything; HTTP only, no SOCKS
+
 [effects]                # animations
 startup = true
 pages = true
 dialogs = true
 ```
+
+## Proxy
+
+To send everything (search, thumbnails, playback, downloads) through an HTTP
+proxy, add this to `config.toml` and restart tubetui:
+
+```toml
+[network]
+proxy = "http://127.0.0.1:8080"   # or http://user:password@host:port
+```
+
+Only `http://` proxies work: mpv can't play through SOCKS, so tubetui refuses
+to start with one rather than let the video go around it. Left empty, the usual
+`http_proxy` / `https_proxy` environment variables apply.
 
 ## Performance
 

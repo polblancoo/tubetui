@@ -21,7 +21,7 @@ use ratatui::layout::Rect;
 
 use tubetui::anim::Animations;
 use tubetui::app::{Action, Effect, Playback, PlayerCommand, SettingValue, State};
-use tubetui::config::{self, Config};
+use tubetui::config::{self, Config, PROXY_VARS};
 use tubetui::domain::{Live, TabId, Video};
 use tubetui::i18n::Lang;
 use tubetui::media::{self, MediaKind};
@@ -87,6 +87,13 @@ fn main() -> anyhow::Result<()> {
         Some(path) => Config::load(path).inspect_err(|e| wait_on_error(e))?,
         None => Config::default(),
     };
+    let proxy = config.network.proxy().map_err(anyhow::Error::msg).inspect_err(|e| wait_on_error(e))?;
+    if let Some(proxy) = proxy {
+        for var in PROXY_VARS {
+            // SAFETY: no other thread exists yet.
+            unsafe { std::env::set_var(var, proxy) };
+        }
+    }
     // Until a language is chosen, follow the system's.
     config.ui.lang.get_or_insert_with(|| {
         let locale =

@@ -86,8 +86,8 @@ pub fn ask_kitty() -> bool {
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
     let Some(before) = stty(&["-g"]) else { return false };
-    // Reads give up after 0.5 s instead of waiting for ever.
-    if stty(&["raw", "-echo", "min", "0", "time", "5"]).is_none() {
+    // Reads give up after 1 s instead of waiting for ever.
+    if stty(&["raw", "-echo", "min", "0", "time", "10"]).is_none() {
         return false;
     }
     let mut reply = Vec::new();

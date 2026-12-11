@@ -2796,7 +2796,7 @@ impl State {
             if tab.ended {
                 items.push(item("Volver a verlo", "Play it again", "Enter", Action::Enter));
             } else {
-                items.push(item("Pausa / seguir", "Pause / resume", "espacio", Action::TogglePause));
+                items.push(item("Pausa / seguir", "Pause / resume", self.tr("espacio", "space"), Action::TogglePause));
                 if !tab.playback.audio_only {
                     items.push(item("Pantalla completa", "Fullscreen", "f", Action::ToggleFullscreen));
                 }
@@ -2856,7 +2856,7 @@ impl State {
                     MediaKind::Music => item("Escuchar desde acá", "Play from here", "Enter", Action::Enter),
                     MediaKind::Video => item("Ver", "Play", "Enter", Action::Enter),
                 });
-                items.push(item("Marcar / desmarcar", "Mark / unmark", "espacio", Action::ToggleMark));
+                items.push(item("Marcar / desmarcar", "Mark / unmark", self.tr("espacio", "space"), Action::ToggleMark));
                 items.push(item("Mover a otra carpeta", "Move to another folder", "m", Action::MoveFiles));
                 items.push(item("Renombrar", "Rename", "r", Action::Rename));
                 items.push(item("Filtrar la lista", "Filter the list", "/", Action::FocusSearch));

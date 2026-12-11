@@ -219,6 +219,7 @@ pub enum Setting {
     MusicDirs,
     DownloadDir,
     DiscoverTopics,
+    Invidious,
     Proxy,
     SystemCheck,
     HideWatched,
@@ -234,7 +235,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -262,6 +263,7 @@ impl Setting {
         Self::MusicDirs,
         Self::DownloadDir,
         Self::DiscoverTopics,
+        Self::Invidious,
         Self::Proxy,
         Self::SystemCheck,
         Self::HideWatched,
@@ -308,6 +310,7 @@ impl Setting {
             Self::DownloadDir => ("Carpeta de descargas", "Downloads folder"),
             Self::DiscoverTopics => ("Temas de Descubrir", "Discover topics"),
             Self::Proxy => ("Proxy HTTP", "HTTP proxy"),
+            Self::Invidious => ("Buscar a través de Invidious", "Search through Invidious"),
             Self::SystemCheck => ("Revisar el sistema (mpv, yt-dlp…)", "Check the system (mpv, yt-dlp…)"),
             Self::HideWatched => {
                 ("Ocultar los vistos en Inicio (v los muestra)", "Hide watched in Home (v shows them)")
@@ -375,6 +378,8 @@ pub enum Prompt {
     Topics,
     /// The HTTP proxy; empty takes it away.
     Proxy,
+    /// The Invidious instance to search through; empty goes straight to YouTube.
+    Invidious,
     /// Narrows a list of local files or downloads as I type.
     Filter,
     /// The folder these files go to.
@@ -1423,6 +1428,10 @@ impl State {
                 [] => self.tr("ninguno", "none").into(),
                 topics => topics.join(", "),
             },
+            Setting::Invidious => match self.config.search.invidious.as_str() {
+                "" => self.tr("no", "off").into(),
+                instance => instance.into(),
+            },
             Setting::Proxy => match self.config.network.proxy.trim() {
                 "" => self.tr("ninguno", "none").into(),
                 proxy => hide_password(proxy),
@@ -2335,6 +2344,11 @@ impl State {
                 self.start_prompt(Prompt::Topics, current);
                 Vec::new()
             }
+            Setting::Invidious => {
+                let current = self.config.search.invidious.clone();
+                self.start_prompt(Prompt::Invidious, current);
+                Vec::new()
+            }
             Setting::Proxy => {
                 let current = self.config.network.proxy.clone();
                 self.start_prompt(Prompt::Proxy, current);
@@ -2414,7 +2428,7 @@ impl State {
     fn submit(&mut self, prompt: Prompt) -> Vec<Effect> {
         let query = self.query.trim().to_owned();
         if query.is_empty()
-            && !matches!(prompt, Prompt::DownloadDir | Prompt::MediaDirs(_) | Prompt::Topics | Prompt::Proxy | Prompt::Filter)
+            && !matches!(prompt, Prompt::DownloadDir | Prompt::MediaDirs(_) | Prompt::Topics | Prompt::Proxy | Prompt::Invidious | Prompt::Filter)
         {
             return Vec::new();
         }
@@ -2464,6 +2478,20 @@ impl State {
                 vec![Effect::SaveSetting { table: "media", key, value: SettingValue::List(dirs) }]
             }
             Prompt::Filter => Vec::new(),
+            Prompt::Invidious => {
+                if !(query.is_empty() || query.starts_with("https://") || query.starts_with("http://")) {
+                    self.prompt = Some(Prompt::Invidious);
+                    self.status = self
+                        .tr(
+                            "Escribí la dirección completa, por ejemplo https://inv.ejemplo.org",
+                            "Type the whole address, e.g. https://inv.example.org",
+                        )
+                        .into();
+                    return Vec::new();
+                }
+                self.config.search.invidious = query.clone();
+                vec![Effect::SaveSetting { table: "search", key: "invidious", value: SettingValue::Text(query) }]
+            }
             Prompt::Proxy => {
                 let network = NetworkConfig { proxy: query.clone() };
                 if network.proxy().is_err() {
@@ -5165,6 +5193,16 @@ mod tests {
             [saved("ui", "auto_update", SettingValue::Bool(false))],
             "or it would install it again"
         );
+    }
+
+    #[test]
+    fn the_invidious_instance_is_typed_in() {
+        let mut s = state();
+        change(&mut s, Setting::Invidious);
+        type_text(&mut s, "inv.example.org");
+        assert!(s.update(Action::Enter).is_empty(), "not an address");
+        s.query = "https://inv.example.org".into();
+        assert_eq!(s.update(Action::Enter), [saved("search", "invidious", text("https://inv.example.org"))]);
     }
 
     #[test]

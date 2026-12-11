@@ -700,8 +700,10 @@ impl Runtime {
                 });
             }
             Effect::Search { id, query, next } => {
+                let invidious = self.state.config.search.invidious.clone();
                 self.background(move || {
-                    Action::Page(id, youtube::search(&query, next.as_deref()).map_err(|e| e.to_string()))
+                    let found = youtube::search_through(&invidious, &query, next.as_deref());
+                    Action::Page(id, found.map_err(|e| e.to_string()))
                 });
             }
             Effect::CheckSystem => {

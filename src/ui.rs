@@ -85,7 +85,7 @@ pub struct Icons {
     /// In `Section::ALL` order.
     pub sections: [&'static str; 17],
     /// In `Setting::ALL` order.
-    pub settings: [&'static str; 39],
+    pub settings: [&'static str; 40],
     pub logo: &'static str,
     pub tab: &'static str,
     pub live: &'static str,
@@ -118,7 +118,7 @@ const EMOJI: Icons = Icons {
     sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🔎", "📡", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎞", "✨",
-        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
+        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
     ],
     logo: "❯_",
     tab: "🎬",
@@ -159,7 +159,7 @@ const NERD: Icons = Icons {
     settings: [
         "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f135}", "\u{f008}", "\u{f025}",
         "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f04b}", "\u{f0d0}",
-        "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
+        "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f074}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
         "\u{f070}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f019}", "\u{f021}", "\u{f048}", "\u{f044}",
     ],
     logo: "\u{f120}",
@@ -182,7 +182,7 @@ const UNICODE: Icons = Icons {
     sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "⌕", "⌁", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈", "✸", "▷", "♫",
-        "▭", "#", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
+        "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
     ],
     logo: "❯_",
     tab: "▶",
@@ -1017,6 +1017,11 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                     " {} {} ",
                     icons.setting(Setting::DiscoverTopics),
                     lang.pick("Temas de Descubrir, separados por coma", "Discover topics, comma separated")
+                )),
+                Prompt::Invidious => Line::from(format!(
+                    " {} {} ",
+                    icons.setting(Setting::Invidious),
+                    lang.pick("Instancia de Invidious (vacío = YouTube)", "Invidious instance (empty = YouTube)")
                 )),
                 Prompt::Proxy => Line::from(format!(
                     " {} {} ",

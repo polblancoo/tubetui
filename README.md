@@ -353,6 +353,14 @@ The version replaced is kept: **Settings → Go back to the previous version**, 
 `tubetui --rollback`. If a new version fails to start twice, tubetui goes back by
 itself; if it can't even do that, run `tubetui.previous --rollback`.
 
+## Invidious
+
+Video searches can go through an [Invidious](https://docs.invidious.io/instances/)
+instance: **Settings → Search through Invidious**, or `invidious = "https://…"`
+under `[search]`. The instance must have its API enabled (many public ones
+don't); when it fails, tubetui searches YouTube. Playback still comes from
+YouTube.
+
 ## Proxy
 
 To send everything (search, thumbnails, playback, downloads) through an HTTP

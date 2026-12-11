@@ -386,6 +386,10 @@ pub struct SearchConfig {
     pub results: u32,
     /// What "Descubrir" looks for, e.g. `["rust", "nba", "jazz"]`.
     pub topics: Vec<String>,
+    /// An Invidious instance to search videos through, e.g.
+    /// `https://inv.example.org`; empty searches YouTube. If it fails, YouTube
+    /// answers.
+    pub invidious: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -439,7 +443,7 @@ impl Default for UiConfig {
 
 impl Default for SearchConfig {
     fn default() -> Self {
-        Self { results: 60, topics: Vec::new() }
+        Self { results: 60, topics: Vec::new(), invidious: String::new() }
     }
 }
 

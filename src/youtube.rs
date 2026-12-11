@@ -411,6 +411,66 @@ pub fn search(query: &str, next: Option<&str>) -> Result<SearchPage, YoutubeErro
     Ok(parse_search(&reply, unix_now()))
 }
 
+/// How an Invidious page token starts; the page number follows.
+const INVIDIOUS_PAGE: &str = "invidious:";
+
+/// Searches through an Invidious instance when one is set, else (or when it
+/// fails) on YouTube.
+pub fn search_through(instance: &str, query: &str, next: Option<&str>) -> Result<SearchPage, YoutubeError> {
+    let page = next.and_then(|n| n.strip_prefix(INVIDIOUS_PAGE)).and_then(|n| n.parse::<u32>().ok());
+    let instance = instance.trim().trim_end_matches('/');
+    // A token of YouTube's continues on YouTube.
+    if instance.is_empty() || (next.is_some() && page.is_none()) {
+        return search(query, next);
+    }
+    match invidious_search(instance, query, page.unwrap_or(1)) {
+        Ok(found) => Ok(found),
+        Err(_) if next.is_none() => search(query, None),
+        Err(e) => Err(e),
+    }
+}
+
+fn invidious_search(instance: &str, query: &str, page: u32) -> Result<SearchPage, YoutubeError> {
+    let url = format!("{instance}/api/v1/search?type=video&page={page}&q={}", percent_encode(query));
+    let text = agent()
+        .get(&url)
+        .header("User-Agent", concat!("tubetui/", env!("CARGO_PKG_VERSION")))
+        .call()
+        .and_then(|mut reply| reply.body_mut().read_to_string())
+        .map_err(|e| YoutubeError::Http(e.to_string()))?;
+    let videos = parse_invidious(&serde_json::from_str(&text)?)
+        .ok_or_else(|| YoutubeError::Failed("Invidious: unexpected answer".into()))?;
+    let next = (!videos.is_empty()).then(|| format!("{INVIDIOUS_PAGE}{}", page + 1));
+    Ok(SearchPage { videos, next })
+}
+
+/// The videos of Invidious's `/api/v1/search`; `None` if it isn't that.
+fn parse_invidious(reply: &Value) -> Option<Vec<Video>> {
+    let video = |v: &Value| {
+        let id = v["videoId"].as_str()?.to_owned();
+        let channel_id = v["authorId"].as_str().map(str::to_owned);
+        let live = if v["liveNow"].as_bool() == Some(true) {
+            Live::Now
+        } else if v["isUpcoming"].as_bool() == Some(true) {
+            Live::Upcoming
+        } else {
+            Live::No
+        };
+        Some(Video {
+            title: v["title"].as_str()?.to_owned(),
+            channel: v["author"].as_str().unwrap_or_default().to_owned(),
+            channel_url: channel_id.as_ref().map(|c| format!("{ORIGIN}/channel/{c}")),
+            channel_id,
+            duration: v["lengthSeconds"].as_u64().filter(|s| *s > 0).map(|s| s as u32),
+            published: v["published"].as_i64().filter(|t| *t > 0),
+            live,
+            short: false,
+            id,
+        })
+    };
+    Some(reply.as_array()?.iter().filter(|v| v["type"] == "video").filter_map(video).collect())
+}
+
 /// Search filter "Videos" + "This week".
 const THIS_WEEK: &str = "EgQIAxAB";
 
@@ -1446,6 +1506,22 @@ mod tests {
         assert!(!none.iter().any(|a| a.contains("sub") || a.starts_with("es,")), "{none:?}");
         assert_eq!(none.last().unwrap(), "URL");
         assert_eq!(fewer_subtitles(&none), None);
+    }
+
+    #[test]
+    fn reads_invidious_search_results() {
+        let reply = json!([
+            { "type": "video", "videoId": "abc", "title": "T", "author": "A", "authorId": "UCx",
+              "lengthSeconds": 61, "published": 100, "liveNow": false },
+            { "type": "channel", "author": "not a video" },
+            { "type": "video", "videoId": "live", "title": "L", "lengthSeconds": 0, "liveNow": true }
+        ]);
+        let videos = parse_invidious(&reply).unwrap();
+        assert_eq!(videos.len(), 2);
+        assert_eq!((videos[0].id.as_str(), videos[0].duration, videos[0].published), ("abc", Some(61), Some(100)));
+        assert_eq!(videos[0].channel_id.as_deref(), Some("UCx"));
+        assert_eq!((videos[1].live, videos[1].duration), (Live::Now, None));
+        assert_eq!(parse_invidious(&json!({ "error": "API disabled" })), None);
     }
 
     /// Same shape as a real `next` reply (trimmed).

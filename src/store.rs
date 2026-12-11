@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::app::Playback;
 use crate::domain::{Channel, Download, DownloadState, HistoryEntry, Video};
 
 #[derive(Debug, Clone)]
@@ -14,6 +15,8 @@ pub struct Paths {
     pub subs: PathBuf,
     /// `channels.json`: the channels I follow without a YouTube login.
     pub channels: PathBuf,
+    /// `tabs.json`: the tabs left open.
+    pub tabs: PathBuf,
     /// Cookie exports.
     pub cache: PathBuf,
     /// Videos watched in tubetui, one id per line, oldest first.
@@ -35,6 +38,7 @@ impl Paths {
         Self {
             later: data.join("later.json"),
             channels: data.join("channels.json"),
+            tabs: data.join("tabs.json"),
             subs: cache.join("subs.txt"),
             cache: cache.into(),
             watched: data.join("watched.txt"),
@@ -68,6 +72,15 @@ pub fn load_channels(path: &Path) -> Vec<Channel> {
 
 pub fn save_channels(path: &Path, channels: &[Channel]) -> io::Result<()> {
     write_atomic(path, &serde_json::to_string_pretty(channels).map_err(io::Error::other)?)
+}
+
+/// The tabs left open; nothing if the file is missing or can't be read.
+pub fn load_tabs(path: &Path) -> Vec<Playback> {
+    std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+pub fn save_tabs(path: &Path, tabs: &[Playback]) -> io::Result<()> {
+    write_atomic(path, &serde_json::to_string(tabs).map_err(io::Error::other)?)
 }
 
 pub fn load_subs(path: &Path) -> HashSet<String> {

@@ -380,6 +380,9 @@ Without a YouTube login, `s` on a video or a channel subscribes **on this
 computer** (kept in `channels.json`); *Channels* then shows them and their
 newest videos.
 
+The tabs left open come back the next time, stopped: `Enter` plays them from
+where you were (`restore_tabs = false` under `[ui]` turns it off).
+
 ## Updates
 
 When there is a new release, tubetui says so. **Settings → Update now** installs

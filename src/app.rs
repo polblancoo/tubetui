@@ -38,6 +38,8 @@ const UP_NEXT_FROM: usize = 10;
 const FAVORITE_DAYS: i64 = 30;
 const FAVORITE_MIN: usize = 3;
 const FAVORITES_MAX: usize = 10;
+/// "My recommendations" is shown again without asking YouTube for this long.
+const HOME_KEPT_SECONDS: i64 = 60;
 /// Videos of my favorite channels go first in Suscripciones while this recent.
 const FAVORITE_FRESH_DAYS: i64 = 7;
 
@@ -214,6 +216,7 @@ pub enum Setting {
     Voice,
     Autoplay,
     OneVideo,
+    RestoreTabs,
     SyncYoutubeHistory,
     AppLang,
     Icons,
@@ -246,7 +249,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -261,6 +264,7 @@ impl Setting {
         Self::Voice,
         Self::Autoplay,
         Self::OneVideo,
+        Self::RestoreTabs,
         Self::SyncYoutubeHistory,
         Self::AppLang,
         Self::Icons,
@@ -310,6 +314,7 @@ impl Setting {
             Self::Voice => ("Traducir la voz solo a…", "Translate the voice automatically to…"),
             Self::Autoplay => ("Reproducir el siguiente video al terminar", "Autoplay the next video"),
             Self::OneVideo => ("Un solo video a la vez, como un televisor", "One video at a time, like a TV"),
+            Self::RestoreTabs => ("Recuperar las pestañas al abrir", "Restore tabs on startup"),
             Self::Keys => ("Atajos propios (se escriben en config.toml)", "Your own shortcuts (written in config.toml)"),
             Self::SyncYoutubeHistory => {
                 ("Marcar como vistos en YouTube los videos terminados", "Mark finished videos watched on YouTube")
@@ -382,7 +387,7 @@ impl SettingsGroup {
         match self {
             Self::Account => &[Browser, ImportCookies, Refresh, Logout, SyncYoutubeHistory],
             Self::Playback => &[
-                Language, SubLang, Quality, VideoMode, FastPlayback, OneVideo, Autoplay, BackgroundAudio,
+                Language, SubLang, Quality, VideoMode, FastPlayback, OneVideo, RestoreTabs, Autoplay, BackgroundAudio,
                 SponsorBlock, Voice,
             ],
             Self::Lists => &[HideWatched, HideShorts, HideRelated, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious],
@@ -1031,7 +1036,7 @@ pub enum PlayerCommand {
 }
 
 /// What a tab plays.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Playback {
     pub title: String,
     /// Channel or folder.
@@ -1043,6 +1048,7 @@ pub struct Playback {
     /// Music: no video output, `.`/`,` move through the queue.
     pub audio_only: bool,
     /// Second to start at (resuming).
+    #[serde(skip)]
     pub start: Option<u32>,
 }
 
@@ -1109,6 +1115,8 @@ pub struct Tab {
     pub translating: bool,
     /// The automatic translation was already tried (or declined with `T`).
     pub voice_tried: bool,
+    /// Back from the last run, its details not asked for yet.
+    restored: bool,
 }
 
 impl Tab {
@@ -1127,6 +1135,7 @@ impl Tab {
             voice: None,
             translating: false,
             voice_tried: false,
+            restored: false,
         }
     }
 
@@ -1157,6 +1166,8 @@ struct Pending {
     home: bool,
     /// Another page of the channel on screen: it takes that one's place.
     tab: Option<ChannelTab>,
+    /// A playlist is shown whole, even with "Hide Shorts" on.
+    keep_shorts: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1206,6 +1217,8 @@ pub struct State {
     pub subs: HashSet<String>,
     /// The channels followed on this computer, for use without a login.
     pub local_channels: Vec<Channel>,
+    /// The last "My recommendations", and when it arrived.
+    home_cache: Option<(i64, Listing)>,
     /// How I rated the videos I opened or voted on.
     pub ratings: HashMap<String, Rating>,
     /// When each browser profile was last used, by spec.
@@ -1276,6 +1289,7 @@ impl State {
             clock: 0,
             subs: HashSet::new(),
             local_channels: Vec::new(),
+            home_cache: None,
             ratings: HashMap::new(),
             browsers_used: HashMap::new(),
             confirm: None,
@@ -1384,6 +1398,43 @@ impl State {
         action
     }
 
+    /// Opens again the tabs of the last run, stopped: nothing plays or is
+    /// fetched until each one is looked at.
+    pub fn restore_tabs(&mut self, tabs: Vec<Playback>) {
+        if !self.config.ui.restore_tabs {
+            return;
+        }
+        for playback in tabs.into_iter().take(self.config.ui.max_tabs) {
+            let mut tab = Tab::new(TabId(self.next_tab), playback);
+            self.next_tab += 1;
+            tab.ended = true;
+            tab.restored = true;
+            self.tabs.push(tab);
+        }
+    }
+
+    /// What to write down so the open tabs come back.
+    pub fn tabs_to_keep(&self) -> Vec<Playback> {
+        if !self.config.ui.restore_tabs {
+            return Vec::new();
+        }
+        self.tabs.iter().map(|t| Playback { start: None, ..t.playback.clone() }).collect()
+    }
+
+    /// The first look at a restored tab asks for its details.
+    fn wake_tab(&mut self) -> Vec<Effect> {
+        let sponsorblock = self.config.player.sponsorblock;
+        let Some(tab) = self.active_tab_mut().filter(|t| t.restored) else { return Vec::new() };
+        tab.restored = false;
+        let id = tab.id;
+        let Some(video) = tab.playback.video.as_ref().map(|v| v.id.clone()) else { return Vec::new() };
+        let mut effects = vec![Effect::Watch { tab: id, video: video.clone() }];
+        if sponsorblock {
+            effects.push(Effect::Segments { tab: id, video });
+        }
+        effects
+    }
+
     pub fn key_context(&self) -> KeyContext {
         KeyContext {
             prefix: self.prefix,
@@ -1457,6 +1508,10 @@ impl State {
                 "" => self.tr("no (con T a mano)", "no (with T by hand)").into(),
                 code => voice_name(code, lang).into(),
             },
+            Setting::RestoreTabs => {
+                let (es, en) = on_off(self.config.ui.restore_tabs);
+                self.tr(es, en).into()
+            }
             Setting::OneVideo => {
                 let (es, en) = on_off(player.one_video);
                 self.tr(es, en).into()
@@ -1574,7 +1629,8 @@ impl State {
         if let Some(effects) = self.in_context_menu(&action) {
             return effects;
         }
-        let effects = self.apply(action);
+        let mut effects = self.apply(action);
+        effects.extend(self.wake_tab());
         // Fullscreen belongs to a video tab; leaving it ends fullscreen.
         if self.active_tab().is_none() {
             self.fullscreen = false;
@@ -1744,6 +1800,7 @@ impl State {
             Action::CookiesImported(Err(error)) | Action::ConfigReloaded(Err(error)) => self.status = error,
             Action::ConfigReloaded(Ok(config)) => {
                 let session_changed = config.session != self.config.session;
+                self.home_cache = None;
                 self.config = config;
                 self.status = self.tr("Configuración recargada", "Settings reloaded").into();
                 if session_changed {
@@ -1778,6 +1835,7 @@ impl State {
             }
             Action::ToggleHomeAll if self.listing().is_some_and(|l| l.home) => {
                 self.config.ui.home_all = !self.config.ui.home_all;
+                self.home_cache = None;
                 let mut effects = self.open_section(Section::Inicio);
                 self.status = self.home_mode().into();
                 effects.push(Effect::SaveSetting {
@@ -2042,7 +2100,10 @@ impl State {
                 effects.extend(self.command(PlayerCommand::Codec(codec)));
                 return effects;
             }
-            Action::ToggleUiLang => return self.toggle_ui_lang(),
+            Action::ToggleUiLang => {
+                self.home_cache = None;
+                return self.toggle_ui_lang();
+            }
             Action::Quit if self.downloading() > 0 && !matches!(self.confirm, Some(Confirm::Quit(_))) => {
                 self.confirm = Some(Confirm::Quit(self.downloading()));
             }
@@ -2254,6 +2315,15 @@ impl State {
                 self.status = hint.into();
                 Vec::new()
             }
+            Section::Inicio if self.home_is_fresh() => {
+                let Some((_, mut listing)) = self.home_cache.clone() else { return Vec::new() };
+                filter_watched(&mut listing, &self.watched, self.show_watched);
+                self.pending = None;
+                self.loading = None;
+                self.status = format!("{} · {}", listing.title, listing.items.len());
+                self.show(listing);
+                Vec::new()
+            }
             Section::Inicio => {
                 let filter = if self.config.ui.home_all { Filter::None } else { Filter::Mine };
                 let mut effects = self.load_feed(Source::Recommended, title, filter);
@@ -2364,12 +2434,21 @@ impl State {
         vec![Effect::ScanMedia { id, kind }]
     }
 
+    fn home_is_fresh(&self) -> bool {
+        self.home_cache.as_ref().is_some_and(|(at, _)| self.clock - at < HOME_KEPT_SECONDS)
+    }
+
     fn show(&mut self, listing: Listing) {
+        // Leaving "My recommendations": remember where I was in it.
+        if let (Some(home), Some((_, kept))) = (self.stack.first().filter(|l| l.home), &mut self.home_cache) {
+            *kept = home.clone();
+        }
         self.stack = vec![listing];
         self.focus = Focus::List;
     }
 
     fn change_setting(&mut self, setting: Setting) -> Vec<Effect> {
+        self.home_cache = None;
         let save = |table, key, value| vec![Effect::SaveSetting { table, key, value }];
         let player = &mut self.config.player;
         match setting {
@@ -2435,6 +2514,10 @@ impl State {
                     .tr("Se aplica a los próximos videos (hace falta vot-cli)", "Applies to the next videos (needs vot-cli)")
                     .into();
                 save("player", "voice", SettingValue::Text(self.config.player.voice.clone()))
+            }
+            Setting::RestoreTabs => {
+                self.config.ui.restore_tabs = !self.config.ui.restore_tabs;
+                save("ui", "restore_tabs", SettingValue::Bool(self.config.ui.restore_tabs))
             }
             Setting::OneVideo => {
                 player.one_video = !player.one_video;
@@ -2793,7 +2876,7 @@ impl State {
         self.next_request += 1;
         self.status = format!("{} {title}…", self.tr("Cargando", "Loading"));
         self.loading = Some(title.clone());
-        self.pending = Some(Pending { id, title, filter, push, kind, favorites_first: false, home: false, tab: None });
+        self.pending = Some(Pending { id, title, filter, push, kind, favorites_first: false, home: false, tab: None, keep_shorts: false });
         id
     }
 
@@ -2880,7 +2963,8 @@ impl State {
         }
         if let Items::Videos(videos) = &mut items {
             // Not on a channel's Shorts page: they were asked for.
-            if self.config.ui.hide_shorts && pending.tab != Some(ChannelTab::Shorts) {
+            let wanted = pending.keep_shorts || pending.tab == Some(ChannelTab::Shorts);
+            if self.config.ui.hide_shorts && !wanted {
                 videos.retain(|v| !v.short);
             }
             let mine = |v: &Video| v.channel_id.as_ref().is_some_and(|c| self.subs.contains(c));
@@ -2938,6 +3022,7 @@ impl State {
         if listing.home {
             self.status = format!("{} · {}", self.status, self.home_mode());
         }
+        let keep = (listing.home && !listing.items.is_empty()).then(|| listing.clone());
         if let Some(tab) = pending.tab {
             listing.channel_tab = tab;
             if let Some(last) = self.stack.last_mut() {
@@ -2948,6 +3033,9 @@ impl State {
             self.focus = Focus::List;
         } else {
             self.show(listing);
+        }
+        if let Some(listing) = keep {
+            self.home_cache = Some((self.clock, listing));
         }
         Vec::new()
     }
@@ -3026,6 +3114,7 @@ impl State {
     }
 
     fn session_ready(&mut self, subs: Result<HashSet<String>, String>) -> Vec<Effect> {
+        self.home_cache = None;
         match subs {
             Ok(subs) => {
                 self.status = if self.logged_in() {
@@ -3650,7 +3739,11 @@ impl State {
 
     fn open_playlist(&mut self, playlist: crate::domain::Playlist) -> Vec<Effect> {
         let title = playlist.name(self.lang()).to_owned();
-        self.load(Source::Playlist(playlist.id), title, Filter::None, true, ListKind::Plain)
+        let effects = self.load(Source::Playlist(playlist.id), title, Filter::None, true, ListKind::Plain);
+        if let Some(pending) = &mut self.pending {
+            pending.keep_shorts = true;
+        }
+        effects
     }
 
     /// Another page of the channel on screen (Videos, Shorts, Live, Playlists).
@@ -4919,6 +5012,7 @@ mod tests {
         s.update(Action::SessionReady { generation: 0, cookies: None, subs: Ok(subs) });
         assert_eq!(s.listing().unwrap().items, Items::Videos(vec![video("b")]));
         // Only once: still none of mine shows an empty list.
+        s.clock += HOME_KEPT_SECONDS;
         let id = match open(&mut s, Section::Inicio).as_slice() {
             [Effect::Load { id, .. }, ..] => *id,
             other => panic!("{other:?}"),
@@ -5683,6 +5777,51 @@ mod tests {
         ));
         s.update(Action::Select(0));
         assert!(matches!(s.update(Action::Enter).first(), Some(Effect::Open(..))));
+    }
+
+    #[test]
+    fn a_playlist_keeps_its_shorts() {
+        let mut s = state();
+        s.config.ui.hide_shorts = true;
+        let list = crate::domain::Playlist { id: "PLa".into(), title: "shorts".into(), count: None };
+        let id = load_id(&s.open_playlist(list));
+        s.update(Action::Loaded(id, Ok(Items::Videos(vec![Video { short: true, ..video("a") }]))));
+        assert_eq!(s.listing().unwrap().items.len(), 1);
+    }
+
+    #[test]
+    fn my_recommendations_are_kept_for_a_minute() {
+        let mut s = state();
+        s.config.session.browser = "brave".into();
+        s.config.ui.home_all = true;
+        s.clock = 1000;
+        let id = load_id(&open(&mut s, Section::Inicio));
+        s.update(Action::Loaded(id, Ok(Items::Videos(vec![video("a"), video("b")]))));
+        s.update(Action::Down);
+        open(&mut s, Section::VerDespues);
+        s.clock += 59;
+        assert!(open(&mut s, Section::Inicio).is_empty(), "nothing is asked");
+        assert_eq!((s.listing().unwrap().items.len(), s.listing().unwrap().selected), (2, 1));
+        s.clock += 1;
+        assert!(matches!(open(&mut s, Section::Inicio).first(), Some(Effect::Load { .. })));
+    }
+
+    #[test]
+    fn tabs_come_back_stopped_and_load_when_looked_at() {
+        let mut s = with_videos(&["a"]);
+        s.update(Action::Enter);
+        let kept = s.tabs_to_keep();
+        assert_eq!(kept.len(), 1);
+        let mut next = state();
+        next.restore_tabs(kept.clone());
+        assert_eq!((next.tabs.len(), next.active, next.tabs[0].ended), (1, 0, true));
+        let first = next.update(Action::GoTab(1));
+        assert!(matches!(first.first(), Some(Effect::Watch { video, .. }) if video == "a"), "{first:?}");
+        next.update(Action::GoTab(0));
+        assert!(next.update(Action::GoTab(1)).is_empty(), "only once");
+        assert!(matches!(next.update(Action::Enter).as_slice(), [Effect::Open(..)]), "Enter plays it");
+        next.config.ui.restore_tabs = false;
+        assert!(next.tabs_to_keep().is_empty());
     }
 
     #[test]

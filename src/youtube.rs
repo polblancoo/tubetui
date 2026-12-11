@@ -1089,6 +1089,15 @@ fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Whether signed-in requests ask for Spanish (see [`speak`]).
+static SPANISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The language YouTube answers signed-in requests in: the app's, so the
+/// lists it names itself read like the rest of the screen.
+pub fn speak(lang: crate::i18n::Lang) {
+    SPANISH.store(lang == crate::i18n::Lang::Es, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Client for `youtubei/v1`: signed with the session cookies, or anonymous.
 struct InnerTube {
     agent: ureq::Agent,
@@ -1105,7 +1114,8 @@ impl InnerTube {
         let jar = session::parse_cookies(&text);
         session::authorization(&jar, 0).ok_or(YoutubeError::NoSession)?;
         let cookie_header = jar.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
-        Ok(Self { agent: agent(), cookie_header, jar, hl: "es" })
+        let hl = if SPANISH.load(std::sync::atomic::Ordering::Relaxed) { "es" } else { "en" };
+        Ok(Self { agent: agent(), cookie_header, jar, hl })
     }
 
     /// Without login, for public data like searches.

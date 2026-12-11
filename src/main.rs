@@ -111,11 +111,8 @@ fn main() -> anyhow::Result<()> {
         }
     }
     // Until a language is chosen, follow the system's.
-    config.ui.lang.get_or_insert_with(|| {
-        let locale =
-            ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
-        Lang::from_locale(&locale.unwrap_or_default())
-    });
+    config.ui.lang.get_or_insert_with(system_lang);
+    config.follow_language(config_path.as_deref());
     let paths = Paths::system().context("no se encontró la carpeta personal")?;
     let later = load_later(&paths)?;
     let crash_log = paths.cache.join("crash.log");
@@ -318,6 +315,8 @@ struct Runtime {
     cookies: Option<PathBuf>,
     /// The login is still being read: history pages asked meanwhile wait for it.
     session_pending: bool,
+    /// The open tabs as last written to disk.
+    kept_tabs: Vec<tubetui::app::Playback>,
     session_generation: u64,
     history_sync: HistorySync,
     feedback: u64,
@@ -383,6 +382,13 @@ impl Drop for Runtime {
     }
 }
 
+/// The language of the system's locale.
+fn system_lang() -> Lang {
+    let locale =
+        ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
+    Lang::from_locale(&locale.unwrap_or_default())
+}
+
 impl Runtime {
     fn new(config: Config, config_path: Option<PathBuf>, paths: Paths, later: Vec<Video>) -> Self {
         let mut state = State::new(config, later);
@@ -394,6 +400,8 @@ impl Runtime {
         state.refresh_favorites();
         state.splash = state.config.ui.splash;
         state.set_downloads(store::load_downloads(&paths.downloads));
+        state.restore_tabs(store::load_tabs(&paths.tabs));
+        let kept_tabs = state.tabs_to_keep();
         let (tx, rx) = mpsc::channel();
         let runtime = Self {
             config_path,
@@ -404,6 +412,7 @@ impl Runtime {
             rx,
             cookies: None,
             session_pending: true,
+            kept_tabs,
             session_generation: 0,
             history_sync: HistorySync::default(),
             feedback: 0,
@@ -614,6 +623,13 @@ impl Runtime {
             }
             pending.extend(self.rx.try_iter());
             self.state.clock = now();
+            let tabs = self.state.tabs_to_keep();
+            if tabs != self.kept_tabs {
+                // Losing them only means they don't come back.
+                let _ = store::save_tabs(&self.paths.tabs, &tabs);
+                self.kept_tabs = tabs;
+            }
+            youtube::speak(self.state.lang());
             pending.extend(self.segments_to_skip());
             pending.extend(self.voices_to_translate());
             self.poll_subs();
@@ -1477,7 +1493,11 @@ impl Runtime {
         *terminal = ratatui::init();
         set_focus_reports(true);
         let result = match status {
-            Ok(_) => Config::load(&path).map_err(|e| e.to_string()),
+            Ok(_) => Config::load(&path).map_err(|e| e.to_string()).map(|mut config| {
+                config.ui.lang.get_or_insert_with(system_lang);
+                config.follow_language(Some(&path));
+                config
+            }),
             Err(e) => Err(format!("{} {program}: {e}", self.tr("no se pudo abrir", "could not open"))),
         };
         self.send(Action::ConfigReloaded(result));

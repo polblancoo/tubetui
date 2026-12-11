@@ -216,6 +216,8 @@ pub struct UiConfig {
     /// A video's page shows only its details and description, without "Up
     /// next" and the comments.
     pub hide_related: bool,
+    /// The tabs left open come back, stopped, the next time.
+    pub restore_tabs: bool,
     /// While the app is open, tell when my channels publish something new.
     pub notify_new: bool,
     /// The channels I watch most go first in Suscripciones and Mis canales.
@@ -443,6 +445,7 @@ impl Default for UiConfig {
             hide_watched: true,
             hide_shorts: true,
             hide_related: false,
+            restore_tabs: true,
             notify_new: true,
             home_all: false,
             favorites_first: true,
@@ -479,6 +482,18 @@ impl Config {
             Err(source) => return Err(ConfigError::Read { path: path.into(), source }),
         };
         Self::from_toml(&text).map_err(|source| ConfigError::Parse { path: path.into(), source })
+    }
+
+    /// Until a subtitles and dubbing language is written in the file at
+    /// `path`, it is the app's.
+    pub fn follow_language(&mut self, path: Option<&Path>) {
+        let text = path.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        let chosen = text
+            .parse::<toml_edit::DocumentMut>()
+            .is_ok_and(|doc| doc.get("player").and_then(|p| p.get("sub_lang")).is_some());
+        if !chosen {
+            self.player.sub_lang = self.ui.lang.unwrap_or_default().as_str().into();
+        }
     }
 
     /// `~/.config/tubetui/config.toml` on Linux, the platform equivalent elsewhere.
@@ -529,6 +544,21 @@ mod tests {
         assert_eq!(regional_subtitles(&tracks(&["es", "es-ES", "es-419", "es-en"]), "es"), Some(3));
         assert_eq!(regional_subtitles(&tracks(&["en", "es-MX"]), "es"), Some(2));
         assert_eq!(regional_subtitles(&tracks(&["es", "es-en", "es-de-DE", "pt-BR"]), "es"), None);
+    }
+
+    #[test]
+    fn subtitles_follow_the_app_language_until_one_is_picked() {
+        let mut config = Config::default();
+        config.ui.lang = Some(crate::i18n::Lang::En);
+        config.follow_language(None);
+        assert_eq!(config.player.sub_lang, "en");
+        let path = std::env::temp_dir().join(format!("tubetui-sublang-{}.toml", std::process::id()));
+        std::fs::write(&path, "[player]\nsub_lang = \"pt\"\n").unwrap();
+        let mut config = Config::load(&path).unwrap();
+        config.ui.lang = Some(crate::i18n::Lang::En);
+        config.follow_language(Some(&path));
+        assert_eq!(config.player.sub_lang, "pt");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

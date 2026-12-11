@@ -47,6 +47,8 @@ pub enum Source {
     MyPlaylists,
     /// A playlist's videos, by playlist id.
     Playlist(String),
+    /// A single video, by video id.
+    Video(String),
     Search(String),
     ChannelSearch(String),
     /// A channel's videos, by channel URL.
@@ -129,6 +131,7 @@ impl Source {
             Self::MyChannels => format!("{ORIGIN}/feed/channels"),
             Self::MyPlaylists => String::new(), // read by `my_playlists`, not yt-dlp
             Self::Playlist(id) => format!("{ORIGIN}/playlist?list={id}"),
+            Self::Video(id) => format!("{ORIGIN}/watch?v={id}"),
             Self::Search(query) => format!("ytsearch{limit}:{query}"),
             // `sp=EgIQAg==` is the website's "channels only" filter.
             Self::ChannelSearch(query) => {
@@ -197,7 +200,11 @@ impl Items {
 pub fn fetch_args(source: &Source, limit: u32, cookies: Option<&Path>) -> Vec<String> {
     let mut args: Vec<String> =
         ["--flat-playlist", "--dump-single-json", "--no-warnings", "--ignore-errors"].map(String::from).into();
-    args.extend(["-I".into(), format!("1:{limit}")]);
+    if matches!(source, Source::Video(_)) {
+        args.push("--no-playlist".into());
+    } else {
+        args.extend(["-I".into(), format!("1:{limit}")]);
+    }
     if !source.lists_channels() {
         // Dates like "hace 3 días" without opening every video.
         for extractor in ["youtubetab", "youtube"] {
@@ -265,7 +272,10 @@ pub fn fetch(source: &Source, limit: u32, cookies: Option<&Path>) -> Result<Item
         }
         (_, result) => result?,
     };
-    if let Source::ChannelTab { tab: ChannelTab::Playlists, .. } = source {
+    if matches!(source, Source::Video(_)) {
+        let entry: VideoEntry = serde_json::from_str(&json)?;
+        Ok(Items::Videos(video_from_entry(entry).into_iter().collect()))
+    } else if let Source::ChannelTab { tab: ChannelTab::Playlists, .. } = source {
         Ok(Items::Playlists(parse_playlist_entries(&json)?))
     } else if source.lists_channels() {
         Ok(Items::Channels(parse_channels(&json)?))
@@ -1314,6 +1324,35 @@ pub fn is_video_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
+/// Recognizes YouTube video links, including links copied without a scheme.
+pub fn video_id_from_link(link: &str) -> Option<&str> {
+    if link.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let link = link.strip_prefix("https://").or_else(|| link.strip_prefix("http://")).unwrap_or(link);
+    let (host, address) = link.split_once('/')?;
+    let address = address.split('#').next()?;
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let path = path.trim_end_matches('/');
+    let id = if host.eq_ignore_ascii_case("youtu.be") {
+        path
+    } else if ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]
+        .iter()
+        .any(|domain| host.eq_ignore_ascii_case(domain))
+    {
+        match path {
+            "watch" => query.split('&').filter_map(|field| field.split_once('=')).find(|(key, _)| *key == "v")?.1,
+            _ => match path.split_once('/')? {
+                ("shorts" | "live" | "embed", id) => id,
+                _ => return None,
+            },
+        }
+    } else {
+        return None;
+    };
+    is_video_id(id).then_some(id)
+}
+
 /// Attempts to mark a completed video. A successful exit only confirms that
 /// yt-dlp finished. Tracking failures may be nonfatal and history can be paused.
 pub fn mark_watched(cookies: &Path, id: &str, permit: &session::WritePermit) -> std::io::Result<()> {
@@ -1423,28 +1462,25 @@ struct ChannelEntry {
 /// (private or deleted videos) are skipped.
 pub fn parse_videos(json: &str) -> Result<Vec<Video>, serde_json::Error> {
     let playlist: FlatList<VideoEntry> = serde_json::from_str(json)?;
-    Ok(playlist
-        .entries
-        .into_iter()
-        .flatten()
-        .filter_map(|e| {
-            Some(Video {
-                title: e.title?,
-                channel: e.channel.or(e.uploader).unwrap_or_default(),
-                channel_id: e.channel_id,
-                channel_url: e.channel_url.or(e.uploader_url),
-                duration: e.duration.map(|d| d.round() as u32),
-                published: e.timestamp,
-                live: match e.live_status.as_deref() {
-                    Some("is_live") => Live::Now,
-                    Some("is_upcoming") => Live::Upcoming,
-                    _ => Live::No,
-                },
-                short: e.url.as_deref().is_some_and(|url| url.contains("/shorts/")),
-                id: e.id,
-            })
-        })
-        .collect())
+    Ok(playlist.entries.into_iter().flatten().filter_map(video_from_entry).collect())
+}
+
+fn video_from_entry(e: VideoEntry) -> Option<Video> {
+    Some(Video {
+        title: e.title?,
+        channel: e.channel.or(e.uploader).unwrap_or_default(),
+        channel_id: e.channel_id,
+        channel_url: e.channel_url.or(e.uploader_url),
+        duration: e.duration.map(|d| d.round() as u32),
+        published: e.timestamp,
+        live: match e.live_status.as_deref() {
+            Some("is_live") => Live::Now,
+            Some("is_upcoming") => Live::Upcoming,
+            _ => Live::No,
+        },
+        short: e.url.as_deref().is_some_and(|url| url.contains("/shorts/")),
+        id: e.id,
+    })
 }
 
 /// A channel description without its blank lines and padding; none if empty.
@@ -1699,6 +1735,27 @@ mod tests {
     }
 
     const SEARCH: &str = include_str!("../tests/fixtures/search.json");
+
+    #[test]
+    fn recognizes_youtube_video_links() {
+        for link in [
+            "https://www.youtube.com/watch?list=PL123&v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ?si=abc",
+            "m.youtube.com/shorts/dQw4w9WgXcQ#fragment",
+            "https://youtube.com/live/dQw4w9WgXcQ",
+            "https://youtube.com/embed/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(video_id_from_link(link), Some("dQw4w9WgXcQ"), "{link}");
+        }
+        for query in [
+            "lofi music",
+            "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com/watch?v=bad",
+            "https://youtube.com/playlist?list=PL123",
+        ] {
+            assert_eq!(video_id_from_link(query), None, "{query}");
+        }
+    }
 
     #[test]
     fn parses_real_search_output() {

@@ -13,8 +13,8 @@ use anyhow::Context;
 use clap::Parser;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
-    self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event, MouseButton,
-    MouseEventKind,
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
+    EnableMouseCapture, Event, MouseButton, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
@@ -122,7 +122,7 @@ fn main() -> anyhow::Result<()> {
     tubetui::windowicon::set();
     tubetui::tray::start(runtime.tx.clone(), runtime.state.config.ui.lang.unwrap_or_default());
     let mut terminal = ratatui::init();
-    set_focus_reports(true);
+    set_terminal_reports(true);
     let running = exe.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(10));
@@ -141,7 +141,7 @@ fn main() -> anyhow::Result<()> {
     drop(runtime);
     player::clear_images();
     set_mouse(false);
-    set_focus_reports(false);
+    set_terminal_reports(false);
     ratatui::restore();
     HistorySync::finish(history_job, &write_epoch, result.is_ok());
     if let Err(e) = &result {
@@ -158,7 +158,7 @@ fn log_panics(path: PathBuf) {
         append(&path, &format!("panic: {info}\n{}", std::backtrace::Backtrace::force_capture()));
         // Otherwise the shell keeps getting mouse and focus codes.
         set_mouse(false);
-        set_focus_reports(false);
+        set_terminal_reports(false);
         previous(info);
     }));
 }
@@ -592,7 +592,7 @@ impl Runtime {
             let wait = if self.animations.running() { FRAME } else { Duration::from_millis(100) };
             if event::poll(wait).context("reading terminal events")? {
                 let event = event::read()?;
-                if matches!(event, Event::Key(_) | Event::Mouse(_)) {
+                if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_)) {
                     self.feedback += 1;
                 }
                 match event {
@@ -600,6 +600,7 @@ impl Runtime {
                         dbg(|| format!("key {:?} {:?}", key.code, key.kind));
                         pending.extend(self.state.press(key))
                     }
+                    Event::Paste(text) => pending.push(Action::Paste(text)),
                     // Another program in front: an overlay would float over it.
                     Event::FocusLost if self.mode() == Mode::Overlay && !player::overlay_has_focus() => {
                         self.away = true;
@@ -1507,12 +1508,12 @@ impl Runtime {
         let mut words = editor.split_whitespace();
         let program = words.next().unwrap_or("nano");
         set_mouse(false);
-        set_focus_reports(false);
+        set_terminal_reports(false);
         self.mouse_on = false;
         ratatui::restore();
         let status = std::process::Command::new(program).args(words).arg(&path).status();
         *terminal = ratatui::init();
-        set_focus_reports(true);
+        set_terminal_reports(true);
         let result = match status {
             Ok(_) => Config::load(&path).map_err(|e| e.to_string()).map(|mut config| {
                 config.ui.lang.get_or_insert_with(system_lang);
@@ -1649,10 +1650,14 @@ fn set_mouse(on: bool) {
     let _ = if on { execute!(out, EnableMouseCapture) } else { execute!(out, DisableMouseCapture) };
 }
 
-/// Whether the terminal tells us when it gains or loses the focus.
-fn set_focus_reports(on: bool) {
+/// Enables focus and paste events while the app owns the terminal.
+fn set_terminal_reports(on: bool) {
     let mut out = std::io::stdout();
-    let _ = if on { execute!(out, EnableFocusChange) } else { execute!(out, DisableFocusChange) };
+    let _ = if on {
+        execute!(out, EnableFocusChange, EnableBracketedPaste)
+    } else {
+        execute!(out, DisableFocusChange, DisableBracketedPaste)
+    };
 }
 
 fn on_path(program: &str) -> bool {

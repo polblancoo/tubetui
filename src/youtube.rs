@@ -107,8 +107,10 @@ pub enum Items {
     /// Browser profiles to log in with (`--cookies-from-browser` specs).
     Profiles(Vec<String>),
     Playlists(Vec<Playlist>),
-    /// The settings screen; rows come from `app::Setting::ALL`.
+    /// The pages of the settings (`app::SettingsGroup::ALL`).
     Settings,
+    /// The rows of one of those pages.
+    SettingsGroup(crate::app::SettingsGroup),
     /// The "About" page.
     About,
     /// What the system has and lacks (mpv, yt-dlp…).
@@ -126,7 +128,8 @@ impl Items {
             Self::Channels(c) => c.len(),
             Self::Profiles(p) => p.len(),
             Self::Playlists(p) => p.len(),
-            Self::Settings => crate::app::Setting::ALL.len(),
+            Self::Settings => crate::app::SettingsGroup::ALL.len(),
+            Self::SettingsGroup(group) => group.settings().len(),
             Self::About | Self::System => 0,
             Self::Files(files, _) => files.len(),
             Self::Downloads(downloads) => downloads.len(),

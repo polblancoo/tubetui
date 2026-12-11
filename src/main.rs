@@ -31,7 +31,7 @@ use tubetui::relocate;
 use tubetui::store::{self, Paths};
 use tubetui::thumbs::{Graphics, Thumbnails};
 use tubetui::youtube::{self, Items};
-use tubetui::{keymap, mouse, session, ui};
+use tubetui::{mouse, session, ui};
 
 const SUBS_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 /// While the window is being resized the video stays hidden; it is placed
@@ -577,7 +577,7 @@ impl Runtime {
                 match event {
                     Event::Key(key) => {
                         dbg(|| format!("key {:?} {:?}", key.code, key.kind));
-                        pending.extend(keymap::map(key, self.state.key_context()))
+                        pending.extend(self.state.press(key))
                     }
                     // Another program in front: an overlay would float over it.
                     Event::FocusLost if self.mode() == Mode::Overlay && !player::overlay_has_focus() => {

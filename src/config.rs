@@ -23,6 +23,9 @@ pub struct Config {
     pub media: MediaConfig,
     pub effects: EffectsConfig,
     pub network: NetworkConfig,
+    /// My own shortcuts: `action = "key"`, e.g. `close_tab = "x"` (see
+    /// `keymap::NAMED`).
+    pub keys: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -107,6 +110,8 @@ pub struct PlayerConfig {
     /// Ask YouTube for the streams directly instead of through yt-dlp, which
     /// is slower; yt-dlp still plays whatever this can't. Experimental.
     pub fast: bool,
+    /// Playing a video closes the one before it.
+    pub one_video: bool,
     /// Record naturally completed videos in YouTube history.
     pub sync_youtube_history: bool,
 }
@@ -415,6 +420,7 @@ impl Default for PlayerConfig {
             voice: String::new(),
             autoplay: true,
             fast: false,
+            one_video: false,
             sync_youtube_history: false,
         }
     }

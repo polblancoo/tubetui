@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use crate::config::{
     Config, EffectsConfig, LANGUAGES, Language, NetworkConfig, PlayerMode, codec_name, language_name, next_codec,
     next_quality,
@@ -205,6 +206,7 @@ pub enum Setting {
     SponsorBlock,
     Voice,
     Autoplay,
+    OneVideo,
     SyncYoutubeHistory,
     AppLang,
     Icons,
@@ -212,6 +214,7 @@ pub enum Setting {
     Border,
     Thumbnails,
     Mouse,
+    Keys,
     Splash,
     FxStartup,
     FxPages,
@@ -236,7 +239,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 43] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -250,6 +253,7 @@ impl Setting {
         Self::SponsorBlock,
         Self::Voice,
         Self::Autoplay,
+        Self::OneVideo,
         Self::SyncYoutubeHistory,
         Self::AppLang,
         Self::Icons,
@@ -257,6 +261,7 @@ impl Setting {
         Self::Border,
         Self::Thumbnails,
         Self::Mouse,
+        Self::Keys,
         Self::Splash,
         Self::FxStartup,
         Self::FxPages,
@@ -297,6 +302,8 @@ impl Setting {
             Self::SponsorBlock => ("Saltar patrocinios (SponsorBlock)", "Skip sponsors (SponsorBlock)"),
             Self::Voice => ("Traducir la voz solo a…", "Translate the voice automatically to…"),
             Self::Autoplay => ("Reproducir el siguiente video al terminar", "Autoplay the next video"),
+            Self::OneVideo => ("Un solo video a la vez, como un televisor", "One video at a time, like a TV"),
+            Self::Keys => ("Atajos propios (se escriben en config.toml)", "Your own shortcuts (written in config.toml)"),
             Self::SyncYoutubeHistory => {
                 ("Marcar como vistos en YouTube los videos terminados", "Mark finished videos watched on YouTube")
             }
@@ -333,6 +340,49 @@ impl Setting {
             Self::EditFile => ("Editar config.toml", "Edit config.toml"),
         };
         lang.pick(es, en)
+    }
+}
+
+/// The pages the settings are split into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsGroup {
+    Account,
+    Playback,
+    Lists,
+    Look,
+    Files,
+    App,
+}
+
+impl SettingsGroup {
+    pub const ALL: [Self; 6] = [Self::Account, Self::Playback, Self::Lists, Self::Look, Self::Files, Self::App];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let (es, en) = match self {
+            Self::Account => ("Cuenta de YouTube", "YouTube account"),
+            Self::Playback => ("Reproducción", "Playback"),
+            Self::Lists => ("Listas y búsqueda", "Lists and search"),
+            Self::Look => ("Apariencia y teclado", "Look and keyboard"),
+            Self::Files => ("Carpetas y red", "Folders and network"),
+            Self::App => ("Actualizaciones y sistema", "Updates and system"),
+        };
+        lang.pick(es, en)
+    }
+
+    /// Its rows, in the order shown. Every setting is in exactly one group.
+    pub fn settings(self) -> &'static [Setting] {
+        use Setting::*;
+        match self {
+            Self::Account => &[Browser, ImportCookies, Refresh, Logout, SyncYoutubeHistory],
+            Self::Playback => &[
+                Language, SubLang, Quality, VideoMode, FastPlayback, OneVideo, Autoplay, BackgroundAudio,
+                SponsorBlock, Voice,
+            ],
+            Self::Lists => &[HideWatched, HideShorts, HideRelated, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious],
+            Self::Look => &[AppLang, Theme, Icons, Border, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
+            Self::Files => &[VideoDirs, MusicDirs, DownloadDir, Proxy],
+            Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
+        }
     }
 }
 
@@ -1296,6 +1346,18 @@ impl State {
         self.stack.last_mut().expect("a list")
     }
 
+    /// What a key press does, my own shortcuts first. Whatever it is, it uses
+    /// up a pending `Ctrl+y`.
+    pub fn press(&mut self, key: KeyEvent) -> Option<Action> {
+        let context = self.key_context();
+        let own = crate::keymap::custom(key, &self.config.keys, context);
+        let action = own.or_else(|| crate::keymap::map(key, context));
+        if key.kind != KeyEventKind::Release {
+            self.prefix = false;
+        }
+        action
+    }
+
     pub fn key_context(&self) -> KeyContext {
         KeyContext {
             prefix: self.prefix,
@@ -1368,6 +1430,14 @@ impl State {
             Setting::Voice => match player.voice.as_str() {
                 "" => self.tr("no (con T a mano)", "no (with T by hand)").into(),
                 code => voice_name(code, lang).into(),
+            },
+            Setting::OneVideo => {
+                let (es, en) = on_off(player.one_video);
+                self.tr(es, en).into()
+            }
+            Setting::Keys => match self.config.keys.len() {
+                0 => self.tr("ninguno", "none").into(),
+                n => n.to_string(),
             },
             Setting::Autoplay => {
                 let (es, en) = on_off(player.autoplay);
@@ -1468,7 +1538,13 @@ impl State {
     }
 
     pub fn update(&mut self, action: Action) -> Vec<Effect> {
-        self.prefix = matches!(action, Action::Prefix);
+        // Only the user ends a `Ctrl+y` (see `press`): things finishing in the
+        // background come through here too.
+        match action {
+            Action::Prefix => self.prefix = true,
+            Action::CancelPrefix => self.prefix = false,
+            _ => {}
+        }
         if let Some(effects) = self.in_context_menu(&action) {
             return effects;
         }
@@ -2058,7 +2134,14 @@ impl State {
                 }
                 _ => Vec::new(),
             },
-            Items::Settings => match Setting::ALL.get(selected) {
+            Items::Settings => {
+                if let Some(group) = SettingsGroup::ALL.get(selected) {
+                    let title = group.label(self.lang()).to_owned();
+                    self.stack.push(Listing::new(title, Items::SettingsGroup(*group), ListKind::Settings));
+                }
+                Vec::new()
+            }
+            Items::SettingsGroup(group) => match group.settings().get(selected) {
                 Some(setting) => self.change_setting(*setting),
                 None => Vec::new(),
             },
@@ -2281,6 +2364,20 @@ impl State {
                     .tr("Se aplica a los próximos videos (hace falta vot-cli)", "Applies to the next videos (needs vot-cli)")
                     .into();
                 save("player", "voice", SettingValue::Text(self.config.player.voice.clone()))
+            }
+            Setting::OneVideo => {
+                player.one_video = !player.one_video;
+                self.status = self.tr("Se aplica al próximo video", "Applies to the next video").into();
+                save("player", "one_video", SettingValue::Bool(self.config.player.one_video))
+            }
+            Setting::Keys => {
+                self.status = self
+                    .tr(
+                        "Agregá una sección [keys], por ejemplo: close_tab = \"x\"  (la lista está en el README)",
+                        "Add a [keys] section, e.g. close_tab = \"x\"  (the list is in the README)",
+                    )
+                    .into();
+                vec![Effect::EditConfig]
             }
             Setting::Autoplay => {
                 player.autoplay = !player.autoplay;
@@ -3031,7 +3128,8 @@ impl State {
             Items::Profiles(profiles) if profiles.get(selected).is_some() => {
                 items.push(item("Usar esta sesión", "Use this login", "Enter", Action::Enter));
             }
-            Items::Settings => items.push(item("Cambiar", "Change", "Enter", Action::Enter)),
+            Items::Settings => items.push(item("Abrir", "Open", "Enter", Action::Enter)),
+            Items::SettingsGroup(_) => items.push(item("Cambiar", "Change", "Enter", Action::Enter)),
             _ => {}
         }
         if self.stack.len() > 1 {
@@ -3417,6 +3515,14 @@ impl State {
             self.active = i + 1;
             return Vec::new();
         }
+        // Like a TV: the new video takes the place of whatever was playing.
+        let mut closed = Vec::new();
+        if self.config.player.one_video {
+            for id in self.tabs.iter().map(|t| t.id).collect::<Vec<_>>() {
+                self.remove_tab(id);
+                closed.push(Effect::Close(id));
+            }
+        }
         if self.tabs.len() >= self.config.ui.max_tabs {
             let (max, close) = (
                 self.tr("Máximo de", "At most"),
@@ -3437,7 +3543,8 @@ impl State {
         }
         self.tabs.push(Tab::new(id, playback.clone()));
         self.active = self.tabs.len();
-        let mut effects = vec![Effect::Open(id, playback.clone())];
+        let mut effects = closed;
+        effects.push(Effect::Open(id, playback.clone()));
         // Details fetched ahead while the selection rested on the video.
         let prefetched = playback.video.as_ref().and_then(|v| self.prefetched.take_if(|p| p.video == v.id));
         let has_prefetch = prefetched.is_some();
@@ -4018,6 +4125,7 @@ pub fn language_label(language: Language, lang: Lang) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
     use super::*;
     use crate::config::{IconSet, UiConfig};
     use crate::domain::{channel, video};
@@ -4076,7 +4184,11 @@ mod tests {
     /// Opens Configuración and activates `setting`.
     fn change(s: &mut State, setting: Setting) -> Vec<Effect> {
         open(s, Section::Configuracion);
-        s.stack[0].selected = Setting::ALL.iter().position(|x| *x == setting).unwrap();
+        let group = SettingsGroup::ALL.iter().position(|g| g.settings().contains(&setting)).unwrap();
+        s.stack[0].selected = group;
+        s.update(Action::Enter);
+        let row = SettingsGroup::ALL[group].settings().iter().position(|x| *x == setting).unwrap();
+        s.stack[1].selected = row;
         s.update(Action::Enter)
     }
 
@@ -4454,7 +4566,8 @@ mod tests {
         let mut s = state();
         s.update(Action::Prefix);
         assert!(s.prefix);
-        s.update(Action::ToggleSidebar);
+        let action = s.press(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE)).unwrap();
+        s.update(action);
         assert!(!s.prefix);
         assert!(!s.sidebar);
     }
@@ -5219,7 +5332,7 @@ mod tests {
         let mut s = state();
         assert!(open(&mut s, Section::Configuracion).is_empty());
         assert_eq!(s.listing().unwrap().kind, ListKind::Settings);
-        assert_eq!(s.listing().unwrap().items.len(), Setting::ALL.len());
+        assert_eq!(s.listing().unwrap().items.len(), SettingsGroup::ALL.len());
         assert_eq!(s.setting_value(Setting::Quality), "720p");
         assert_eq!(s.setting_value(Setting::DownloadDir), "~/Videos");
         assert_eq!(s.setting_value(Setting::Browser), "sin sesión");
@@ -5309,6 +5422,36 @@ mod tests {
         assert!(s.update(Action::Enter).is_empty(), "not an address");
         s.query = "https://inv.example.org".into();
         assert_eq!(s.update(Action::Enter), [saved("search", "invidious", text("https://inv.example.org"))]);
+    }
+
+    #[test]
+    fn background_news_does_not_cancel_ctrl_y() {
+        let key = |c, m| KeyEvent::new(KeyCode::Char(c), m);
+        let mut s = state();
+        let prefix = s.press(key('y', KeyModifiers::CONTROL)).unwrap();
+        s.update(prefix);
+        s.update(Action::Status("a download moved on".into()));
+        assert_eq!(s.press(key('q', KeyModifiers::NONE)), Some(Action::Quit));
+        assert!(!s.key_context().prefix, "used up");
+    }
+
+    #[test]
+    fn every_setting_is_in_one_group() {
+        let grouped: Vec<Setting> = SettingsGroup::ALL.iter().flat_map(|g| g.settings().iter().copied()).collect();
+        assert_eq!(grouped.len(), Setting::ALL.len());
+        assert!(Setting::ALL.iter().all(|s| grouped.contains(s)));
+    }
+
+    #[test]
+    fn one_video_at_a_time_replaces_what_was_playing() {
+        let mut s = with_videos(&["a", "b"]);
+        s.config.player.one_video = true;
+        let a = play(&mut s, 0);
+        s.update(Action::GoTab(0));
+        s.update(Action::Select(1));
+        let effects = s.update(Action::Enter);
+        assert!(matches!(effects.as_slice(), [Effect::Close(old), Effect::Open(..), ..] if *old == a), "{effects:?}");
+        assert_eq!(s.tabs.len(), 1);
     }
 
     #[test]
@@ -5847,7 +5990,7 @@ mod tests {
         let mut s = state();
         let id = load_id(&change(&mut s, Setting::Browser));
         s.update(Action::Loaded(id, Ok(Items::Profiles(vec!["brave:Default".into(), String::new()]))));
-        assert_eq!(s.stack.len(), 2);
+        assert_eq!(s.stack.len(), 3, "settings, account, profiles");
         assert_eq!(
             s.update(Action::Enter),
             [

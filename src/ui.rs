@@ -11,6 +11,7 @@ use ratatui::widgets::{
     Block, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Tabs,
 };
 
+use crate::app::SettingsGroup;
 use crate::app::{
     Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
@@ -117,7 +118,7 @@ impl Icons {
 const EMOJI: Icons = Icons {
     sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🔎", "📡", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
-        "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎞", "✨",
+        "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
     ],
     logo: "❯_",
@@ -158,7 +159,7 @@ const NERD: Icons = Icons {
     ],
     settings: [
         "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f135}", "\u{f008}", "\u{f025}",
-        "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f1da}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f04b}", "\u{f0d0}",
+        "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f26c}", "\u{f1da}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f11c}", "\u{f04b}", "\u{f0d0}",
         "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f074}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
         "\u{f070}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f019}", "\u{f021}", "\u{f048}", "\u{f044}",
     ],
@@ -181,7 +182,7 @@ const NERD: Icons = Icons {
 const UNICODE: Icons = Icons {
     sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "⌕", "⌁", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
-        "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈", "✸", "▷", "♫",
+        "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
     ],
     logo: "❯_",
@@ -1148,7 +1149,9 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
     }
     let title = match &state.loading {
         Some(loading) => format!(" {} ", loading_text(loading, view.loading.unwrap_or_default(), state.lang())),
-        None if listing.items == Items::Settings => format!(" {} ", breadcrumb.join(" › ")),
+        None if matches!(listing.items, Items::Settings | Items::SettingsGroup(_)) => {
+            format!(" {} ", breadcrumb.join(" › "))
+        }
         None => match &listing.items {
             Items::Videos(videos) if listing.all.is_some() => {
                 let hidden = listing.all.as_ref().map_or(0, Vec::len) - videos.len();
@@ -1187,8 +1190,9 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         }
         Items::Profiles(profiles) => profiles.iter().map(|p| profile_row(state, icons, p)).collect(),
         Items::Playlists(playlists) => playlists.iter().map(|p| playlist_row(icons, p, state.lang())).collect(),
-        Items::Settings => {
-            Setting::ALL.iter().enumerate().map(|(i, s)| setting_row(state, icons.settings[i], *s)).collect()
+        Items::Settings => SettingsGroup::ALL.iter().map(|g| group_row(state, icons, *g)).collect(),
+        Items::SettingsGroup(group) => {
+            group.settings().iter().map(|s| setting_row(state, icons.setting(*s), *s)).collect()
         }
         Items::Files(files, kind) => {
             let folder_width = files.iter().map(|f| Span::raw(f.folder.as_str()).width()).max().unwrap_or(0).min(28);
@@ -1582,6 +1586,25 @@ fn readable_name(name: &str, width: usize) -> String {
     let tail = keep - head;
     let (start, end): (String, String) = (chars[..head].iter().collect(), chars[chars.len() - tail..].iter().collect());
     format!("{}…{}", start.trim_end(), end.trim_start())
+}
+
+/// A page of the settings: its name and what is inside.
+fn group_row(state: &State, icons: &Icons, group: SettingsGroup) -> ListItem<'static> {
+    let lang = state.lang();
+    let icon = icons.setting(match group {
+        SettingsGroup::Account => Setting::Browser,
+        SettingsGroup::Playback => Setting::VideoMode,
+        SettingsGroup::Lists => Setting::HideWatched,
+        SettingsGroup::Look => Setting::Theme,
+        SettingsGroup::Files => Setting::DownloadDir,
+        SettingsGroup::App => Setting::CheckUpdates,
+    });
+    let inside: Vec<&str> = group.settings().iter().take(3).map(|s| s.label(lang)).collect();
+    ListItem::new(Line::from(vec![
+        Span::raw(format!(" {icon} ")),
+        Span::styled(pad_cells(group.label(lang), 28), Style::new().fg(fg()).bold()),
+        Span::styled(format!("{} …", inside.join(" · ")), muted()),
+    ]))
 }
 
 fn setting_row(state: &State, icon: &str, setting: Setting) -> ListItem<'static> {
@@ -2396,14 +2419,22 @@ mod tests {
 
     #[test]
     fn settings_screen_shows_labels_and_values() {
-        let screen = render_at(&open_settings(), &VIEW, 130, Setting::ALL.len() as u16 + 8);
-        for setting in Setting::ALL {
-            let label = setting.label(Lang::Es);
-            assert!(screen.contains(label), "{setting:?}\n{screen}");
+        let mut screens = String::new();
+        for (i, group) in SettingsGroup::ALL.iter().enumerate() {
+            let mut s = open_settings();
+            assert!(render(&s).contains(group.label(Lang::Es)));
+            s.stack[0].selected = i;
+            s.update(Action::Enter);
+            let screen = render_at(&s, &VIEW, 130, 30);
+            for setting in group.settings() {
+                let label = setting.label(Lang::Es);
+                assert!(screen.contains(label), "{setting:?}\n{screen}");
+            }
+            screens.push_str(&screen);
         }
-        assert!(screen.contains("720p"));
-        assert!(screen.contains("~/Videos"));
-        assert!(screen.contains("original + subtítulos"));
+        assert!(screens.contains("720p"));
+        assert!(screens.contains("~/Videos"));
+        assert!(screens.contains("original + subtítulos"));
     }
 
     #[test]
@@ -2423,7 +2454,9 @@ mod tests {
     #[test]
     fn cookies_prompt_explains_how_to_export() {
         let mut s = open_settings();
-        s.stack[0].selected = Setting::ALL.iter().position(|x| *x == Setting::ImportCookies).unwrap();
+        s.update(Action::Enter); // the account page comes first
+        let account = SettingsGroup::Account.settings();
+        s.stack[1].selected = account.iter().position(|x| *x == Setting::ImportCookies).unwrap();
         s.update(Action::Enter);
         let screen = render(&s);
         assert!(screen.contains("Ruta del cookies.txt"));

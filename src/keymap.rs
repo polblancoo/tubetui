@@ -3,6 +3,8 @@
 //! whatever has focus, so the video tab can use space and arrows freely.
 //! The help screen is generated from the same tables.
 
+use std::collections::BTreeMap;
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::Action;
@@ -150,6 +152,79 @@ pub fn prefix_rows(lang: Lang) -> Vec<(String, &'static str)> {
     commands
 }
 
+/// What can be given a key of its own in `[keys]`.
+pub const NAMED: &[(&str, Action)] = &[
+    ("menu_key", Action::Prefix),
+    ("sidebar", Action::ToggleSidebar),
+    ("go_to_menu", Action::FocusMenu),
+    ("fullscreen", Action::ToggleFullscreen),
+    ("next_tab", Action::NextTab),
+    ("previous_tab", Action::PrevTab),
+    ("close_tab", Action::CloseTab),
+    ("search", Action::FocusSearch),
+    ("help", Action::ToggleHelp),
+    ("quit", Action::Quit),
+    ("pause", Action::TogglePause),
+    ("mute", Action::ToggleMute),
+    ("subtitles", Action::CycleSubtitles),
+    ("language_menu", Action::LanguageMenu),
+    ("options_menu", Action::OptionsMenu),
+    ("quality", Action::CycleQuality),
+    ("watch_later", Action::ToggleLater),
+    ("subscribe", Action::ToggleSubscription),
+    ("download", Action::Download),
+    ("sound_only", Action::Listen),
+    ("channel", Action::OpenChannel),
+];
+
+/// `"x"`, `"X"`, `"ctrl+n"`, `"alt+q"`, `"f5"`, `"space"`, `"tab"`…
+pub fn parse_key(text: &str) -> Option<(KeyCode, KeyModifiers)> {
+    let mut modifiers = KeyModifiers::NONE;
+    let mut rest = text.trim();
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        if lower.starts_with("ctrl+") {
+            modifiers |= KeyModifiers::CONTROL;
+            rest = &rest[5..];
+        } else if lower.starts_with("alt+") {
+            modifiers |= KeyModifiers::ALT;
+            rest = &rest[4..];
+        } else {
+            break;
+        }
+    }
+    let mut chars = rest.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        return Some((KeyCode::Char(c), modifiers));
+    }
+    let code = match rest.to_ascii_lowercase().as_str() {
+        "space" => KeyCode::Char(' '),
+        "tab" => KeyCode::Tab,
+        "enter" => KeyCode::Enter,
+        "backspace" => KeyCode::Backspace,
+        "delete" => KeyCode::Delete,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "pageup" => KeyCode::PageUp,
+        "pagedown" => KeyCode::PageDown,
+        f => KeyCode::F(f.strip_prefix('f')?.parse().ok().filter(|n| (1..=12).contains(n))?),
+    };
+    Some((code, modifiers))
+}
+
+/// What one of my own shortcuts does, if `key` is one. They don't apply while
+/// typing or while a question or menu is open.
+pub fn custom(key: KeyEvent, keys: &BTreeMap<String, String>, ctx: KeyContext) -> Option<Action> {
+    let busy = ctx.splash || ctx.help || ctx.confirm || ctx.context_menu || ctx.typing || ctx.prefix;
+    if busy || key.kind == KeyEventKind::Release {
+        return None;
+    }
+    let wanted = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    let (name, _) = (keys.iter())
+        .find(|(_, text)| parse_key(text) == Some((key.code, key.modifiers & wanted)))?;
+    NAMED.iter().find(|(n, _)| n == name).map(|(_, action)| action.clone())
+}
+
 pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
     if key.kind == KeyEventKind::Release {
         return None;
@@ -165,7 +240,7 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
         return Some(Action::ToggleHelp);
     }
     if ctx.confirm {
-        return Some(Action::Confirm(matches!(key.code, KeyCode::Char('s' | 'S' | 'y' | 'Y'))));
+        return Some(Action::Confirm(!ctrl && matches!(key.code, KeyCode::Char('s' | 'S' | 'y' | 'Y'))));
     }
     if ctx.context_menu {
         // Like the yes/no question: any other key closes it.
@@ -176,11 +251,12 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
             _ => Action::Back,
         });
     }
-    if ctrl {
-        return (key.code == KeyCode::Char('y')).then_some(Action::Prefix);
-    }
+    // Also with Ctrl still held down: `Ctrl+y Ctrl+q` is the same as `Ctrl+y q`.
     if ctx.prefix {
         return Some(prefixed(key.code));
+    }
+    if ctrl {
+        return (key.code == KeyCode::Char('y')).then_some(Action::Prefix);
     }
     if ctx.typing {
         return typing(key.code);
@@ -303,6 +379,36 @@ pub fn help(lang: Lang) -> Vec<(&'static str, Vec<(String, &'static str)>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_menu_key_works_with_ctrl_held_or_not() {
+        let waiting = KeyContext { prefix: true, ..LISTS };
+        for (key, action, _) in PREFIX {
+            assert_eq!(map(char(*key), waiting), Some(action.clone()), "{key}");
+            assert_eq!(map(ctrl(*key), waiting), Some(action.clone()), "ctrl+{key}");
+        }
+    }
+
+    #[test]
+    fn ctrl_y_does_not_answer_yes() {
+        let asking = KeyContext { confirm: true, ..LISTS };
+        assert_eq!(map(ctrl('y'), asking), Some(Action::Confirm(false)));
+        assert_eq!(map(char('y'), asking), Some(Action::Confirm(true)));
+    }
+
+    #[test]
+    fn my_own_shortcuts_come_first_but_not_while_typing() {
+        let keys: BTreeMap<String, String> =
+            [("close_tab".into(), "x".into()), ("quit".into(), "ctrl+q".into())].into();
+        assert_eq!(custom(char('x'), &keys, LISTS), Some(Action::CloseTab));
+        assert_eq!(custom(ctrl('q'), &keys, LISTS), Some(Action::Quit));
+        assert_eq!(custom(char('q'), &keys, LISTS), None, "without ctrl it is another key");
+        assert_eq!(custom(char('x'), &keys, KeyContext { typing: true, ..LISTS }), None);
+        assert_eq!(parse_key("F5"), Some((KeyCode::F(5), KeyModifiers::NONE)));
+        assert_eq!(parse_key("space"), Some((KeyCode::Char(' '), KeyModifiers::NONE)));
+        assert_eq!(parse_key("ctrl+"), None);
+        assert_eq!(parse_key("nope"), None);
+    }
     use ratatui::crossterm::event::KeyEventState;
 
     fn key(code: KeyCode) -> KeyEvent {

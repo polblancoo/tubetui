@@ -317,6 +317,7 @@ background_audio = true  # keep listening while browsing
 sponsorblock = true      # skip sponsors, self promotion and "subscribe!" reminders
 voice = ""               # "ru" | "en": translate videos in other languages by itself (needs vot-cli)
 autoplay = true          # play the next Up next video when one ends
+one_video = false        # playing a video closes the one before it
 fast = false             # experimental: start videos without waiting for yt-dlp (it stays as the fallback)
 sync_youtube_history = false  # mark naturally finished videos watched on YouTube
 
@@ -345,6 +346,26 @@ startup = true
 pages = true
 dialogs = true
 ```
+
+## Your own shortcuts
+
+Any of these can be given a key of its own in a `[keys]` section of `config.toml`
+(they work besides the usual ones, and win over them):
+
+```toml
+[keys]
+quit = "ctrl+q"
+close_tab = "x"
+fullscreen = "f11"
+```
+
+Actions: `menu_key` (instead of `Ctrl+y`), `sidebar`, `go_to_menu`, `fullscreen`,
+`next_tab`, `previous_tab`, `close_tab`, `search`, `help`, `quit`, `pause`, `mute`,
+`subtitles`, `language_menu`, `options_menu`, `quality`, `watch_later`,
+`subscribe`, `download`, `sound_only`, `channel`.
+
+Keys: a letter or sign, `space`, `tab`, `enter`, `backspace`, `delete`, `home`,
+`end`, `pageup`, `pagedown`, `f1`–`f12`, with `ctrl+` or `alt+` in front.
 
 ## Updates
 

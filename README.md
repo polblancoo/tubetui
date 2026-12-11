@@ -50,6 +50,9 @@ an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
 - **History**: everything you watched, newest first, with the day you
   watched it: in tubetui and, logged in, on YouTube too (the browser, the
   phone), more pages coming as you scroll down (`x` removes one from the list)
+- **Mark finished videos watched on YouTube** is off by default. With a login,
+  it attempts to mark videos that play to the end. YouTube may show them as
+  fully watched. TubeTUI applies its usual local resume rules for partial playback.
 - **Resume where you left off**: closing a video remembers the second; opening
   it again starts there, and lists show how far you got. Finished videos (or
   ones you barely started) start from the beginning
@@ -315,6 +318,7 @@ sponsorblock = true      # skip sponsors, self promotion and "subscribe!" remind
 voice = ""               # "ru" | "en": translate videos in other languages by itself (needs vot-cli)
 autoplay = true          # play the next Up next video when one ends
 fast = false             # experimental: start videos without waiting for yt-dlp (it stays as the fallback)
+sync_youtube_history = false  # mark naturally finished videos watched on YouTube
 
 [media]
 video_dirs = ["~/Videos"]

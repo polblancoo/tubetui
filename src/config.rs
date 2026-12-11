@@ -107,6 +107,8 @@ pub struct PlayerConfig {
     /// Ask YouTube for the streams directly instead of through yt-dlp, which
     /// is slower; yt-dlp still plays whatever this can't. Experimental.
     pub fast: bool,
+    /// Record naturally completed videos in YouTube history.
+    pub sync_youtube_history: bool,
 }
 
 fn default_true() -> bool {
@@ -413,6 +415,7 @@ impl Default for PlayerConfig {
             voice: String::new(),
             autoplay: true,
             fast: false,
+            sync_youtube_history: false,
         }
     }
 }
@@ -520,6 +523,12 @@ mod tests {
         assert_eq!(regional_subtitles(&tracks(&["es", "es-ES", "es-419", "es-en"]), "es"), Some(3));
         assert_eq!(regional_subtitles(&tracks(&["en", "es-MX"]), "es"), Some(2));
         assert_eq!(regional_subtitles(&tracks(&["es", "es-en", "es-de-DE", "pt-BR"]), "es"), None);
+    }
+
+    #[test]
+    fn finished_video_history_setting_loads_from_toml() {
+        assert!(!Config::from_toml("[player]\nautoplay = false").unwrap().player.sync_youtube_history);
+        assert!(Config::from_toml("[player]\nsync_youtube_history = true").unwrap().player.sync_youtube_history);
     }
 
     #[test]

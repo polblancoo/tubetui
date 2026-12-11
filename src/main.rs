@@ -136,11 +136,17 @@ fn main() -> anyhow::Result<()> {
         tubetui::update::started_well(&exe);
     }
     // Stop every mpv first so no frame arrives after the cleanup.
+    let history_job = runtime.history_sync.job.take();
+    let write_epoch = runtime.history_sync.epoch.clone();
+    if result.is_err() {
+        write_epoch.revoke();
+    }
     drop(runtime);
     player::clear_images();
     set_mouse(false);
     set_focus_reports(false);
     ratatui::restore();
+    HistorySync::finish(history_job, &write_epoch, result.is_ok());
     if let Err(e) = &result {
         append(&crash_log, &format!("error: {e:#}"));
     }
@@ -184,6 +190,123 @@ fn load_later(paths: &Paths) -> anyhow::Result<Vec<Video>> {
         .with_context(|| format!("no se pudo leer {} (no lo sobrescribo)", paths.later.display()))
 }
 
+struct PlayingVideo {
+    id: String,
+    history_generation: Option<u64>,
+}
+
+impl PlayingVideo {
+    fn new(playback: &Playback, history_generation: Option<u64>) -> Option<Self> {
+        let video = playback.video.as_ref()?;
+        let history_generation = history_generation.filter(|_| Self::eligible(playback));
+        Some(Self { id: video.id.clone(), history_generation })
+    }
+
+    fn eligible(playback: &Playback) -> bool {
+        playback.video.as_ref().is_some_and(|video| {
+            video.live == Live::No && youtube::is_video_id(&video.id) && playback.queue == [video.url()]
+        })
+    }
+
+    fn completion(&self, reached_eof: bool) -> Option<Action> {
+        let generation = self.history_generation.filter(|_| reached_eof)?;
+        Some(Action::PlaybackCompleted { video: self.id.clone(), generation })
+    }
+}
+
+struct HistoryJob {
+    permit: session::WritePermit,
+    feedback: u64,
+    handle: std::thread::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct HistorySync {
+    epoch: session::WriteEpoch,
+    snapshot: Option<(session::WritePermit, Arc<session::JarCopy>)>,
+    job: Option<HistoryJob>,
+}
+
+impl HistorySync {
+    fn permit(&self, enabled: bool) -> Option<u64> {
+        let (permit, _) = self.snapshot.as_ref().filter(|(permit, _)| enabled && permit.is_current())?;
+        Some(permit.generation())
+    }
+
+    fn prepare(&mut self, source: &Path, cache: &Path, generation: u64) -> Option<u64> {
+        let permit = self.epoch.permit();
+        if permit.generation() != generation {
+            return None;
+        }
+        if self.permit(true) == Some(generation) {
+            return Some(generation);
+        }
+        self.snapshot = None;
+        let snapshot = session::JarCopy::in_cache(source, cache).ok()?;
+        if !permit.is_current() {
+            return None;
+        }
+        self.snapshot = Some((permit, Arc::new(snapshot)));
+        Some(generation)
+    }
+
+    fn invalidate(&mut self) {
+        self.epoch.revoke();
+        self.snapshot = None;
+    }
+
+    fn start(
+        &mut self,
+        video: String,
+        generation: u64,
+        feedback: u64,
+        tx: mpsc::Sender<Action>,
+        mark: impl FnOnce(&Path, &str, &session::WritePermit) -> std::io::Result<()> + Send + 'static,
+    ) -> std::io::Result<()> {
+        let Some((permit, snapshot)) = self.snapshot.as_ref().filter(|(permit, _)| permit.generation() == generation)
+        else {
+            return Ok(());
+        };
+        // One slot bounds resource use and coalesces duplicate requests.
+        if self.job.is_some() {
+            return Ok(());
+        }
+        let (worker_permit, snapshot) = (permit.clone(), Arc::clone(snapshot));
+        let handle = permit.while_current(|| {
+            std::thread::Builder::new().spawn(move || {
+                let result = mark(snapshot.path(), &video, &worker_permit);
+                drop(snapshot);
+                let failed = result.is_err_and(|error| error.kind() != std::io::ErrorKind::Interrupted);
+                let _ = tx.send(Action::HistorySyncDone { failed });
+            })
+        });
+        match handle {
+            Ok(handle) => self.job = Some(HistoryJob { permit: permit.clone(), feedback, handle }),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    fn done(&mut self, feedback: u64) -> bool {
+        let Some(job) = self.job.take() else { return false };
+        let _ = job.handle.join();
+        job.permit.is_current() && job.feedback == feedback
+    }
+
+    fn finish(job: Option<HistoryJob>, epoch: &session::WriteEpoch, graceful: bool) {
+        let Some(job) = job else { return };
+        if graceful {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline && !job.handle.is_finished() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        epoch.revoke();
+        let _ = job.handle.join();
+    }
+}
+
 struct Runtime {
     config_path: Option<PathBuf>,
     paths: Paths,
@@ -195,6 +318,9 @@ struct Runtime {
     cookies: Option<PathBuf>,
     /// The login is still being read: history pages asked meanwhile wait for it.
     session_pending: bool,
+    session_generation: u64,
+    history_sync: HistorySync,
+    feedback: u64,
     waiting_history: Vec<Effect>,
     /// The video tab seen most recently; the one allowed to play in the background.
     last_watched: Option<TabId>,
@@ -207,7 +333,7 @@ struct Runtime {
     /// When the list being loaded was requested, for the loading indicator.
     loading_since: Option<Instant>,
     /// The YouTube video of each player, to remember where it stopped.
-    videos: HashMap<TabId, String>,
+    videos: HashMap<TabId, PlayingVideo>,
     /// When to check my channels for new videos next.
     next_poll: Instant,
     /// The video waiting to be weighed, since when; one yt-dlp at a time.
@@ -243,6 +369,7 @@ impl Drop for Runtime {
     /// Every mpv must be gone before the final cleanup, or a late frame stays.
     /// Running downloads stop with the app (quitting asked first).
     fn drop(&mut self) {
+        HistorySync::finish(self.history_sync.job.take(), &self.history_sync.epoch, false);
         for slot in self.downloads.values() {
             if let Ok(mut slot) = slot.lock()
                 && let Some(child) = slot.as_mut()
@@ -276,6 +403,9 @@ impl Runtime {
             rx,
             cookies: None,
             session_pending: true,
+            session_generation: 0,
+            history_sync: HistorySync::default(),
+            feedback: 0,
             waiting_history: Vec::new(),
             last_watched: None,
             resized_at: None,
@@ -440,7 +570,11 @@ impl Runtime {
             // Animations want about 30 frames a second; otherwise wait longer.
             let wait = if self.animations.running() { FRAME } else { Duration::from_millis(100) };
             if event::poll(wait).context("reading terminal events")? {
-                match event::read()? {
+                let event = event::read()?;
+                if matches!(event, Event::Key(_) | Event::Mouse(_)) {
+                    self.feedback += 1;
+                }
+                match event {
                     Event::Key(key) => {
                         dbg(|| format!("key {:?} {:?}", key.code, key.kind));
                         pending.extend(keymap::map(key, self.state.key_context()))
@@ -486,26 +620,57 @@ impl Runtime {
             self.ask_prefetch();
             self.players.values_mut().for_each(Player::prefer_written_subtitles);
             self.retry_with_yt_dlp(terminal.size()?.into());
-            self.retry_with_cookies(terminal.size()?.into());
+            let screen = terminal.size()?.into();
+            let history_generation = self.history_sync.permit(self.state.config.player.sync_youtube_history);
+            if history_generation.is_none() {
+                self.history_sync.snapshot = None;
+            }
             // Players that went away: their tab may stay (details and up next).
-            let exited: Vec<TabId> =
-                self.players.iter_mut().filter_map(|(id, p)| p.has_exited().then_some(*id)).collect();
+            let exited: Vec<TabId> = self
+                .players
+                .iter_mut()
+                .filter_map(|(id, p)| {
+                    let wait = history_generation.is_some()
+                        && self.videos.get(id).is_some_and(|v| v.history_generation == history_generation);
+                    p.ready_to_retire(wait).then_some(*id)
+                })
+                .collect();
             for id in exited {
-                let finished = self.players.get(&id).is_some_and(|p| {
-                    let info = p.info();
-                    Self::is_finished(info.position, info.duration)
-                });
+                let reached_eof = history_generation.is_some()
+                    && self.videos.get(&id).is_some_and(|video| video.history_generation == history_generation)
+                    && self.players.get_mut(&id).is_some_and(Player::completed);
+                if !reached_eof && self.retry_with_cookies(id, screen) {
+                    continue;
+                }
+                let player = self.players.get_mut(&id).expect("polled player");
+                let info = player.info();
+                let finished = Self::is_finished(info.position, info.duration);
+                let video = self.videos.get(&id);
+                let completion = video.and_then(|video| video.completion(reached_eof));
                 self.stop(id);
                 pending.push(Action::PlayerClosed(id, None, finished));
+                pending.extend(completion);
             }
             for action in pending {
                 dirty = true;
-                if let Action::SessionReady { cookies, subs } = &action {
+                if let Action::SessionReady { generation, cookies, subs } = &action {
+                    if *generation != self.session_generation {
+                        continue;
+                    }
                     self.cookies = cookies.clone().filter(|_| subs.is_ok());
+                    self.history_sync.epoch.set_source(self.cookies.clone());
                     self.session_pending = false;
                     for effect in std::mem::take(&mut self.waiting_history) {
                         self.perform(effect, terminal)?;
                     }
+                }
+                if let Action::SubscriptionsRefreshed { generation, .. } = &action
+                    && *generation != self.session_generation
+                {
+                    continue;
+                }
+                if matches!(action, Action::HistorySyncDone { .. }) && !self.history_sync.done(self.feedback) {
+                    continue;
                 }
                 if let Action::Downloaded { id, .. } = &action {
                     self.downloads.remove(id);
@@ -520,7 +685,16 @@ impl Runtime {
                     }
                     self.prefetch_inflight = None;
                 }
-                for effect in self.state.update(action) {
+                let sync_enabled = self.state.config.player.sync_youtube_history;
+                let previous_status = self.history_sync.job.as_ref().map(|_| self.state.status.clone());
+                let effects = self.state.update(action);
+                if previous_status.is_some_and(|status| status != self.state.status) {
+                    self.feedback += 1;
+                }
+                if sync_enabled && !self.state.config.player.sync_youtube_history {
+                    self.history_sync.invalidate();
+                }
+                for effect in effects {
                     let t = Instant::now();
                     let name = debug_path()
                         .is_some()
@@ -665,7 +839,7 @@ impl Runtime {
     /// Where the YouTube video of tab `id` is, to resume it later.
     fn stopped(&self, id: TabId) -> Option<Action> {
         let info = self.players.get(&id)?.info();
-        let video = self.videos.get(&id)?.clone();
+        let video = self.videos.get(&id)?.id.clone();
         let seconds = |s: Option<f64>| s.filter(|s| s.is_finite() && *s >= 0.0).map(|s| s as u32);
         Some(Action::Stopped { video, position: seconds(info.position), duration: seconds(info.duration) })
     }
@@ -686,13 +860,14 @@ impl Runtime {
                 let cookies = self.cookies.clone();
                 let reread = self.browser_spec().filter(|_| source.needs_login());
                 let lang = self.state.lang();
+                let writes = self.history_sync.epoch.clone();
                 self.background(move || {
                     let mut result = youtube::fetch(&source, limit, cookies.as_deref());
                     // The browser renews the login, so our copy can go stale before a day:
                     // read the browser again once.
                     if let (Some(spec), Some(path)) = (&reread, &cookies)
                         && youtube::looks_logged_out(&result)
-                        && session::refresh_cookies(spec, path, true, lang).is_ok()
+                        && session::refresh_cookies(spec, path, true, lang, &writes).is_ok()
                     {
                         result = youtube::fetch(&source, limit, Some(path));
                     }
@@ -712,14 +887,32 @@ impl Runtime {
                     Action::SystemChecked(manager, checks)
                 });
             }
+            Effect::SyncYoutubeHistory { video, generation } => {
+                if let Some(source) = self.cookies.clone()
+                    && self
+                        .history_sync
+                        .start(video, generation, self.feedback, self.tx.clone(), move |snapshot, id, cancelled| {
+                            // Managed replacements revoke the permit under the launch
+                            // lock. Also detect changes made outside TubeTUI.
+                            if std::fs::read(&source)? != std::fs::read(snapshot)? {
+                                return Err(std::io::ErrorKind::Interrupted.into());
+                            }
+                            youtube::mark_watched(snapshot, id, cancelled)
+                        })
+                        .is_err()
+                {
+                    self.state.update(Action::HistorySyncDone { failed: true });
+                }
+            }
             Effect::LoadHistory => {
                 if let Some(cookies) = self.cookies.clone() {
                     let (reread, lang) = (self.browser_spec(), self.state.lang());
+                    let writes = self.history_sync.epoch.clone();
                     // Without it only the local history hides videos.
                     self.background(move || {
                         let mut ids = youtube::watch_history(&cookies);
                         if let (Err(youtube::YoutubeError::NoSession), Some(spec)) = (&ids, &reread)
-                            && session::refresh_cookies(spec, &cookies, true, lang).is_ok()
+                            && session::refresh_cookies(spec, &cookies, true, lang, &writes).is_ok()
                         {
                             ids = youtube::watch_history(&cookies);
                         }
@@ -741,11 +934,12 @@ impl Runtime {
                     return Ok(());
                 };
                 let (reread, lang) = (self.browser_spec(), self.state.lang());
+                let writes = self.history_sync.epoch.clone();
                 self.background(move || {
                     let mut page = youtube::history(&cookies, next.as_deref());
                     // The browser renews the login, so our copy can go stale: read it again once.
                     if let (Err(youtube::YoutubeError::NoSession), Some(spec)) = (&page, &reread)
-                        && session::refresh_cookies(spec, &cookies, true, lang).is_ok()
+                        && session::refresh_cookies(spec, &cookies, true, lang, &writes).is_ok()
                     {
                         page = youtube::history(&cookies, next.as_deref());
                     }
@@ -829,6 +1023,9 @@ impl Runtime {
             }
             Effect::StartSession { force } => {
                 self.session_pending = true;
+                self.session_generation += 1;
+                self.history_sync.epoch.set_source(None);
+                self.history_sync.snapshot = None;
                 self.start_session(force);
             }
             Effect::SaveSetting { table, key, value } => {
@@ -847,7 +1044,15 @@ impl Runtime {
             }
             Effect::ImportCookies(path) => {
                 let dest = self.paths.cache.join("cookies-imported.txt");
-                self.send(Action::CookiesImported(import_cookies(&expand_home(&path), &dest, self.state.lang())));
+                // The destination may already be the active source. Revoke
+                // before touching it, even if writing the replacement fails.
+                self.history_sync.invalidate();
+                let imported = import_cookies(&expand_home(&path), &dest, self.state.lang());
+                if imported.is_ok() {
+                    self.session_pending = true;
+                    self.session_generation += 1;
+                }
+                self.send(Action::CookiesImported(imported));
             }
             Effect::EditConfig => self.edit_config(terminal)?,
             Effect::SaveHistory(history) => {
@@ -862,16 +1067,18 @@ impl Runtime {
                 }
             }
             Effect::LoadSubs => {
-                let cookies = self.cookies.clone();
-                self.background(move || match cookies {
-                    Some(cookies) => {
-                        let subs = youtube::subscribed_channels(&cookies).map_err(|e| e.to_string());
-                        Action::SessionReady { cookies: Some(cookies), subs }
-                    }
-                    None => {
-                        Action::SessionReady { cookies: None, subs: Err(youtube::YoutubeError::NoSession.to_string()) }
-                    }
-                });
+                if !self.session_pending {
+                    let generation = self.session_generation;
+                    let cookies = self.cookies.clone();
+                    self.background(move || {
+                        let subs = cookies
+                            .as_deref()
+                            .ok_or(youtube::YoutubeError::NoSession)
+                            .and_then(youtube::subscribed_channels)
+                            .map_err(|e| e.to_string());
+                        Action::SubscriptionsRefreshed { generation, subs }
+                    });
+                }
             }
             Effect::SaveSubs(subs) => {
                 // Cache only; a failure just means reading them again next time.
@@ -1059,9 +1266,10 @@ impl Runtime {
         let info = player.info();
         playback.start = info.position.filter(|p| p.is_finite() && *p > 1.0).map(|p| p as u32);
         let with_cookies = player.used_cookies();
+        let history_generation = self.videos.get(&id).and_then(|video| video.history_generation);
         self.stop(id);
         if !self.resolve_live(id, &playback) && (with_cookies || !self.resolve_fast(id, &playback)) {
-            self.open(id, &playback, with_cookies, None, screen);
+            self.open_with_history(id, &playback, with_cookies, None, screen, history_generation);
         }
     }
 
@@ -1075,8 +1283,9 @@ impl Runtime {
             let Some(playback) = self.state.tabs.iter().find(|t| t.id == id).map(|t| t.playback.clone()) else {
                 continue;
             };
+            let history_generation = self.videos.remove(&id).and_then(|video| video.history_generation);
             dbg(|| format!("retry {id:?} with yt-dlp"));
-            self.open(id, &playback, false, None, screen);
+            self.open_with_history(id, &playback, false, None, screen, history_generation);
         }
     }
 
@@ -1084,6 +1293,23 @@ impl Runtime {
     /// several times longer with cookies (measured 7 s against 23 s), and
     /// only a few videos (age-restricted, members-only, private) need them.
     fn open(&mut self, id: TabId, playback: &Playback, with_cookies: bool, direct: Option<&Direct>, screen: Rect) {
+        let history_generation = (self.state.config.player.sync_youtube_history
+            && !self.session_pending
+            && self.cookies.is_some()
+            && PlayingVideo::eligible(playback))
+        .then(|| self.history_sync.epoch.permit().generation());
+        self.open_with_history(id, playback, with_cookies, direct, screen, history_generation);
+    }
+
+    fn open_with_history(
+        &mut self,
+        id: TabId,
+        playback: &Playback,
+        with_cookies: bool,
+        direct: Option<&Direct>,
+        screen: Rect,
+        history_generation: Option<u64>,
+    ) {
         if self.mode() == Mode::Overlay {
             self.grid = player::grid_origin(player::cell_size());
         } else if self.state.config.player.mode == PlayerMode::Overlay
@@ -1109,11 +1335,19 @@ impl Runtime {
             start: playback.start,
             direct,
         };
-        match Player::spawn(&launch, geometry) {
+        match Player::spawn(&launch, geometry, history_generation.is_some()) {
             Ok(p) => {
+                // Start anonymous extraction first. A refresh during launch
+                // invalidates this permission rather than rebinding the video.
+                let history_generation = history_generation.and_then(|generation| {
+                    self.cookies
+                        .as_deref()
+                        .and_then(|source| self.history_sync.prepare(source, &self.paths.cache, generation))
+                });
+                let video = PlayingVideo::new(playback, history_generation);
                 self.players.insert(id, p);
-                if let Some(video) = &playback.video {
-                    self.videos.insert(id, video.id.clone());
+                if let Some(video) = video {
+                    self.videos.insert(id, video);
                 }
             }
             Err(e) => {
@@ -1124,21 +1358,19 @@ impl Runtime {
     }
 
     /// A video that ended before playing may need the login: try once more with it.
-    fn retry_with_cookies(&mut self, screen: Rect) {
-        if self.cookies.is_none() {
-            return;
+    fn retry_with_cookies(&mut self, id: TabId, screen: Rect) -> bool {
+        if self.cookies.is_none() || !self.players.get(&id).is_some_and(|p| !p.used_cookies() && p.opening().is_some())
+        {
+            return false;
         }
-        let failed: Vec<TabId> = (self.players.iter_mut())
-            .filter_map(|(id, p)| (!p.used_cookies() && p.opening().is_some() && p.has_exited()).then_some(*id))
-            .collect();
-        for id in failed {
-            self.players.remove(&id);
-            let Some(playback) = self.state.tabs.iter().find(|t| t.id == id).map(|t| t.playback.clone()) else {
-                continue;
-            };
-            dbg(|| format!("retry {id:?} with cookies"));
-            self.open(id, &playback, true, None, screen);
-        }
+        let Some(playback) = self.state.tabs.iter().find(|t| t.id == id).map(|t| t.playback.clone()) else {
+            return false;
+        };
+        self.players.remove(&id);
+        let history_generation = self.videos.remove(&id).and_then(|video| video.history_generation);
+        dbg(|| format!("retry {id:?} with cookies"));
+        self.open_with_history(id, &playback, true, None, screen, history_generation);
+        true
     }
 
     /// Removes every image from the screen (videos and the thumbnail).
@@ -1179,17 +1411,19 @@ impl Runtime {
         let lang = self.state.lang();
         let cache = self.paths.cache.clone();
         let subs_cache = self.paths.subs.clone();
+        let generation = self.session_generation;
+        let writes = self.history_sync.epoch.clone();
         self.background(move || {
             let cookies = if !session.cookies_file.is_empty() {
                 PathBuf::from(&session.cookies_file)
             } else if let Some(spec) = &spec {
                 let path = session::cookies_path(&cache, spec);
-                if let Err(e) = session::refresh_cookies(spec, &path, force, lang) {
-                    return Action::SessionReady { cookies: None, subs: Err(e) };
+                if let Err(e) = session::refresh_cookies(spec, &path, force, lang, &writes) {
+                    return Action::SessionReady { generation, cookies: None, subs: Err(e) };
                 }
                 path
             } else {
-                return Action::SessionReady { cookies: None, subs: Ok(HashSet::new()) };
+                return Action::SessionReady { generation, cookies: None, subs: Ok(HashSet::new()) };
             };
             let mut subs = if !force && session::is_fresh(&subs_cache, SUBS_MAX_AGE) {
                 Ok(store::load_subs(&subs_cache))
@@ -1200,11 +1434,11 @@ impl Runtime {
             if !force
                 && let Some(spec) = &spec
                 && subs.as_ref().is_ok_and(HashSet::is_empty) | subs.is_err()
-                && session::refresh_cookies(spec, &cookies, true, lang).is_ok()
+                && session::refresh_cookies(spec, &cookies, true, lang, &writes).is_ok()
             {
                 subs = youtube::subscribed_channels(&cookies).map_err(|e| e.to_string());
             }
-            Action::SessionReady { cookies: Some(cookies), subs }
+            Action::SessionReady { generation, cookies: Some(cookies), subs }
         });
     }
 
@@ -1322,15 +1556,7 @@ fn import_cookies(source: &Path, dest: &Path, lang: Lang) -> Result<String, Stri
             lang.pick("no tiene una sesión de YouTube (falta SAPISID)", "has no YouTube login (SAPISID is missing)");
         return Err(format!("{} {no_login}", source.display()));
     }
-    if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(dest, text).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
-    }
+    session::save_import(dest, &text).map_err(|e| e.to_string())?;
     Ok(dest.display().to_string())
 }
 
@@ -1382,4 +1608,129 @@ fn set_focus_reports(on: bool) {
 
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VIDEO: &str = "abcdefghijk";
+
+    fn youtube_playback() -> Playback {
+        let video = serde_json::from_value(serde_json::json!({
+            "id": VIDEO, "title": "Example", "channel": "Channel", "duration": 5,
+        }))
+        .unwrap();
+        Playback::youtube(video)
+    }
+
+    fn set_snapshot(history: &mut HistorySync, name: &str) {
+        let source = std::env::temp_dir().join(format!("tubetui-test-{}-{name}.txt", std::process::id()));
+        std::fs::write(&source, name).unwrap();
+        let copy = session::JarCopy::new(&source).unwrap();
+        std::fs::remove_file(source).unwrap();
+        history.snapshot = Some((history.epoch.permit(), Arc::new(copy)));
+    }
+
+    fn with_snapshot(name: &str) -> HistorySync {
+        let mut history = HistorySync::default();
+        set_snapshot(&mut history, name);
+        history
+    }
+
+    #[test]
+    fn history_completion_requires_a_signed_in_single_youtube_video_and_eof() {
+        let mut history = HistorySync::default();
+        let playback = youtube_playback();
+        let permit = |history: &HistorySync, enabled| PlayingVideo::new(&playback, history.permit(enabled)).unwrap();
+        assert!(permit(&history, true).completion(true).is_none(), "signed out");
+        set_snapshot(&mut history, "eligible");
+        assert!(permit(&history, false).completion(true).is_none(), "disabled");
+        let playing = permit(&history, true);
+        assert!(playing.completion(false).is_none(), "failure or manual close");
+        assert_eq!(playing.completion(true), Some(Action::PlaybackCompleted { video: VIDEO.into(), generation: 0 }));
+
+        let mut live = playback.clone();
+        live.video.as_mut().unwrap().live = Live::Now;
+        assert!(PlayingVideo::new(&live, Some(0)).unwrap().completion(true).is_none());
+
+        let mut local = playback;
+        local.video = None;
+        local.queue = vec!["/videos/local.mp4".into()];
+        assert!(PlayingVideo::new(&local, Some(0)).is_none());
+    }
+
+    #[test]
+    fn history_cannot_snapshot_a_replaced_login_for_an_old_playback() {
+        let mut history = with_snapshot("stale-snapshot");
+        let old_generation = history.permit(true).unwrap();
+        history.invalidate();
+        let dead_path = Path::new("unused");
+        assert_eq!(history.prepare(dead_path, dead_path, old_generation), None);
+        assert!(history.snapshot.is_none());
+    }
+
+    #[test]
+    fn history_failure_cannot_overwrite_newer_feedback() {
+        let mut history = with_snapshot("stale-feedback");
+        let (tx, rx) = mpsc::channel();
+        history.start(VIDEO.into(), 0, 10, tx, |_, _, _| Err(std::io::Error::other("failed"))).unwrap();
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!history.done(11));
+        assert!(history.job.is_none());
+    }
+
+    #[test]
+    fn history_rejects_additional_work_while_its_worker_is_busy() {
+        let mut history = with_snapshot("bounded");
+        let (tx, rx) = mpsc::channel();
+        let (release, held) = mpsc::channel();
+        history
+            .start(VIDEO.into(), 0, 0, tx.clone(), move |_, _, _| {
+                held.recv().unwrap();
+                Ok(())
+            })
+            .unwrap();
+        history.start("zyxwvutsrqp".into(), 0, 0, tx, |_, _, _| Ok(())).unwrap();
+        let admitted = usize::from(history.job.is_some());
+        release.send(()).unwrap();
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        HistorySync::finish(history.job.take(), &history.epoch, false);
+        assert_eq!(admitted, 1);
+    }
+
+    #[test]
+    fn history_session_changes_cancel_old_work_without_reusing_the_new_login() {
+        let mut history = with_snapshot("old");
+        let (tx, rx) = mpsc::channel();
+        let (began_tx, began_rx) = mpsc::channel();
+        let (check_tx, check_rx) = mpsc::channel();
+        let old_path = history.snapshot.as_ref().unwrap().1.path().to_owned();
+        history
+            .start(VIDEO.into(), 0, 0, tx.clone(), move |jar, _, cancel| {
+                began_tx.send(()).unwrap();
+                check_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                assert!(!cancel.is_current());
+                assert_eq!(std::fs::read_to_string(jar).unwrap(), "old");
+                Err(std::io::ErrorKind::Interrupted.into())
+            })
+            .unwrap();
+        began_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        history.invalidate();
+        set_snapshot(&mut history, "new");
+        history.start(VIDEO.into(), 0, 0, tx.clone(), |_, _, _| panic!("stale completion started a job")).unwrap();
+        check_tx.send(()).unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Action::HistorySyncDone { failed: false });
+        assert!(!history.done(0));
+
+        history
+            .start(VIDEO.into(), 1, 0, tx, |jar, _, _| {
+                assert_eq!(std::fs::read_to_string(jar).unwrap(), "new");
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), Action::HistorySyncDone { failed: false });
+        HistorySync::finish(history.job.take(), &history.epoch, false);
+        assert!(!old_path.exists());
+    }
 }

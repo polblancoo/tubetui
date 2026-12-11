@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::config::{
-    Config, EffectsConfig, Language, NetworkConfig, PlayerMode, codec_name, language_name, next_codec, next_language,
+    Config, EffectsConfig, LANGUAGES, Language, NetworkConfig, PlayerMode, codec_name, language_name, next_codec,
     next_quality,
 };
 use crate::doctor::{Check, Manager};
@@ -563,6 +563,9 @@ pub struct MenuItem {
     pub action: Action,
 }
 
+/// Where a menu opened from the keyboard goes.
+const MENU_AT: (u16, u16) = (30, 3);
+
 /// A value written to `config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingValue {
@@ -704,7 +707,12 @@ pub enum Action {
     /// Next language mode (subtitles → original → dubbed) for this and later videos.
     CycleLanguage,
     /// Next subtitle / dubbing language (es → en → pt …) for this and later videos.
-    CycleSubLang,
+    /// `o`: the list of subtitle / dubbing languages (and, on a video, the modes).
+    LanguageMenu,
+    /// `M`: what the right-click menu offers, from the keyboard.
+    OptionsMenu,
+    SetSubLang(&'static str),
+    SetLanguage(Language),
     /// Voice translation of the video (vot-cli): off → English → Russian → off.
     CycleVoice,
     /// vot-cli's answer for a tab: the address of the translated voice, or why not.
@@ -1740,25 +1748,10 @@ impl State {
             Action::CycleSubtitles => return self.command(PlayerCommand::CycleSubtitles),
             Action::NextTrack => return self.command(PlayerCommand::NextTrack),
             Action::PrevTrack => return self.command(PlayerCommand::PrevTrack),
-            Action::CycleLanguage => {
-                let player = &mut self.config.player;
-                player.language = player.language.next();
-                let language = player.language;
-                let lang = self.lang();
-                self.status = format!(
-                    "{}: {} ({})",
-                    lang.pick("Idioma", "Language"),
-                    language_label(language, lang),
-                    lang.pick("recargando el video…", "reloading the video…")
-                );
-                let mut effects = vec![Effect::SaveSetting {
-                    table: "player",
-                    key: "language",
-                    value: SettingValue::Text(language.as_str().into()),
-                }];
-                effects.extend(self.command(PlayerCommand::Language(language)));
-                return effects;
-            }
+            Action::CycleLanguage => return self.set_language(self.config.player.language.next()),
+            Action::SetLanguage(language) => return self.set_language(language),
+            Action::LanguageMenu => self.open_language_menu(),
+            Action::OptionsMenu => self.open_context_menu(MENU_AT.0, MENU_AT.1, true),
             Action::CycleVoice => return self.cycle_voice(),
             Action::AutoVoice(id) => return self.auto_voice(id),
             Action::Translated(id, lang, result) => {
@@ -1779,24 +1772,7 @@ impl State {
                     Err(why) => self.status = why,
                 }
             }
-            Action::CycleSubLang => {
-                let code = next_language(&self.config.player.sub_lang);
-                self.config.player.sub_lang = code.into();
-                let lang = self.lang();
-                self.status = format!(
-                    "{} {} ({})",
-                    lang.pick("Subtítulos y doblaje en", "Subtitles and dubbing in"),
-                    language_name(code, lang),
-                    lang.pick("recargando el video…", "reloading the video…")
-                );
-                let mut effects = vec![Effect::SaveSetting {
-                    table: "player",
-                    key: "sub_lang",
-                    value: SettingValue::Text(code.into()),
-                }];
-                effects.extend(self.command(PlayerCommand::SubLang(code)));
-                return effects;
-            }
+            Action::SetSubLang(code) => return self.set_sub_lang(code),
             Action::CycleQuality => {
                 let height = next_quality(self.config.player.max_height);
                 self.config.player.max_height = height;
@@ -2145,9 +2121,8 @@ impl State {
                 save("player", "language", SettingValue::Text(player.language.as_str().into()))
             }
             Setting::SubLang => {
-                player.sub_lang = next_language(&player.sub_lang).into();
-                self.status = self.tr("Se aplica a los próximos videos", "Applies to the next videos").into();
-                save("player", "sub_lang", SettingValue::Text(self.config.player.sub_lang.clone()))
+                self.open_language_menu();
+                Vec::new()
             }
             Setting::Quality => {
                 player.max_height = next_quality(player.max_height);
@@ -2806,7 +2781,9 @@ impl State {
                     items.push(item("Pantalla completa", "Fullscreen", "f", Action::ToggleFullscreen));
                 }
                 items.push(item("Silenciar", "Mute", "m", Action::ToggleMute));
-                items.push(item("Subtítulos", "Subtitles", "j", Action::CycleSubtitles));
+                items.push(item("Subtítulos sí / no", "Subtitles on / off", "j", Action::CycleSubtitles));
+                items.push(item("Idioma y doblaje…", "Language and dubbing…", "o", Action::LanguageMenu));
+                items.push(item("Cambiar la calidad", "Change the quality", "v", Action::CycleQuality));
             }
             if tab.playback.video.is_some() {
                 items.push(if tab.playback.audio_only {
@@ -3709,6 +3686,70 @@ impl State {
             lang.pick("(la primera vez puede tardar unos minutos)", "(the first time can take a few minutes)")
         );
         vec![Effect::Translate { tab: id, url: video.url(), lang: code }]
+    }
+
+    fn set_language(&mut self, language: Language) -> Vec<Effect> {
+        self.config.player.language = language;
+        let lang = self.lang();
+        self.status = format!(
+            "{}: {} ({})",
+            lang.pick("Idioma", "Language"),
+            language_label(language, lang),
+            lang.pick("recargando el video…", "reloading the video…")
+        );
+        let mut effects = vec![Effect::SaveSetting {
+            table: "player",
+            key: "language",
+            value: SettingValue::Text(language.as_str().into()),
+        }];
+        effects.extend(self.command(PlayerCommand::Language(language)));
+        effects
+    }
+
+    fn set_sub_lang(&mut self, code: &'static str) -> Vec<Effect> {
+        self.config.player.sub_lang = code.into();
+        let lang = self.lang();
+        let when = if self.active_tab().is_some() {
+            lang.pick("recargando el video…", "reloading the video…")
+        } else {
+            lang.pick("se aplica a los próximos videos", "applies to the next videos")
+        };
+        self.status = format!(
+            "{} {} ({when})",
+            lang.pick("Subtítulos y doblaje en", "Subtitles and dubbing in"),
+            language_name(code, lang),
+        );
+        let mut effects = vec![Effect::SaveSetting { table: "player", key: "sub_lang", value: SettingValue::Text(code.into()) }];
+        effects.extend(self.command(PlayerCommand::SubLang(code)));
+        effects
+    }
+
+    /// Every language to pick from, the current one marked; on a video, also
+    /// whether to dub it, subtitle it or leave it alone.
+    fn open_language_menu(&mut self) {
+        let lang = self.lang();
+        let player = &self.config.player;
+        let mark = |on: bool| if on { "●" } else { "" };
+        let mut items = Vec::new();
+        if self.active_tab().is_some() {
+            for (mode, es, en) in [
+                (Language::Subtitles, "Audio original + subtítulos", "Original audio + subtitles"),
+                (Language::Original, "Audio original, sin subtítulos", "Original audio, no subtitles"),
+                (Language::Dubbed, "Audio doblado", "Dubbed audio"),
+            ] {
+                let label = lang.pick(es, en);
+                items.push(MenuItem { label, key: mark(player.language == mode), action: Action::SetLanguage(mode) });
+            }
+        }
+        let first_language = items.len();
+        let mut selected = 0;
+        for (code, name) in LANGUAGES {
+            if player.sub_lang == code {
+                selected = items.len() - first_language;
+            }
+            items.push(MenuItem { label: name.get(lang), key: mark(player.sub_lang == code), action: Action::SetSubLang(code) });
+        }
+        self.context = Some(ContextMenu { at: MENU_AT, items, selected: first_language + selected });
     }
 
     fn command(&mut self, command: PlayerCommand) -> Vec<Effect> {
@@ -4958,10 +4999,16 @@ mod tests {
     }
 
     #[test]
-    fn subtitle_language_cycles_and_saves() {
+    fn subtitle_language_is_picked_from_a_list() {
         let mut s = state();
         assert_eq!(s.setting_value(Setting::SubLang), "español (es)");
-        assert_eq!(change(&mut s, Setting::SubLang), [saved("player", "sub_lang", text("en"))]);
+        assert!(change(&mut s, Setting::SubLang).is_empty());
+        let menu = s.context.as_ref().unwrap();
+        assert_eq!(menu.items.len(), LANGUAGES.len(), "only languages: no video to dub");
+        assert_eq!((menu.selected, menu.items[0].key), (0, "●"), "on the current one");
+        s.update(Action::Down);
+        assert_eq!(s.update(Action::Enter), [saved("player", "sub_lang", text("en"))]);
+        assert!(s.context.is_none());
         assert_eq!(s.setting_value(Setting::SubLang), "inglés (en)");
         s.config.player.language = Language::Dubbed;
         assert_eq!(s.setting_value(Setting::Language), "audio doblado · inglés (en)");
@@ -5315,10 +5362,26 @@ mod tests {
         let mut s = with_videos(&["a"]);
         let a = play(&mut s, 0);
         assert_eq!(
-            s.update(Action::CycleSubLang),
+            s.update(Action::SetSubLang("en")),
             [saved("player", "sub_lang", text("en")), Effect::Command(a, PlayerCommand::SubLang("en"))]
         );
         assert_eq!(s.config.player.sub_lang, "en");
+    }
+
+    #[test]
+    fn the_language_menu_of_a_video_also_offers_dubbing() {
+        let mut s = with_videos(&["a"]);
+        let a = play(&mut s, 0);
+        s.update(Action::LanguageMenu);
+        let menu = s.context.as_ref().unwrap();
+        assert_eq!(menu.items.len(), 3 + LANGUAGES.len());
+        let dubbed = menu.items.iter().position(|i| i.action == Action::SetLanguage(Language::Dubbed)).unwrap();
+        assert_eq!(
+            s.update(Action::MenuPick(dubbed)),
+            [saved("player", "language", text("dubbed")), Effect::Command(a, PlayerCommand::Language(Language::Dubbed))]
+        );
+        s.update(Action::OptionsMenu);
+        assert!(s.context.as_ref().unwrap().items.iter().any(|i| i.action == Action::LanguageMenu));
     }
 
     #[test]

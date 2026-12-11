@@ -107,13 +107,8 @@ pub const IN_TAB: &[(&str, Text)] = &[
             "dubbing: subtitles → original → dubbed",
         ),
     ),
-    (
-        "o",
-        Text::new(
-            "idioma de doblaje y subtítulos (es → en …)",
-            "dub and subtitles language (es → en …)",
-        ),
-    ),
+    ("o", Text::new("menú de idioma y subtítulos ▾", "language and subtitles menu ▾")),
+    ("M", Text::new("menú con más opciones ▾", "menu with more options ▾")),
     (
         "T",
         Text::new(
@@ -240,7 +235,8 @@ fn player(code: KeyCode) -> Option<Action> {
         KeyCode::Char('m') => Some(Action::ToggleMute),
         KeyCode::Char('j') => Some(Action::CycleSubtitles),
         KeyCode::Char('i') => Some(Action::CycleLanguage),
-        KeyCode::Char('o') => Some(Action::CycleSubLang),
+        KeyCode::Char('o') => Some(Action::LanguageMenu),
+        KeyCode::Char('M') => Some(Action::OptionsMenu),
         KeyCode::Char('T') => Some(Action::CycleVoice),
         KeyCode::Char('v') => Some(Action::CycleQuality),
         KeyCode::Char('b') => Some(Action::CycleCodec),
@@ -434,7 +430,8 @@ mod tests {
         assert_eq!(map(char('m'), TAB), Some(Action::ToggleMute));
         assert_eq!(map(char('j'), TAB), Some(Action::CycleSubtitles));
         assert_eq!(map(char('i'), TAB), Some(Action::CycleLanguage));
-        assert_eq!(map(char('o'), TAB), Some(Action::CycleSubLang));
+        assert_eq!(map(char('o'), TAB), Some(Action::LanguageMenu));
+        assert_eq!(map(char('M'), TAB), Some(Action::OptionsMenu));
         assert_eq!(map(char('T'), TAB), Some(Action::CycleVoice));
         assert_eq!(map(char('v'), TAB), Some(Action::CycleQuality));
         assert_eq!(map(char(' '), LISTS), Some(Action::ToggleMark));

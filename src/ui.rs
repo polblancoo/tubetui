@@ -1649,7 +1649,12 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
         ]
     } else if state.active_tab().is_some() {
         let mut keys = rows(keymap::IN_TAB);
-        keys.insert(1, key("Ctrl+y + x", "cerrar la pestaña", "close the tab"));
+        // The two menus go first: they lead to everything else.
+        let menus = |k: &(String, &str)| k.0 == "o" || k.0 == "M";
+        let (first, rest): (Vec<_>, Vec<_>) = keys.drain(..).partition(menus);
+        keys = rest;
+        keys.splice(1..1, first);
+        keys.insert(3, key("Ctrl+y + x", "cerrar la pestaña", "close the tab"));
         if state.related_shown().is_some() {
             keys.insert(0, key("Tab", "A continuación", "Up next"));
         }

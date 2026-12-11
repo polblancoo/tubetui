@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use crate::i18n::Lang;
@@ -237,18 +237,108 @@ fn sibling(jar: &Path, tag: &str) -> PathBuf {
     jar.with_file_name(format!("{stem}.{tag}.txt"))
 }
 
+/// Serializes credential replacement and revocation with history-child launch.
+#[derive(Clone, Default)]
+pub struct WriteEpoch(Arc<Mutex<WriteSession>>);
+
+#[derive(Default)]
+struct WriteSession {
+    generation: u64,
+    source: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct WritePermit {
+    epoch: WriteEpoch,
+    generation: u64,
+}
+
+impl WriteEpoch {
+    pub fn permit(&self) -> WritePermit {
+        WritePermit { epoch: self.clone(), generation: self.0.lock().unwrap().generation }
+    }
+
+    pub fn revoke(&self) {
+        self.0.lock().unwrap().generation += 1;
+    }
+
+    pub fn set_source(&self, source: Option<PathBuf>) {
+        let mut session = self.0.lock().unwrap();
+        session.generation += 1;
+        session.source = source;
+    }
+
+    fn replace<T>(&self, path: &Path, update: impl FnOnce() -> T) -> T {
+        let mut session = self.0.lock().unwrap();
+        if session.source.as_deref() == Some(path) {
+            session.generation += 1;
+        }
+        update()
+    }
+}
+
+impl WritePermit {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.epoch.0.lock().unwrap().generation == self.generation
+    }
+
+    /// Admit a worker or launch its child with revocation serialized around
+    /// the operation. Keep the operation short and do not wait for the child.
+    pub fn while_current<T>(&self, operation: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+        let session = self.epoch.0.lock().unwrap();
+        if session.generation != self.generation {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        operation()
+    }
+}
+
 /// A private copy of the login for one yt-dlp run. yt-dlp rewrites its
 /// `--cookies` file when it ends, and on the shared one whoever read it at
 /// that moment got half a login. Removed when dropped.
+#[derive(Debug, PartialEq, Eq)]
 pub struct JarCopy(PathBuf);
 
 impl JarCopy {
     pub fn new(jar: &Path) -> std::io::Result<Self> {
+        Self::copy_from(jar, jar)
+    }
+
+    /// Snapshot a session in the private cache even if its source is read-only.
+    pub fn in_cache(jar: &Path, cache: &Path) -> std::io::Result<Self> {
+        private_dir(cache)?;
+        Self::copy_from(jar, &cache.join("cookies.txt"))
+    }
+
+    fn copy_from(jar: &Path, destination: &Path) -> std::io::Result<Self> {
+        Self::write_sibling(destination, &std::fs::read_to_string(jar)?)
+    }
+
+    fn write_sibling(destination: &Path, text: &str) -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let copy = sibling(jar, &format!("run-{}-{n}", std::process::id()));
-        copy_private(jar, &copy)?;
-        Ok(Self(copy))
+        Self::write_new(sibling(destination, &format!("run-{}-{n}", std::process::id())), text)
+    }
+
+    fn write_new(copy: PathBuf, text: &str) -> std::io::Result<Self> {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&copy)?;
+        let copy = Self(copy);
+        let result = file.write_all(text.as_bytes());
+        drop(file);
+        result?;
+        Ok(copy)
     }
 
     pub fn path(&self) -> &Path {
@@ -260,6 +350,15 @@ impl Drop for JarCopy {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// Publish imported login material atomically and owner-only from its first byte.
+pub fn save_import(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        private_dir(dir)?;
+    }
+    let copy = JarCopy::write_sibling(path, text)?;
+    std::fs::rename(copy.path(), path)
 }
 
 /// mpv's copy of the login, renewed at every start: its yt-dlp rewrites it
@@ -278,7 +377,7 @@ pub fn player_jar(jar: &Path) -> PathBuf {
 /// Exports the browser's cookies to `path` unless a fresh export exists.
 /// One export at a time, and `path` only ever changes whole: other threads
 /// read it meanwhile.
-pub fn refresh_cookies(spec: &str, path: &Path, force: bool, lang: Lang) -> Result<(), String> {
+pub fn refresh_cookies(spec: &str, path: &Path, force: bool, lang: Lang, writes: &WriteEpoch) -> Result<(), String> {
     static EXPORT: Mutex<()> = Mutex::new(());
     let _one_at_a_time = EXPORT.lock().unwrap_or_else(PoisonError::into_inner);
     if !force && is_fresh(path, COOKIES_MAX_AGE) {
@@ -302,16 +401,15 @@ pub fn refresh_cookies(spec: &str, path: &Path, force: bool, lang: Lang) -> Resu
         .map_err(|e| format!("{}: {e}", lang.pick("no se pudo ejecutar yt-dlp", "couldn't run yt-dlp")))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     // yt-dlp exports every site's cookies: keep the Google ones, owner-only.
-    let _ = harden(&fresh);
-    let jar = std::fs::read_to_string(&fresh).ok();
+    let jar = harden(&fresh).and_then(|()| std::fs::read_to_string(&fresh)).ok();
     let error = cookie_error(spec, &stderr, lang)
         .or_else(|| jar.as_deref().is_some_and(|text| !has_login(text)).then(|| no_login(spec, lang)));
     if error.is_none() && jar.is_some() {
-        return std::fs::rename(&fresh, path).map_err(|e| e.to_string());
+        return writes.replace(path, || std::fs::rename(&fresh, path)).map_err(|e| e.to_string());
     }
     // No login read: dropping the old one too reads the browser again next time.
     let _ = std::fs::remove_file(&fresh);
-    let _ = std::fs::remove_file(path);
+    let _ = writes.replace(path, || std::fs::remove_file(path));
     if let Some(error) = error {
         Err(error)
     } else {
@@ -558,6 +656,42 @@ mod tests {
     use crate::config::temp_dir;
 
     #[test]
+    fn exclusive_cookie_copy_does_not_modify_or_delete_a_collision() {
+        let path = crate::config::temp_dir("cookie-collision").join("existing.txt");
+        std::fs::write(&path, "original").unwrap();
+        let result = JarCopy::write_new(path.clone(), "replacement");
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn cookie_publication_revokes_pending_launches_under_the_same_lock() {
+        use std::sync::mpsc;
+        let epoch = WriteEpoch::default();
+        let source = PathBuf::from("current-source");
+        epoch.set_source(Some(source.clone()));
+        let old = epoch.permit();
+        epoch.replace(Path::new("obsolete-source"), || ());
+        assert!(old.is_current());
+        let update = epoch.clone();
+        let (locked, lock) = mpsc::channel();
+        let (release, held) = mpsc::channel();
+        let refresh = std::thread::spawn(move || {
+            update.replace(&source, || {
+                locked.send(()).unwrap();
+                held.recv().unwrap();
+            })
+        });
+        lock.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(epoch.0.try_lock().is_err(), "publication must hold the launch lock");
+        release.send(()).unwrap();
+        refresh.join().unwrap();
+        assert!(!old.is_current());
+        assert!(epoch.permit().is_current());
+    }
+
+    #[test]
     fn sapisidhash_matches_youtube_web_client() {
         // Reference computed with Python's hashlib, as in ytv.
         assert_eq!(sapisidhash(1_700_000_000, "abcSAPISID"), "1700000000_b4d59c573190b5106be035dd4b3e304f7edd9c46");
@@ -688,6 +822,13 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "login");
         drop(copy);
         assert!(!a.exists() && !b.exists(), "removed after the run");
+        let cache = jar.parent().unwrap().join("cache");
+        let snapshot = JarCopy::in_cache(&jar, &cache).unwrap();
+        assert_eq!(snapshot.path().parent(), Some(cache.as_path()));
+        assert_eq!(std::fs::read_to_string(snapshot.path()).unwrap(), "login");
+        let snapshot_path = snapshot.path().to_owned();
+        drop(snapshot);
+        assert!(!snapshot_path.exists());
         let mpv = player_jar(&jar);
         assert_ne!(mpv, jar);
         assert_eq!(std::fs::read_to_string(&mpv).unwrap(), "login");

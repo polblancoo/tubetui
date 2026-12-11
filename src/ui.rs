@@ -85,7 +85,7 @@ pub struct Icons {
     /// In `Section::ALL` order.
     pub sections: [&'static str; 17],
     /// In `Setting::ALL` order.
-    pub settings: [&'static str; 34],
+    pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
     pub tab: &'static str,
     pub live: &'static str,
@@ -117,8 +117,8 @@ impl Icons {
 const EMOJI: Icons = Icons {
     sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🔎", "📡", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
-        "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🎬", "🎧", "⏩", "🎙", "⏭", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎞", "✨",
-        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🔔", "⭐", "⬆", "📝",
+        "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🎬", "🎧", "⏩", "🎙", "⏭", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱",
+        "🎞", "✨", "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🔔", "⭐", "⬆", "📝",
     ],
     logo: "❯_",
     tab: "🎬",
@@ -158,9 +158,9 @@ const NERD: Icons = Icons {
     ],
     settings: [
         "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f008}", "\u{f025}",
-        "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f04b}", "\u{f0d0}",
-        "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
-        "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f044}",
+        "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f1da}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}",
+        "\u{f245}", "\u{f04b}", "\u{f0d0}", "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}",
+        "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f044}",
     ],
     logo: "\u{f120}",
     tab: "\u{f144}",
@@ -181,8 +181,8 @@ const NERD: Icons = Icons {
 const UNICODE: Icons = Icons {
     sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "⌕", "⌁", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
-        "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "▶", "♪", "»", "☊", "↠", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈", "✸", "▷", "♫",
-        "▭", "#", "⇅", "✚", "◉", "▯", "♪", "★", "↑", "✎",
+        "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "▶", "♪", "»", "☊", "↠", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈",
+        "✸", "▷", "♫", "▭", "#", "⇅", "✚", "◉", "▯", "♪", "★", "↑", "✎",
     ],
     logo: "❯_",
     tab: "▶",
@@ -1560,8 +1560,9 @@ fn readable_name(name: &str, width: usize) -> String {
 
 fn setting_row(state: &State, icon: &str, setting: Setting) -> ListItem<'static> {
     let value = state.setting_value(setting);
-    let mut spans =
-        vec![Span::raw(format!(" {icon} ")), Span::styled(pad_cells(setting.label(state.lang()), 44), fg())];
+    let label = setting.label(state.lang());
+    let width = (Span::raw(label).width() + 1).max(44);
+    let mut spans = vec![Span::raw(format!(" {icon} ")), Span::styled(pad_cells(label, width), fg())];
     if !value.is_empty() {
         spans.push(Span::styled(value, Style::new().fg(yellow()).bold()));
     }
@@ -2208,7 +2209,11 @@ mod tests {
     }
 
     fn render_sized(state: &State, view: &View, width: u16) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+        render_at(state, view, width, 40)
+    }
+
+    fn render_at(state: &State, view: &View, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|f| draw(f, state, view)).unwrap();
         let buffer = terminal.backend().buffer();
         buffer
@@ -2360,7 +2365,7 @@ mod tests {
 
     #[test]
     fn settings_screen_shows_labels_and_values() {
-        let screen = render(&open_settings());
+        let screen = render_at(&open_settings(), &VIEW, 130, Setting::ALL.len() as u16 + 8);
         for setting in Setting::ALL {
             assert!(screen.contains(setting.label(Lang::Es)), "{setting:?}\n{screen}");
         }

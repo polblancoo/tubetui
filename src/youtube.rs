@@ -961,6 +961,69 @@ pub fn size(url: &str, format: &str, cookies: Option<&Path>) -> Result<crate::do
     Ok(crate::domain::parse_size(&run_yt_dlp(&args)?))
 }
 
+pub fn is_video_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// Attempts to mark a completed video. A successful exit only confirms that
+/// yt-dlp finished. Tracking failures may be nonfatal and history can be paused.
+pub fn mark_watched(cookies: &Path, id: &str, permit: &session::WritePermit) -> std::io::Result<()> {
+    let mut command = Command::new(crate::doctor::program("yt-dlp"));
+    mark_watched_with(&mut command, cookies, id, permit)
+}
+
+fn mark_watched_with(
+    command: &mut Command,
+    cookies: &Path,
+    id: &str,
+    permit: &session::WritePermit,
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::process::Stdio;
+
+    if !is_video_id(id) || !session::has_login(&std::fs::read_to_string(cookies)?) {
+        return Err(Error::new(ErrorKind::InvalidInput, "a YouTube video and login are required"));
+    }
+    let copy = JarCopy::new(cookies)?;
+    command
+        .args(["--ignore-config", "--mark-watched", "--simulate", "--no-playlist", "--cookies"])
+        .arg(copy.path())
+        .arg("--")
+        .arg(format!("{ORIGIN}/watch?v={id}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let child = permit.while_current(|| command.spawn())?;
+    wait_for_history(child, permit, Duration::from_secs(45))
+}
+
+fn wait_for_history(
+    mut child: std::process::Child,
+    permit: &session::WritePermit,
+    timeout: Duration,
+) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let deadline = std::time::Instant::now() + timeout;
+    let error = loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err(Error::other("yt-dlp failed to mark the video")),
+            Ok(None) => {}
+            Err(error) => break error,
+        }
+        if !permit.is_current() {
+            break ErrorKind::Interrupted.into();
+        }
+        if std::time::Instant::now() >= deadline {
+            break ErrorKind::TimedOut.into();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let _ = child.kill();
+    child.wait()?;
+    Err(error)
+}
+
 fn run_yt_dlp(args: &[String]) -> Result<String, YoutubeError> {
     let output = Command::new(crate::doctor::program("yt-dlp")).args(args).output()?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -1168,6 +1231,63 @@ fn percent_encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn mark_watched_uses_one_canonical_url_and_cleans_up_its_cookie_copy() {
+        let dir = crate::config::temp_dir("mark-watched");
+        let jar = dir.join("source.txt");
+        std::fs::write(&jar, ".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tsynthetic\n").unwrap();
+        let mut fake = Command::new("sh");
+        fake.current_dir(&dir).args([
+            "-c",
+            r#"
+            [ "$#" = 8 ] &&
+            [ "$1" = --ignore-config ] && [ "$2" = --mark-watched ] &&
+            [ "$3" = --simulate ] && [ "$4" = --no-playlist ] &&
+            [ "$5" = --cookies ] && [ "$6" != source.txt ] && [ -s "$6" ] &&
+            [ "$7" = -- ] && [ "$8" = 'https://www.youtube.com/watch?v=abcdefghijk' ] || exit 3
+            printf '%s' "$6" > copy-path
+            "#,
+            "fake-yt-dlp",
+        ]);
+        let permit = session::WriteEpoch::default().permit();
+        mark_watched_with(&mut fake, &jar, "abcdefghijk", &permit).unwrap();
+        let copy = std::fs::read_to_string(dir.join("copy-path")).unwrap();
+        assert_ne!(Path::new(&copy), jar);
+        assert!(!Path::new(&copy).exists());
+
+        let mut fail = Command::new("sh");
+        fail.args(["-c", "echo private-diagnostic >&2; exit 1"]);
+        let error = mark_watched_with(&mut fail, &jar, "abcdefghijk", &permit).unwrap_err();
+        assert!(!error.to_string().contains("private-diagnostic"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "failed runs also clean up");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_revocation_prevents_spawn_and_reaps_a_started_child() {
+        use std::io::ErrorKind;
+
+        let epoch = session::WriteEpoch::default();
+        let permit = epoch.permit();
+        let mut command = Command::new("sh");
+        command.args(["-c", "while :; do :; done"]);
+        let child = permit.while_current(|| command.spawn()).unwrap();
+        let pid = child.id();
+        epoch.revoke();
+        assert_eq!(permit.while_current(|| command.spawn()).unwrap_err().kind(), ErrorKind::Interrupted);
+        assert_eq!(
+            wait_for_history(child, &permit, Duration::from_secs(5)).unwrap_err().kind(),
+            ErrorKind::Interrupted
+        );
+        let result = Command::new("sh").args(["-c", "kill -0 \"$1\"", "verify", &pid.to_string()]).output().unwrap();
+        assert!(!result.status.success(), "the direct child must be reaped");
+        let permit = epoch.permit();
+        let child = permit.while_current(|| command.spawn()).unwrap();
+        assert_eq!(wait_for_history(child, &permit, Duration::ZERO).unwrap_err().kind(), ErrorKind::TimedOut);
+    }
 
     const SEARCH: &str = include_str!("../tests/fixtures/search.json");
 

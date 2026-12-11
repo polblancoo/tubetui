@@ -21,7 +21,7 @@ use ratatui::layout::Rect;
 
 use tubetui::anim::Animations;
 use tubetui::app::{Action, Effect, Playback, PlayerCommand, SettingValue, State};
-use tubetui::config::{self, Config, PROXY_VARS};
+use tubetui::config::{self, Config, PROXY_VARS, PlayerMode};
 use tubetui::fast::Direct;
 use tubetui::domain::{Live, TabId, Video};
 use tubetui::i18n::Lang;
@@ -203,8 +203,8 @@ struct Runtime {
     mouse_on: bool,
     /// The last left click, to tell double clicks.
     last_click: Option<(Instant, u16, u16)>,
-    /// `xwininfo`, `xdotool` and `xprop` are installed (overlay mode needs them).
-    x11_tools: bool,
+    /// Programs overlay mode needs that are not installed.
+    x11_missing: Vec<&'static str>,
     /// Overlay: where the terminal's cell grid starts on the screen, and when it was checked.
     grid: Option<(i32, i32)>,
     grid_checked: Option<Instant>,
@@ -267,7 +267,7 @@ impl Runtime {
             thumbs: Thumbnails::default(),
             mouse_on: false,
             last_click: None,
-            x11_tools: ["xwininfo", "xdotool", "xprop"].iter().all(|tool| on_path(tool)),
+            x11_missing: player::OVERLAY_TOOLS.into_iter().filter(|tool| !on_path(tool)).collect(),
             grid: None,
             grid_checked: None,
             away: false,
@@ -296,7 +296,7 @@ impl Runtime {
 
     fn mode(&self) -> Mode {
         match player::resolve_mode(self.state.config.player.mode, |key| std::env::var(key).ok()) {
-            Mode::Overlay if !self.x11_tools => Mode::Window,
+            Mode::Overlay if !self.x11_missing.is_empty() => Mode::Window,
             mode => mode,
         }
     }
@@ -1038,6 +1038,12 @@ impl Runtime {
     fn open(&mut self, id: TabId, playback: &Playback, with_cookies: bool, direct: Option<&Direct>, screen: Rect) {
         if self.mode() == Mode::Overlay {
             self.grid = player::grid_origin(player::cell_size());
+        } else if self.state.config.player.mode == PlayerMode::Overlay
+            && !playback.audio_only
+            && let Some(why) =
+                player::overlay_problem(|key| std::env::var(key).ok(), &self.x11_missing, self.state.lang())
+        {
+            self.state.status = why;
         }
         let geometry = ui::video_area(&self.state, screen).map(|a| Geometry::new(a, player::cell_size())).map(|g| {
             match self.grid.filter(|_| self.mode() == Mode::Overlay) {

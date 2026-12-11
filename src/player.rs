@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::PlayerCommand;
 use crate::fast::{self, Direct};
+use crate::i18n::Lang;
 use crate::config::{regional_subtitles, sub_langs, Language, PlayerConfig, PlayerMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,39 @@ pub fn resolve_mode(mode: PlayerMode, env: impl Fn(&str) -> Option<String>) -> M
             if kitty && !in_multiplexer(&env) { Mode::Embedded } else { Mode::Window }
         }
     }
+}
+
+/// The programs overlay mode needs to place its window.
+pub const OVERLAY_TOOLS: [&str; 3] = ["xdotool", "xwininfo", "xprop"];
+
+/// Why overlay mode can't work here (it then plays in a normal window), in
+/// words for the status bar; `None` when it can.
+pub fn overlay_problem(env: impl Fn(&str) -> Option<String>, missing: &[&str], lang: Lang) -> Option<String> {
+    let why = if env("DISPLAY").is_none() || env("XDG_SESSION_TYPE").as_deref() == Some("wayland") {
+        lang.pick("necesita X11", "needs X11").to_owned()
+    } else if in_multiplexer(&env) {
+        lang.pick("no funciona dentro de tmux o zellij", "doesn't work inside tmux or zellij").to_owned()
+    } else if env("WINDOWID").is_none() {
+        lang.pick("esta terminal no dice cuál es su ventana", "this terminal doesn't say which window is its own").to_owned()
+    } else if !missing.is_empty() {
+        format!("{} {}", lang.pick("falta instalar", "please install"), missing.join(", "))
+    } else {
+        return None;
+    };
+    Some(format!("{}: {why}", lang.pick("Superpuesto no disponible, uso una ventana", "No overlay, using a window")))
+}
+
+/// Tiling window managers would put the overlay beside the terminal like any
+/// window: tells i3 to let it float, without borders.
+fn float_in_i3() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if std::env::var_os("I3SOCK").is_none() {
+        return;
+    }
+    ONCE.call_once(|| {
+        let rule = format!("for_window [instance=\"{OVERLAY_NAME}\"] floating enable, border pixel 0");
+        let _ = Command::new("i3-msg").arg(rule).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    });
 }
 
 /// Where the video goes, in the units mpv's kitty output expects.
@@ -611,6 +645,9 @@ impl Player {
             Mode::Embedded => Stdio::inherit(), // frames go to our terminal
             Mode::Window | Mode::Overlay => Stdio::null(),
         };
+        if mode == Mode::Overlay {
+            float_in_i3();
+        }
         let mut command = Command::new(crate::doctor::program("mpv"));
         // mpv asks yt-dlp for the streams: tell it where yt-dlp is if it is not on PATH.
         if let Some(yt_dlp) = crate::doctor::find("yt-dlp") {
@@ -1124,6 +1161,16 @@ mod tests {
             args.iter().any(|a| a.starts_with("--ytdl-raw-options=") && a.ends_with(",cookies=/c.txt")),
             "{args:?}"
         );
+    }
+
+    #[test]
+    fn overlay_says_why_it_cannot_work() {
+        let x11 = |key: &str| ["DISPLAY", "WINDOWID"].contains(&key).then(|| "1".to_string());
+        assert_eq!(overlay_problem(x11, &[], Lang::En), None);
+        assert!(overlay_problem(x11, &["xdotool"], Lang::En).unwrap().ends_with("please install xdotool"));
+        let no_window = |key: &str| (key == "DISPLAY").then(|| ":0".to_string());
+        assert!(overlay_problem(no_window, &[], Lang::Es).unwrap().contains("ventana"));
+        assert!(overlay_problem(|_| None, &[], Lang::En).unwrap().contains("X11"));
     }
 
     #[test]

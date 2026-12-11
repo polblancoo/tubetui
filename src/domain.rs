@@ -252,6 +252,9 @@ pub struct Channel {
     pub handle: Option<String>,
     /// What the channel says about itself, as YouTube shortens it.
     pub description: Option<String>,
+    /// The address of its profile picture.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 /// One result of a general search.
@@ -279,6 +282,8 @@ pub struct Playlist {
     pub title: String,
     /// As YouTube says it: `"12 videos"`.
     pub count: Option<String>,
+    /// The id of the video whose thumbnail stands for it.
+    pub thumbnail: Option<String>,
 }
 
 impl Playlist {
@@ -320,6 +325,7 @@ pub(crate) fn channel(id: &str) -> Channel {
         followers: None,
         handle: None,
         description: None,
+        avatar: None,
     }
 }
 

@@ -258,8 +258,12 @@ impl Thumbnails {
     }
 }
 
+/// `id` is a video's, or the whole address of a channel's picture.
 fn download(id: &str) -> Result<Thumb, String> {
-    let url = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
+    let url = match id.starts_with("https://") {
+        true => id.to_owned(),
+        false => format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"),
+    };
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
     let mut jpeg = Vec::new();
     let reply = agent.get(&url).call().map_err(|e| e.to_string())?;
@@ -267,8 +271,9 @@ fn download(id: &str) -> Result<Thumb, String> {
     decode(&jpeg)
 }
 
-fn decode(jpeg: &[u8]) -> Result<Thumb, String> {
-    let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+/// A JPEG, or the PNG some profile pictures are.
+fn decode(bytes: &[u8]) -> Result<Thumb, String> {
+    let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
     let rgb = image.to_rgb8();
     Ok(Thumb { width: rgb.width(), height: rgb.height(), rgb: rgb.into_raw() })
 }

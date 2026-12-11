@@ -12,7 +12,7 @@ use ratatui::widgets::{
 };
 
 use crate::app::SettingsGroup;
-use crate::app::{
+use crate::app::{PREVIEW_WIDTHS, 
     Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
 use crate::config::{IconSet, Language, donations};
@@ -29,9 +29,8 @@ use crate::youtube::Watch;
 use crate::youtube::{ChannelTab, Items, Rating, compact};
 use crate::{keymap, session};
 
-pub const SIDEBAR_WIDTH: u16 = 26;
-/// Width of the preview panel next to video lists.
-const PREVIEW_WIDTH: u16 = 46;
+/// Columns a list keeps however wide the preview panel is asked to be.
+const LIST_MIN_WIDTH: u16 = 40;
 /// Video lists narrower than this show no preview panel.
 const PREVIEW_MIN_WIDTH: u16 = 96;
 const CHANNEL_WIDTH: usize = 20;
@@ -253,18 +252,17 @@ pub struct Areas {
     pub hints: Rect,
 }
 
-pub fn areas(area: Rect, sidebar: bool) -> Areas {
+pub fn areas(area: Rect, menu_width: u16) -> Areas {
     let [body, status, hints] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    let width = if sidebar { SIDEBAR_WIDTH } else { 0 };
-    let [side, main] = Layout::horizontal([Constraint::Length(width), Constraint::Fill(1)]).areas(body);
+    let [side, main] = Layout::horizontal([Constraint::Length(menu_width), Constraint::Fill(1)]).areas(body);
     let [tabs, content] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(main);
-    Areas { sidebar: sidebar.then_some(side), tabs, content, status, hints }
+    Areas { sidebar: (menu_width > 0).then_some(side), tabs, content, status, hints }
 }
 
 /// [`areas`], with a line taken from the content for the sub-tabs when they show.
 fn layout(state: &State, screen: Rect) -> (Areas, Option<Rect>) {
-    let mut areas = areas(screen, state.sidebar);
+    let mut areas = areas(screen, state.menu_width());
     if state.sub_tab().is_none() {
         return (areas, None);
     }
@@ -382,7 +380,9 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
     let listing = state.listing()?;
     let (_, rest) = split_prompt(state, areas.content);
     let list = match listing.items {
-        Items::Videos(_) | Items::Channels(_) | Items::Results(_) => split_preview(rest).0,
+        Items::Videos(_) | Items::Channels(_) | Items::Results(_) | Items::Playlists(_) => {
+            split_preview(state, rest).0
+        }
         Items::About | Items::System => return None,
         _ => rest,
     };
@@ -407,7 +407,7 @@ pub fn video_area(state: &State, area: Rect) -> Option<Rect> {
         return None;
     }
     state.active_tab().filter(|t| !t.playback.audio_only)?;
-    let cells = if state.fullscreen { area } else { Block::bordered().inner(areas(area, state.sidebar).content) };
+    let cells = if state.fullscreen { area } else { Block::bordered().inner(areas(area, state.menu_width()).content) };
     under_context_menu(state, area, cells)
 }
 
@@ -923,20 +923,33 @@ fn split_prompt(state: &State, area: Rect) -> (Option<Rect>, Rect) {
 }
 
 /// A video list and, when there is room, the preview panel beside it.
-fn split_preview(area: Rect) -> (Rect, Option<Rect>) {
+fn split_preview(state: &State, area: Rect) -> (Rect, Option<Rect>) {
     if area.width < PREVIEW_MIN_WIDTH {
         return (area, None);
     }
-    let [list, preview] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(PREVIEW_WIDTH)]).areas(area);
+    let wanted = state.config.ui.preview_width.clamp(*PREVIEW_WIDTHS.start(), *PREVIEW_WIDTHS.end());
+    let width = wanted.min(area.width - LIST_MIN_WIDTH);
+    let [list, preview] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(area);
     (list, Some(preview))
 }
 
 /// The cells of the thumbnail inside a preview panel: 16:9, taking terminal
-/// cells as about twice as tall as wide.
+/// cells as about twice as tall as wide. A very wide panel keeps room below
+/// for the text, with the picture centered.
 fn thumbnail_cells(preview: Rect) -> Rect {
     let inner = Block::bordered().inner(preview);
-    let rows = (inner.width as u32 * 9 / 32) as u16;
-    Rect { height: rows.min(inner.height), ..inner }
+    let full = (inner.width as u32 * 9 / 32) as u16;
+    let rows = full.min((u32::from(inner.height) * 2 / 3) as u16);
+    let width = if rows < full { (u32::from(rows) * 32 / 9) as u16 } else { inner.width };
+    Rect { x: inner.x + (inner.width - width) / 2, width, height: rows, ..inner }
+}
+
+/// A channel's picture is square: as tall as a video's would be, centered.
+fn avatar_cells(preview: Rect) -> Rect {
+    let picture = thumbnail_cells(preview);
+    let inner = Block::bordered().inner(preview);
+    let rows = picture.height.min(inner.width / 2).min(10);
+    Rect { x: inner.x + (inner.width - rows * 2) / 2, width: rows * 2, height: rows, ..picture }
 }
 
 /// Where the thumbnail of the selected video goes, with that video's id.
@@ -946,14 +959,15 @@ pub fn thumbnail_area(state: &State, screen: Rect) -> Option<(String, Rect)> {
     }
     if let Some(tab) = state.active_tab() {
         let video = tab.playback.video.as_ref().filter(|_| state.details_shown(tab) && !state.fullscreen)?;
-        let inner = Block::bordered().inner(areas(screen, state.sidebar).content);
+        let inner = Block::bordered().inner(areas(screen, state.menu_width()).content);
         let cells = watch_layout(inner).thumbnail;
         return under_context_menu(state, screen, cells).filter(|c| c.height > 0).map(|c| (video.id.clone(), c));
     }
-    let video = state.videos_from_selection(0).first()?;
+    let (picture, square) = state.picture_selected()?;
     let (_, list) = split_prompt(state, layout(state, screen).0.content);
-    let (_, preview) = split_preview(list);
-    Some((video.id.clone(), under_context_menu(state, screen, thumbnail_cells(preview?))?))
+    let preview = split_preview(state, list).1?;
+    let cells = if square { avatar_cells(preview) } else { thumbnail_cells(preview) };
+    Some((picture, under_context_menu(state, screen, cells)?))
 }
 
 fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, area: Rect) {
@@ -1216,11 +1230,11 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         }
         Items::Channels(channels) => {
             // The description goes in the panel when there is one, other details in the row.
-            let panel = split_preview(area).1.is_some();
+            let panel = split_preview(state, area).1.is_some();
             channels.iter().map(|c| channel_row(state, icons, c, panel)).collect()
         }
         Items::Results(hits) => {
-            let panel = split_preview(area).1.is_some();
+            let panel = split_preview(state, area).1.is_some();
             hits.iter()
                 .map(|hit| match hit {
                     Hit::Video(v) => video_row(state, icons, view, v),
@@ -1254,21 +1268,26 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         .highlight_symbol(if focused { "▌" } else { " " })
         .highlight_style(highlight);
     let selected = (!listing.items.is_empty()).then_some(listing.selected);
-    let area = match (&listing.items, split_preview(area)) {
+    let area = match (&listing.items, split_preview(state, area)) {
         (Items::Videos(videos), (left, Some(preview))) => {
             draw_preview(frame, state, icons, view, videos.get(listing.selected), preview);
             left
         }
         (Items::Channels(channels), (left, Some(preview))) => {
-            draw_channel_preview(frame, state, icons, channels.get(listing.selected), preview);
+            draw_channel_preview(frame, state, icons, view, channels.get(listing.selected), preview);
             left
         }
         (Items::Results(hits), (left, Some(preview))) => {
             match hits.get(listing.selected) {
-                Some(Hit::Channel(c)) => draw_channel_preview(frame, state, icons, Some(c), preview),
+                Some(Hit::Channel(c)) => draw_channel_preview(frame, state, icons, view, Some(c), preview),
                 Some(Hit::Video(v)) => draw_preview(frame, state, icons, view, Some(v), preview),
-                _ => draw_preview(frame, state, icons, view, None, preview),
+                Some(Hit::Playlist(p)) => draw_playlist_preview(frame, state, view, Some(p), preview),
+                None => draw_preview(frame, state, icons, view, None, preview),
             }
+            left
+        }
+        (Items::Playlists(playlists), (left, Some(preview))) => {
+            draw_playlist_preview(frame, state, view, playlists.get(listing.selected), preview);
             left
         }
         _ => area,
@@ -1301,16 +1320,7 @@ fn draw_preview(frame: &mut Frame, state: &State, icons: &Icons, view: &View, vi
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(v) = video else { return };
-    let text_area = if view.thumbnails {
-        let image = thumbnail_cells(area);
-        frame.render_widget(
-            Paragraph::new("⏳").fg(muted()).alignment(Alignment::Center),
-            Rect { y: image.y + image.height / 2, height: 1, ..image },
-        );
-        Rect { y: image.bottom() + 1, height: inner.bottom().saturating_sub(image.bottom() + 1), ..inner }
-    } else {
-        inner
-    };
+    let text_area = if view.thumbnails { under_picture(frame, thumbnail_cells(area), inner) } else { inner };
     let mut details = vec![length_label(state, v)];
     if let Some(ts) = v.published {
         let (date, age) = date_labels(ts, view.now, lang);
@@ -1343,6 +1353,32 @@ fn draw_preview(frame: &mut Frame, state: &State, icons: &Icons, view: &View, vi
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), text_area);
 }
 
+/// Marks where the runtime draws a picture, and gives what is left of the
+/// panel below it.
+fn under_picture(frame: &mut Frame, picture: Rect, inner: Rect) -> Rect {
+    frame.render_widget(
+        Paragraph::new("⏳").fg(muted()).alignment(Alignment::Center),
+        Rect { y: picture.y + picture.height / 2, height: 1, ..picture },
+    );
+    Rect { y: picture.bottom() + 1, height: inner.bottom().saturating_sub(picture.bottom() + 1), ..inner }
+}
+
+/// The selected playlist: the thumbnail of its first video, name and size.
+fn draw_playlist_preview(frame: &mut Frame, state: &State, view: &View, playlist: Option<&Playlist>, area: Rect) {
+    let lang = state.lang();
+    let block = panel(lang.pick(" Lista ", " Playlist "), muted());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let Some(p) = playlist else { return };
+    let pictured = view.thumbnails && p.thumbnail.is_some();
+    let text_area = if pictured { under_picture(frame, thumbnail_cells(area), inner) } else { inner };
+    let mut lines = vec![Line::from(p.name(lang)).fg(fg()).bold(), Line::from("")];
+    if let Some(count) = &p.count {
+        lines.push(Line::from(count.as_str()).fg(muted()));
+    }
+    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), text_area);
+}
+
 /// "Te gusta" / "No te gusta" when I voted on the video.
 fn rating_line(state: &State, icons: &Icons, id: &str) -> Option<Line<'static>> {
     let lang = state.lang();
@@ -1356,12 +1392,21 @@ fn rating_line(state: &State, icons: &Icons, id: &str) -> Option<Line<'static>> 
 }
 
 /// The selected channel: name, subscribers and its whole description.
-fn draw_channel_preview(frame: &mut Frame, state: &State, icons: &Icons, channel: Option<&Channel>, area: Rect) {
+fn draw_channel_preview(
+    frame: &mut Frame,
+    state: &State,
+    icons: &Icons,
+    view: &View,
+    channel: Option<&Channel>,
+    area: Rect,
+) {
     let lang = state.lang();
     let block = panel(lang.pick(" Canal ", " Channel "), muted());
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(c) = channel else { return };
+    let pictured = view.thumbnails && c.avatar.is_some();
+    let inner = if pictured { under_picture(frame, avatar_cells(area), inner) } else { inner };
     let mut lines = vec![Line::from(c.name.as_str()).fg(magenta()).bold()];
     if let Some(handle) = &c.handle {
         lines.push(Line::from(handle.as_str()).fg(cyan()));
@@ -2389,10 +2434,10 @@ mod tests {
     #[test]
     fn layout_reserves_status_and_hint_lines() {
         let area = Rect::new(0, 0, 100, 30);
-        let with = areas(area, true);
-        assert_eq!(with.sidebar.unwrap().width, SIDEBAR_WIDTH);
-        assert_eq!(with.content.x, SIDEBAR_WIDTH);
-        let without = areas(area, false);
+        let with = areas(area, 26);
+        assert_eq!(with.sidebar.unwrap().width, 26);
+        assert_eq!(with.content.x, 26);
+        let without = areas(area, 0);
         assert_eq!(without.sidebar, None);
         assert_eq!(without.content, Rect::new(0, 1, 100, 27));
         assert_eq!(without.status, Rect::new(0, 28, 100, 1));
@@ -2403,7 +2448,7 @@ mod tests {
     fn video_area_only_for_video_tabs_without_dialogs() {
         let area = Rect::new(0, 0, 100, 30);
         let mut s = with_tab();
-        assert_eq!(video_area(&s, area), Some(Block::bordered().inner(areas(area, true).content)));
+        assert_eq!(video_area(&s, area), Some(Block::bordered().inner(areas(area, 26).content)));
         s.update(Action::ToggleHelp);
         assert_eq!(video_area(&s, area), None);
         s.update(Action::ToggleHelp);
@@ -2757,8 +2802,8 @@ mod tests {
         let screen_area = Rect::new(0, 0, 130, 40);
         let (id, cells) = thumbnail_area(&s, screen_area).unwrap();
         assert_eq!(id, "b", "the selected video");
-        assert_eq!(cells.width, PREVIEW_WIDTH - 2);
-        assert_eq!(cells.height, (PREVIEW_WIDTH - 2) * 9 / 32);
+        assert_eq!(cells.width, 46 - 2);
+        assert_eq!(cells.height, (46 - 2) * 9 / 32);
         s.update(Action::ToggleHelp);
         assert_eq!(thumbnail_area(&s, screen_area), None, "kitty would draw it over the help");
         s.update(Action::ToggleHelp);
@@ -2808,7 +2853,7 @@ mod tests {
         let screen = render_with(&s, &View { playing: Some(info.clone()), ..VIEW });
         let bottom = screen.lines().find(|l| l.contains("2:00")).unwrap_or_default();
         assert!(bottom.contains("▶ 0:30 ━"), "{screen}");
-        let content = areas(Rect::new(0, 0, 130, 40), s.sidebar).content;
+        let content = areas(Rect::new(0, 0, 130, 40), s.menu_width()).content;
         let (bar, duration) = progress_bar(&info, content).unwrap();
         assert_eq!(duration, 120.0);
         let track = bottom.split("0:30 ").nth(1).and_then(|t| t.split(" 2:00").next()).unwrap();
@@ -2880,7 +2925,7 @@ mod tests {
         assert_eq!(spot_at(&s, find(&screen, "Inicio ")), Some(Spot::Tab(0)));
         assert_eq!(spot_at(&s, (80, 20)), Some(Spot::Video));
         let info = Info { position: Some(0.0), duration: Some(100.0), ..Info::default() };
-        let content = areas(screen_area, s.sidebar).content;
+        let content = areas(screen_area, s.menu_width()).content;
         let (bar, _) = progress_bar(&info, content).unwrap();
         assert_eq!(spot(&s, Some(&info), screen_area, bar.x, bar.y), Some(Spot::Progress(0)));
         let middle = spot(&s, Some(&info), screen_area, bar.x + bar.width / 2, bar.y);

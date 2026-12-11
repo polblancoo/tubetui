@@ -192,6 +192,10 @@ impl Language {
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub sidebar: bool,
+    /// Columns of the menu (`{` and `}` change it).
+    pub sidebar_width: u16,
+    /// Columns of the preview panel beside a list (`<` and `>` change it).
+    pub preview_width: u16,
     pub max_tabs: usize,
     pub icons: IconSet,
     pub theme: Theme,
@@ -446,6 +450,8 @@ impl Default for UiConfig {
             theme: Theme::default(),
             border: Border::default(),
             lang: None,
+            sidebar_width: 26,
+            preview_width: 46,
             thumbnails: true,
             mouse: true,
             splash: true,

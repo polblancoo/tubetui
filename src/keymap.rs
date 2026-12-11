@@ -35,6 +35,9 @@ pub const SEEK_SECONDS: i32 = 5;
 pub const VOLUME_STEP: i32 = 5;
 
 /// `Ctrl+y` commands. Digits (`0`–`9`, go to tab) are handled apart.
+/// Columns each press of `<` `>` `{` `}` adds or takes.
+const RESIZE_STEP: i16 = 4;
+
 pub const PREFIX: &[(char, Action, Text)] = &[
     ('b', Action::ToggleSidebar, Text::new("mostrar / ocultar el menú", "show / hide the menu")),
     ('m', Action::FocusMenu, Text::new("ir al menú", "go to the menu")),
@@ -70,7 +73,7 @@ pub const IN_LISTS: &[(&str, Text)] = &[
     ("↑ ↓  j k", Text::new("moverse", "move")),
     ("Enter", Text::new("ver video · abrir canal · cambiar opción", "play · open channel · change option")),
     ("Esc h  ← →", Text::new("volver · ← → cambian de solapa", "back · ← → switch sub-tabs")),
-    ("Tab", Text::new("ir al menú", "go to the menu")),
+    ("Tab  < > { }", Text::new("ir al menú · ancho de columnas", "go to the menu · column widths")),
     ("/", Text::new("buscar · en archivos e historial: filtrar", "search · in files and history: filter")),
     ("v  t  o", Text::new("vistos · t: todo o lo mío · o: ordenar", "watched · t: all or mine · o: sort")),
     ("espacio m r", Text::new("marcar · mover · renombrar archivos", "mark · move · rename files")),
@@ -172,6 +175,10 @@ pub const NAMED: &[(&str, Action)] = &[
     ("quality", Action::CycleQuality),
     ("watch_later", Action::ToggleLater),
     ("youtube_watch_later", Action::YoutubeLater),
+    ("preview_narrower", Action::ResizePreview(-RESIZE_STEP)),
+    ("preview_wider", Action::ResizePreview(RESIZE_STEP)),
+    ("menu_narrower", Action::ResizeMenu(-RESIZE_STEP)),
+    ("menu_wider", Action::ResizeMenu(RESIZE_STEP)),
     ("subscribe", Action::ToggleSubscription),
     ("download", Action::Download),
     ("sound_only", Action::Listen),
@@ -271,6 +278,10 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
         KeyCode::Char('d') => return Some(Action::Download),
         KeyCode::Char('a') => return Some(Action::Listen),
         KeyCode::Char('c') => return Some(Action::OpenChannel),
+        KeyCode::Char('<') => return Some(Action::ResizePreview(-RESIZE_STEP)),
+        KeyCode::Char('>') => return Some(Action::ResizePreview(RESIZE_STEP)),
+        KeyCode::Char('{') => return Some(Action::ResizeMenu(-RESIZE_STEP)),
+        KeyCode::Char('}') => return Some(Action::ResizeMenu(RESIZE_STEP)),
         _ => {}
     }
     match (ctx.in_tab, ctx.related) {
@@ -394,7 +405,7 @@ mod tests {
         };
         use KeyCode::*;
         // Lists, and what works on a selected video.
-        check(LISTS, "jkh/vto mrxlwsgGdac", &[Up, Down, Left, Right, Enter, Esc, Tab, Delete]);
+        check(LISTS, "jkh/vto mrxlwsgGdac<>{}", &[Up, Down, Left, Right, Enter, Esc, Tab, Delete]);
         let tab = KeyContext { in_tab: true, ..LISTS };
         check(tab, " vbfmjioMT.,[]lsgGdac", &[Up, Down, Left, Right, Esc, Tab, PageUp, PageDown, Enter]);
         check(KeyContext { related: true, ..tab }, "jk", &[Up, Down, Enter, Esc, Tab]);

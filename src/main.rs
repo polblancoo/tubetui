@@ -550,9 +550,11 @@ impl Runtime {
                 if thumbnails {
                     let tab = self.state.active_tab();
                     let current = tab.and_then(|t| t.playback.video.as_ref()).map(|v| v.id.as_str());
+                    let selected = self.state.picture_selected().map(|(picture, _)| picture);
                     self.thumbs.want(
                         current
                             .into_iter()
+                            .chain(selected.as_deref())
                             .chain(self.state.videos_from_selection(THUMBS_AHEAD).iter().map(|v| v.id.as_str())),
                     );
                     if let Some(graphics) = graphics {

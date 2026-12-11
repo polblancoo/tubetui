@@ -401,7 +401,12 @@ fn parse_playlist_entries(json: &str) -> Result<Vec<Playlist>, serde_json::Error
     let entries = list["entries"].as_array().into_iter().flatten();
     Ok(entries
         .filter_map(|e| {
-            Some(Playlist { id: e["id"].as_str()?.to_owned(), title: e["title"].as_str()?.to_owned(), count: None })
+            Some(Playlist {
+                id: e["id"].as_str()?.to_owned(),
+                title: e["title"].as_str()?.to_owned(),
+                count: None,
+                thumbnail: video_pictured(e),
+            })
         })
         .collect())
 }
@@ -431,9 +436,15 @@ pub fn my_playlists(cookies: &Path) -> Result<Vec<Playlist>, YoutubeError> {
     let page = InnerTube::new(cookies)?.call("browse", json!({ "browseId": "FEplaylist_aggregation" }))?;
     // Named by `Playlist::name`.
     let fixed = ["LL", "WL"];
-    let mut playlists: Vec<Playlist> =
-        fixed.iter().map(|id| Playlist { id: (*id).into(), title: (*id).into(), count: None }).collect();
-    playlists.extend(collect_playlists(&page).into_iter().filter(|p| !fixed.contains(&p.id.as_str())));
+    let found = collect_playlists(&page);
+    let mut playlists: Vec<Playlist> = fixed
+        .iter()
+        .map(|id| {
+            let thumbnail = found.iter().find(|p| p.id == *id).and_then(|p| p.thumbnail.clone());
+            Playlist { id: (*id).into(), title: (*id).into(), count: None, thumbnail }
+        })
+        .collect();
+    playlists.extend(found.into_iter().filter(|p| !fixed.contains(&p.id.as_str())));
     Ok(playlists)
 }
 
@@ -456,12 +467,18 @@ pub fn collect_playlists(page: &Value) -> Vec<Playlist> {
             lockup["contentId"]
                 .as_str()
                 .zip(lockup["metadata"]["lockupMetadataViewModel"]["title"]["content"].as_str())
-                .map(|(id, title)| Playlist { id: id.to_owned(), title: title.to_owned(), count })
+                .map(|(id, title)| Playlist {
+                    id: id.to_owned(),
+                    title: title.to_owned(),
+                    count,
+                    thumbnail: video_pictured(&lockup["contentImage"]),
+                })
         } else if let Some(grid) = map.get("gridPlaylistRenderer") {
             grid["playlistId"].as_str().zip(text(&grid["title"])).map(|(id, title)| Playlist {
                 id: id.to_owned(),
                 title,
                 count: text(&grid["videoCountText"]).or_else(|| text(&grid["videoCountShortText"])),
+                thumbnail: video_pictured(&grid["thumbnail"]),
             })
         } else {
             None
@@ -471,6 +488,35 @@ pub fn collect_playlists(page: &Value) -> Vec<Playlist> {
         }
     });
     playlists
+}
+
+/// The id of the first video whose thumbnail `value` links to
+/// (`https://i.ytimg.com/vi/<id>/…`).
+fn video_pictured(value: &Value) -> Option<String> {
+    let mut found = None;
+    walk(value, &mut |map| {
+        if found.is_none()
+            && let Some((_, rest)) = map.get("url").and_then(Value::as_str).and_then(|url| url.split_once(".ytimg.com/vi"))
+        {
+            found = rest.split('/').nth(1).filter(|id| id.len() == 11).map(str::to_owned);
+        }
+    });
+    found
+}
+
+/// The profile picture among `thumbnails`, asked for as a small square JPEG.
+/// Only from where YouTube keeps them.
+fn avatar(thumbnails: &Value) -> Option<String> {
+    thumbnails.as_array()?.iter().rev().find_map(|t| {
+        let url = t["url"].as_str()?;
+        let address = url.strip_prefix("https:").unwrap_or(url).strip_prefix("//")?;
+        let (host, path) = address.split_once('/')?;
+        if !(host.ends_with(".ggpht.com") || host.ends_with(".googleusercontent.com")) {
+            return None;
+        }
+        let path = path.split('=').next()?;
+        Some(format!("https://{host}/{path}=s176-c-k-c0x00ffffff-no-rj"))
+    })
 }
 
 /// Ids of the videos in my YouTube watch history (its first page, the most
@@ -1209,6 +1255,7 @@ pub fn collect_channels(page: &Value) -> Vec<Channel> {
             followers,
             handle,
             description: text(&r["descriptionSnippet"]).and_then(description),
+            avatar: avatar(&r["thumbnail"]["thumbnails"]),
         });
     });
     channels
@@ -1239,6 +1286,7 @@ pub fn collect_guide_channels(guide: &Value) -> Vec<Channel> {
                 followers: None,
                 handle: None,
                 description: None,
+                avatar: avatar(&entry["thumbnail"]["thumbnails"]),
             });
         }
     });
@@ -1368,6 +1416,7 @@ struct ChannelEntry {
     /// The @handle.
     uploader_id: Option<String>,
     description: Option<String>,
+    thumbnails: Option<Value>,
 }
 
 /// Parses `yt-dlp --flat-playlist -J` video lists. Entries without a title
@@ -1418,6 +1467,7 @@ pub fn parse_channels(json: &str) -> Result<Vec<Channel>, serde_json::Error> {
             followers: e.channel_follower_count.map(|n| format!("{} suscriptores", compact(n))),
             handle: e.uploader_id.filter(|h| h.starts_with('@')),
             description: e.description.and_then(description),
+            avatar: e.thumbnails.as_ref().and_then(avatar),
             id: e.id,
         })
         .collect())
@@ -1570,6 +1620,19 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
+    #[test]
+    fn finds_the_pictures_of_channels_and_playlists() {
+        let thumbnails = json!([{ "url": "//yt3.googleusercontent.com/ytc/abc=s88-c-k-c0x00ffffff-no-rj-mo" }]);
+        assert_eq!(
+            avatar(&thumbnails).as_deref(),
+            Some("https://yt3.googleusercontent.com/ytc/abc=s176-c-k-c0x00ffffff-no-rj")
+        );
+        assert_eq!(avatar(&json!([{ "url": "https://example.com/a.jpg" }])), None, "only YouTube's");
+        let image = json!({ "a": { "sources": [{ "url": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg?x=1" }] } });
+        assert_eq!(video_pictured(&image).as_deref(), Some("abcdefghijk"));
+        assert_eq!(video_pictured(&json!({ "url": "https://i.ytimg.com/img/no_thumbnail.jpg" })), None);
+    }
+
     #[test]
     fn playlist_edits_name_the_video_and_the_action() {
         let add = playlist_edit("WL", "abc", true);
@@ -2092,8 +2155,8 @@ mod tests {
         assert_eq!(
             collect_playlists(&page),
             [
-                Playlist { id: "PLnew".into(), title: "Jazz".into(), count: Some("12 videos".into()) },
-                Playlist { id: "PLold".into(), title: "Rust".into(), count: Some("3".into()) },
+                Playlist { id: "PLnew".into(), title: "Jazz".into(), count: Some("12 videos".into()), thumbnail: None },
+                Playlist { id: "PLold".into(), title: "Rust".into(), count: Some("3".into()), thumbnail: None },
             ]
         );
         assert_eq!(Source::Playlist("PLx".into()).target(10), "https://www.youtube.com/playlist?list=PLx");

@@ -627,6 +627,10 @@ fn filter_items(items: &Items, query: &str) -> Items {
     }
 }
 
+/// How narrow and how wide the menu and the preview panel can get.
+pub const MENU_WIDTHS: std::ops::RangeInclusive<u16> = 16..=50;
+pub const PREVIEW_WIDTHS: std::ops::RangeInclusive<u16> = 30..=100;
+
 /// A yes/no question before something hard to undo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirm {
@@ -840,6 +844,9 @@ pub enum Action {
     /// Show or hide "Up next" and the comments on a video's page.
     ToggleRelated,
     ToggleComments,
+    /// Make the menu, or the preview panel, wider (positive) or narrower.
+    ResizeMenu(i16),
+    ResizePreview(i16),
     /// A new version was installed (its number), or why not.
     SelfUpdated(Result<String, String>),
     RolledBack(Result<(), String>),
@@ -1374,6 +1381,34 @@ impl State {
             },
             _ => &[],
         }
+    }
+
+    /// The picture the preview panel shows for the selected row, as
+    /// `Thumbnails` knows it (a video id, or an address), and whether it is
+    /// a square one.
+    pub fn picture_selected(&self) -> Option<(String, bool)> {
+        let listing = self.stack.last().filter(|_| self.active == 0)?;
+        let at = listing.selected;
+        let video = |id: &str| Some((id.to_owned(), false));
+        let channel = |c: &Channel| c.avatar.clone().map(|url| (url, true));
+        let playlist = |p: &crate::domain::Playlist| p.thumbnail.as_deref().and_then(video);
+        match &listing.items {
+            Items::Videos(videos) => video(&videos.get(at)?.id),
+            Items::Channels(channels) => channel(channels.get(at)?),
+            Items::Playlists(playlists) => playlist(playlists.get(at)?),
+            Items::Results(hits) => match hits.get(at)? {
+                Hit::Video(v) => video(&v.id),
+                Hit::Channel(c) => channel(c),
+                Hit::Playlist(p) => playlist(p),
+            },
+            _ => None,
+        }
+    }
+
+    /// Columns the menu takes now: none when hidden.
+    pub fn menu_width(&self) -> u16 {
+        let width = self.config.ui.sidebar_width.clamp(*MENU_WIDTHS.start(), *MENU_WIDTHS.end());
+        if self.sidebar { width } else { 0 }
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -2081,6 +2116,18 @@ impl State {
             Action::LanguageMenu => self.open_language_menu(),
             Action::ToggleRelated => return self.toggle_related(),
             Action::ToggleComments => return self.toggle_comments(),
+            Action::ResizeMenu(delta) => {
+                let width = &mut self.config.ui.sidebar_width;
+                *width = width.saturating_add_signed(delta).clamp(*MENU_WIDTHS.start(), *MENU_WIDTHS.end());
+                let value = SettingValue::Number((*width).into());
+                return vec![Effect::SaveSetting { table: "ui", key: "sidebar_width", value }];
+            }
+            Action::ResizePreview(delta) => {
+                let width = &mut self.config.ui.preview_width;
+                *width = width.saturating_add_signed(delta).clamp(*PREVIEW_WIDTHS.start(), *PREVIEW_WIDTHS.end());
+                let value = SettingValue::Number((*width).into());
+                return vec![Effect::SaveSetting { table: "ui", key: "preview_width", value }];
+            }
             Action::OptionsMenu => self.open_context_menu(MENU_AT.0, MENU_AT.1, true),
             Action::CycleVoice => return self.cycle_voice(),
             Action::AutoVoice(id) => return self.auto_voice(id),
@@ -4853,7 +4900,7 @@ mod tests {
             [Effect::Load { id, source: Source::MyPlaylists, .. }] => *id,
             other => panic!("{other:?}"),
         };
-        let liked = crate::domain::Playlist { id: "LL".into(), title: "LL".into(), count: None };
+        let liked = crate::domain::Playlist { id: "LL".into(), title: "LL".into(), count: None, thumbnail: None };
         s.update(Action::Loaded(id, Ok(Items::Playlists(vec![liked]))));
         match s.update(Action::Enter).as_slice() {
             [Effect::Load { source: Source::Playlist(list), .. }] => assert_eq!(list, "LL"),
@@ -4867,7 +4914,7 @@ mod tests {
         let mut s = state();
         s.config.session.browser = "brave".into();
         let id = load_id(&open(&mut s, Section::MisListas));
-        let playlist = |id: &str| crate::domain::Playlist { id: id.into(), title: format!("t {id}"), count: None };
+        let playlist = |id: &str| crate::domain::Playlist { id: id.into(), title: format!("t {id}"), count: None, thumbnail: None };
         s.update(Action::Loaded(id, Ok(Items::Playlists(vec![playlist("LL"), playlist("PLa"), playlist("PLb")]))));
         s.update(Action::Trash);
         assert!(s.confirm.is_none(), "Liked videos is YouTube's");
@@ -5813,6 +5860,34 @@ mod tests {
     }
 
     #[test]
+    fn the_columns_widen_and_narrow_within_limits() {
+        let mut s = state();
+        assert_eq!(s.update(Action::ResizePreview(4)), [saved("ui", "preview_width", SettingValue::Number(50))]);
+        for _ in 0..40 {
+            s.update(Action::ResizePreview(4));
+            s.update(Action::ResizeMenu(-4));
+        }
+        assert_eq!((s.config.ui.preview_width, s.config.ui.sidebar_width), (100, 16));
+    }
+
+    #[test]
+    fn channels_and_playlists_have_a_picture_too() {
+        let followed = crate::domain::Channel { avatar: Some("https://yt3.ggpht.com/a".into()), ..crate::domain::channel("UCa") };
+        let list = crate::domain::Playlist {
+            id: "PLa".into(),
+            title: "mix".into(),
+            count: None,
+            thumbnail: Some("abcdefghijk".into()),
+        };
+        let mut s = with_videos(&["a"]);
+        assert_eq!(s.picture_selected(), Some(("a".into(), false)));
+        s.stack.last_mut().unwrap().items = Items::Results(vec![Hit::Channel(followed), Hit::Playlist(list)]);
+        assert_eq!(s.picture_selected(), Some(("https://yt3.ggpht.com/a".into(), true)));
+        s.stack.last_mut().unwrap().selected = 1;
+        assert_eq!(s.picture_selected(), Some(("abcdefghijk".into(), false)));
+    }
+
+    #[test]
     fn slash_searches_the_history() {
         let mut s = state();
         let entry = |id: &str, at| HistoryEntry { video: video(id), at, position: None };
@@ -5925,7 +6000,7 @@ mod tests {
         open(&mut s, Section::BuscarListas);
         type_text(&mut s, "x");
         let id = load_id(&s.update(Action::Enter));
-        let list = crate::domain::Playlist { id: "PLa".into(), title: "theirs".into(), count: None };
+        let list = crate::domain::Playlist { id: "PLa".into(), title: "theirs".into(), count: None, thumbnail: None };
         s.update(Action::Loaded(id, Ok(Items::Playlists(vec![list]))));
         s.update(Action::Trash);
         assert!(s.confirm.is_none());
@@ -5948,7 +6023,7 @@ mod tests {
         let mut s = state();
         s.config.session.browser = "brave".into();
         let id = load_id(&open(&mut s, Section::MisListas));
-        let list = crate::domain::Playlist { id: "WL".into(), title: "WL".into(), count: None };
+        let list = crate::domain::Playlist { id: "WL".into(), title: "WL".into(), count: None, thumbnail: None };
         s.update(Action::Loaded(id, Ok(Items::Playlists(vec![list]))));
         let id = load_id(&s.update(Action::Enter));
         s.update(Action::Loaded(id, Ok(Items::Videos(vec![video("a"), video("b")]))));
@@ -5975,7 +6050,7 @@ mod tests {
         type_text(&mut s, "lofi");
         let search = s.update(Action::Enter);
         assert!(matches!(search.as_slice(), [Effect::Load { source: Source::Everything(q), .. }] if q == "lofi"));
-        let list = crate::domain::Playlist { id: "PL1".into(), title: "mix".into(), count: None };
+        let list = crate::domain::Playlist { id: "PL1".into(), title: "mix".into(), count: None, thumbnail: None };
         let hits = vec![Hit::Video(video("a")), Hit::Channel(channel("UCx")), Hit::Playlist(list)];
         s.update(Action::Loaded(load_id(&search), Ok(Items::Results(hits))));
         s.update(Action::Select(1));
@@ -5996,7 +6071,7 @@ mod tests {
     fn a_playlist_keeps_its_shorts() {
         let mut s = state();
         s.config.ui.hide_shorts = true;
-        let list = crate::domain::Playlist { id: "PLa".into(), title: "shorts".into(), count: None };
+        let list = crate::domain::Playlist { id: "PLa".into(), title: "shorts".into(), count: None, thumbnail: None };
         let id = load_id(&s.open_playlist(list));
         s.update(Action::Loaded(id, Ok(Items::Videos(vec![Video { short: true, ..video("a") }]))));
         assert_eq!(s.listing().unwrap().items.len(), 1);

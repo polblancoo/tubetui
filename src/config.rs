@@ -213,9 +213,12 @@ pub struct UiConfig {
     pub hide_watched: bool,
     /// Feeds, searches and channels leave out YouTube Shorts.
     pub hide_shorts: bool,
-    /// A video's page shows only its details and description, without "Up
-    /// next" and the comments.
+    /// A video's page goes without "Up next". With the comments hidden too,
+    /// it shows the description.
     pub hide_related: bool,
+    /// A video's page goes without comments. Unset follows `hide_related`,
+    /// which used to hide both.
+    pub hide_comments: Option<bool>,
     /// The tabs left open come back, stopped, the next time.
     pub restore_tabs: bool,
     /// While the app is open, tell when my channels publish something new.
@@ -224,6 +227,12 @@ pub struct UiConfig {
     pub favorites_first: bool,
     /// "Mis recomendados" shows YouTube's whole home feed, not only my channels (`t`).
     pub home_all: bool,
+}
+
+impl UiConfig {
+    pub fn comments_hidden(&self) -> bool {
+        self.hide_comments.unwrap_or(self.hide_related)
+    }
 }
 
 /// Short animations, each one can be turned off.
@@ -445,6 +454,7 @@ impl Default for UiConfig {
             hide_watched: true,
             hide_shorts: true,
             hide_related: false,
+            hide_comments: None,
             restore_tabs: true,
             notify_new: true,
             home_all: false,

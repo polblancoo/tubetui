@@ -71,7 +71,7 @@ pub const IN_LISTS: &[(&str, Text)] = &[
     ("Enter", Text::new("ver video · abrir canal · cambiar opción", "play · open channel · change option")),
     ("Esc h  ← →", Text::new("volver · ← → cambian de solapa", "back · ← → switch sub-tabs")),
     ("Tab", Text::new("ir al menú", "go to the menu")),
-    ("/", Text::new("buscar · en archivos: filtrar", "search · in files: filter")),
+    ("/", Text::new("buscar · en archivos e historial: filtrar", "search · in files and history: filter")),
     ("v  t  o", Text::new("vistos · t: todo o lo mío · o: ordenar", "watched · t: all or mine · o: sort")),
     ("espacio m r", Text::new("marcar · mover · renombrar archivos", "mark · move · rename files")),
     ("x  Supr", Text::new("papelera (pide s) · Historial: quitarlo", "trash (asks y) · History: remove it")),

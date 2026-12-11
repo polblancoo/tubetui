@@ -239,6 +239,7 @@ pub enum Setting {
     HideWatched,
     HideShorts,
     HideRelated,
+    HideComments,
     NotifyNew,
     FavoritesFirst,
     CheckUpdates,
@@ -249,7 +250,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -287,6 +288,7 @@ impl Setting {
         Self::HideWatched,
         Self::HideShorts,
         Self::HideRelated,
+        Self::HideComments,
         Self::NotifyNew,
         Self::FavoritesFirst,
         Self::CheckUpdates,
@@ -340,9 +342,8 @@ impl Setting {
                 ("Ocultar los vistos en Inicio (v los muestra)", "Hide watched in Home (v shows them)")
             }
             Self::HideShorts => ("Ocultar los Shorts", "Hide Shorts"),
-            Self::HideRelated => {
-                ("Ocultar recomendados y comentarios en el video", "Hide Up next and comments on a video")
-            }
+            Self::HideRelated => ("Ocultar los recomendados en el video", "Hide Up next on a video"),
+            Self::HideComments => ("Ocultar los comentarios en el video", "Hide comments on a video"),
             Self::NotifyNew => ("Avisar de videos nuevos de mis canales", "Tell me about new videos from my channels"),
             Self::FavoritesFirst => ("Primero mis canales más vistos", "My most watched channels first"),
             Self::CheckUpdates => ("Buscar versiones nuevas (una vez por día)", "Look for new versions (once a day)"),
@@ -390,7 +391,7 @@ impl SettingsGroup {
                 Language, SubLang, Quality, VideoMode, FastPlayback, OneVideo, RestoreTabs, Autoplay, BackgroundAudio,
                 SponsorBlock, Voice,
             ],
-            Self::Lists => &[HideWatched, HideShorts, HideRelated, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious],
+            Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious],
             Self::Look => &[AppLang, Theme, Icons, Border, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
             Self::Files => &[VideoDirs, MusicDirs, DownloadDir, Proxy],
             Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
@@ -553,7 +554,8 @@ impl Listing {
 
     /// Shows only what matches `query` (any case) of a files or downloads list; an empty one shows all.
     fn set_filter(&mut self, query: &str) {
-        let narrowable = matches!(self.items, Items::Files(..) | Items::Downloads(..));
+        let narrowable = matches!(self.items, Items::Files(..) | Items::Downloads(..))
+            || (self.kind == ListKind::History && matches!(self.items, Items::Videos(_)));
         let Some(all) = self.source.take().or_else(|| narrowable.then(|| self.items.clone())) else { return };
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -598,10 +600,13 @@ fn folder_after(file: &LocalFile, to: &Path) -> String {
     }
 }
 
-/// The rows of a files or downloads list that mention `query` (lowercase).
+/// The rows of a files, downloads or history list that mention `query` (lowercase).
 fn filter_items(items: &Items, query: &str) -> Items {
     let has = |text: &str| text.to_lowercase().contains(query);
     match items {
+        Items::Videos(videos) => {
+            Items::Videos(videos.iter().filter(|v| has(&v.title) || has(&v.channel)).cloned().collect())
+        }
         Items::Files(files, kind) => {
             Items::Files(files.iter().filter(|f| has(&f.name) || has(&f.folder)).cloned().collect(), *kind)
         }
@@ -834,6 +839,7 @@ pub enum Action {
     SetLanguage(Language),
     /// Show or hide "Up next" and the comments on a video's page.
     ToggleRelated,
+    ToggleComments,
     /// A new version was installed (its number), or why not.
     SelfUpdated(Result<String, String>),
     RolledBack(Result<(), String>),
@@ -1597,6 +1603,10 @@ impl State {
                 let (es, en) = on_off(self.config.ui.hide_related);
                 self.tr(es, en).into()
             }
+            Setting::HideComments => {
+                let (es, en) = on_off(self.config.ui.comments_hidden());
+                self.tr(es, en).into()
+            }
             Setting::HideShorts => {
                 let (es, en) = on_off(self.config.ui.hide_shorts);
                 self.tr(es, en).into()
@@ -1738,7 +1748,7 @@ impl State {
             Action::Down => return self.move_selection(1),
             Action::Enter => return self.enter(),
             Action::Back => self.back(),
-            Action::FocusSearch if self.local_list().is_some() => {
+            Action::FocusSearch if self.local_list().is_some() || self.history_open() => {
                 let current = self.listing().map(|l| l.filter.clone()).unwrap_or_default();
                 self.start_prompt(Prompt::Filter, current);
             }
@@ -1793,8 +1803,8 @@ impl State {
                 }
             }
             Action::ScrollComments(delta) => {
-                // With the comments hidden, the same keys scroll the description.
-                let description = self.config.ui.hide_related;
+                // With the description shown instead, the same keys scroll it.
+                let description = self.config.ui.hide_related && self.config.ui.comments_hidden();
                 if let Some(tab) = self.active_tab_mut()
                     && let Some(rows) = if description {
                         tab.watch.as_ref().and_then(|w| w.description.as_ref()).map(|d| d.lines().count())
@@ -2070,6 +2080,7 @@ impl State {
             Action::SetLanguage(language) => return self.set_language(language),
             Action::LanguageMenu => self.open_language_menu(),
             Action::ToggleRelated => return self.toggle_related(),
+            Action::ToggleComments => return self.toggle_comments(),
             Action::OptionsMenu => self.open_context_menu(MENU_AT.0, MENU_AT.1, true),
             Action::CycleVoice => return self.cycle_voice(),
             Action::AutoVoice(id) => return self.auto_voice(id),
@@ -2305,19 +2316,15 @@ impl State {
         if self.prompt.is_some() && (self.sub_tab().is_none() || !self.query.is_empty()) {
             return Vec::new();
         }
-        // Inside a channel they go through its pages; `←` on the first one leaves.
+        // Inside a channel they go round its pages (`Esc` leaves).
         if self.active == 0
             && self.focus == Focus::List
             && let Some(Listing { kind: ListKind::Channel(channel), channel_tab, .. }) = self.stack.last()
         {
             let at = ChannelTab::ALL.iter().position(|t| t == channel_tab).unwrap_or(0);
-            if let Some(to) = at.checked_add_signed(delta) {
-                let channel = channel.clone();
-                return match ChannelTab::ALL.get(to) {
-                    Some(tab) => self.open_channel_tab(channel, *tab),
-                    None => Vec::new(),
-                };
-            }
+            let to = (at as isize + delta).rem_euclid(ChannelTab::ALL.len() as isize) as usize;
+            let channel = channel.clone();
+            return self.open_channel_tab(channel, ChannelTab::ALL[to]);
         }
         let Some((current, hub)) = self.sub_tab().and_then(|s| Some((s, s.hub()?))) else {
             if delta < 0 {
@@ -2624,6 +2631,7 @@ impl State {
                 save("ui", "favorites_first", SettingValue::Bool(self.config.ui.favorites_first))
             }
             Setting::HideRelated => self.toggle_related(),
+            Setting::HideComments => self.toggle_comments(),
             Setting::HideShorts => {
                 self.config.ui.hide_shorts = !self.config.ui.hide_shorts;
                 self.status = self.tr("Se aplica a las próximas listas", "Applies to the next lists").into();
@@ -3300,9 +3308,14 @@ impl State {
                 items.extend(self.video_items());
                 if self.details_shown(tab) {
                     items.push(if self.config.ui.hide_related {
-                        item("Mostrar recomendados y comentarios", "Show Up next and comments", "", Action::ToggleRelated)
+                        item("Mostrar los recomendados", "Show Up next", "", Action::ToggleRelated)
                     } else {
-                        item("Solo la descripción", "Only the description", "", Action::ToggleRelated)
+                        item("Ocultar los recomendados", "Hide Up next", "", Action::ToggleRelated)
+                    });
+                    items.push(if self.config.ui.comments_hidden() {
+                        item("Mostrar los comentarios", "Show comments", "", Action::ToggleComments)
+                    } else {
+                        item("Ocultar los comentarios", "Hide comments", "", Action::ToggleComments)
                     });
                 }
             }
@@ -3521,6 +3534,11 @@ impl State {
             },
             _ => None,
         }
+    }
+
+    /// The history is on screen, with the keys: `/` searches in it.
+    fn history_open(&self) -> bool {
+        self.active == 0 && self.focus == Focus::List && self.listing().is_some_and(|l| l.kind == ListKind::History)
     }
 
     fn apply_filter(&mut self, query: &str) {
@@ -4110,10 +4128,15 @@ impl State {
                 Items::Videos(shown) => shown.get(listing.selected).map(|v| v.id.clone()),
                 _ => None,
             };
-            listing.selected = current
-                .and_then(|id| videos.iter().position(|v| v.id == id))
-                .unwrap_or(listing.selected.min(videos.len().saturating_sub(1)));
+            let at = listing.selected;
+            let filter = std::mem::take(&mut listing.filter);
+            listing.source = None;
             listing.items = Items::Videos(videos.clone());
+            listing.set_filter(&filter);
+            let Items::Videos(shown) = &listing.items else { continue };
+            listing.selected = current
+                .and_then(|id| shown.iter().position(|v| v.id == id))
+                .unwrap_or(at.min(shown.len().saturating_sub(1)));
         }
     }
 
@@ -4340,6 +4363,10 @@ impl State {
     }
 
     fn toggle_related(&mut self) -> Vec<Effect> {
+        // The comments stay as they are, even if they were following this.
+        let comments = self.config.ui.comments_hidden();
+        let pinned = self.config.ui.hide_comments.is_none();
+        self.config.ui.hide_comments = Some(comments);
         let hide = !self.config.ui.hide_related;
         self.config.ui.hide_related = hide;
         // The scroll position means something else now.
@@ -4347,7 +4374,22 @@ impl State {
             tab.comments_from = 0;
             tab.on_related = false;
         }
-        vec![Effect::SaveSetting { table: "ui", key: "hide_related", value: SettingValue::Bool(hide) }]
+        let mut effects =
+            vec![Effect::SaveSetting { table: "ui", key: "hide_related", value: SettingValue::Bool(hide) }];
+        if pinned {
+            let value = SettingValue::Bool(comments);
+            effects.push(Effect::SaveSetting { table: "ui", key: "hide_comments", value });
+        }
+        effects
+    }
+
+    fn toggle_comments(&mut self) -> Vec<Effect> {
+        let hide = !self.config.ui.comments_hidden();
+        self.config.ui.hide_comments = Some(hide);
+        for tab in &mut self.tabs {
+            tab.comments_from = 0;
+        }
+        vec![Effect::SaveSetting { table: "ui", key: "hide_comments", value: SettingValue::Bool(hide) }]
     }
 
     fn set_language(&mut self, language: Language) -> Vec<Effect> {
@@ -5748,12 +5790,45 @@ mod tests {
         };
         s.update(Action::Watched(a, Ok(watch)));
         assert!(s.related_shown().is_some());
-        assert_eq!(s.update(Action::ToggleRelated), [saved("ui", "hide_related", SettingValue::Bool(true))]);
+        assert_eq!(
+            s.update(Action::ToggleRelated),
+            [saved("ui", "hide_related", SettingValue::Bool(true)), saved("ui", "hide_comments", SettingValue::Bool(false))],
+            "the comments stay"
+        );
         assert!(s.related_shown().is_none());
+        assert_eq!(s.update(Action::ToggleComments), [saved("ui", "hide_comments", SettingValue::Bool(true))]);
         s.update(Action::ToggleFocus);
         assert!(!s.key_context().related, "Tab has nowhere to go");
         s.update(Action::ScrollComments(9));
         assert_eq!(s.active_tab().unwrap().comments_from, 2, "scrolls the description, to its last line");
+    }
+
+    #[test]
+    fn an_old_hide_related_still_hides_the_comments_too() {
+        let mut s = state();
+        s.config.ui.hide_related = true;
+        assert!(s.config.ui.comments_hidden());
+        s.update(Action::ToggleComments);
+        assert!(s.config.ui.hide_related && !s.config.ui.comments_hidden());
+    }
+
+    #[test]
+    fn slash_searches_the_history() {
+        let mut s = state();
+        let entry = |id: &str, at| HistoryEntry { video: video(id), at, position: None };
+        s.history = vec![entry("rust", 3), entry("jazz", 2), entry("rusty", 1)];
+        open(&mut s, Section::Historial);
+        s.update(Action::FocusSearch);
+        assert_eq!(s.prompt, Some(Prompt::Filter));
+        for c in "RUST".chars() {
+            s.update(Action::Input(c));
+        }
+        assert_eq!(s.listing().unwrap().items, Items::Videos(vec![video("rust"), video("rusty")]));
+        s.update(Action::Enter);
+        s.update(Action::Trash);
+        assert_eq!(s.listing().unwrap().items, Items::Videos(vec![video("rusty")]), "still filtered");
+        s.update(Action::Back);
+        assert_eq!(s.listing().unwrap().items.len(), 2, "Esc shows all that is left");
     }
 
     #[test]
@@ -5831,8 +5906,17 @@ mod tests {
         assert_eq!((s.stack.len(), top.channel_tab, top.items.len()), (2, ChannelTab::Shorts, 1), "same place");
         let videos = s.update(Action::SubTab(-1));
         s.update(Action::Loaded(load_id(&videos), Ok(Items::Videos(vec![video("b")]))));
-        assert!(s.update(Action::SubTab(-1)).is_empty());
-        assert_eq!(s.stack.len(), 1, "left of the first page goes back");
+        let last = s.update(Action::SubTab(-1));
+        assert!(
+            matches!(last.as_slice(), [Effect::Load { source: Source::ChannelTab { tab: ChannelTab::Playlists, .. }, .. }]),
+            "left of the first page is the last one: {last:?}"
+        );
+        s.update(Action::Loaded(load_id(&last), Ok(Items::Playlists(Vec::new()))));
+        let first = s.update(Action::SubTab(1));
+        s.update(Action::Loaded(load_id(&first), Ok(Items::Videos(vec![video("b")]))));
+        assert_eq!(s.listing().unwrap().channel_tab, ChannelTab::Videos, "and back again");
+        s.update(Action::Back);
+        assert_eq!(s.stack.len(), 1, "Esc leaves");
     }
 
     #[test]

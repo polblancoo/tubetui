@@ -119,7 +119,7 @@ const EMOJI: Icons = Icons {
     sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
-        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
+        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
     ],
     logo: "❯_",
     tab: "🎬",
@@ -163,7 +163,7 @@ const NERD: Icons = Icons {
         "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f135}", "\u{f008}", "\u{f025}",
         "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f26c}", "\u{f2d2}", "\u{f1da}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f11c}", "\u{f04b}", "\u{f0d0}",
         "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f074}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
-        "\u{f070}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f019}", "\u{f021}", "\u{f048}", "\u{f044}",
+        "\u{f070}", "\u{f086}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f019}", "\u{f021}", "\u{f048}", "\u{f044}",
     ],
     logo: "\u{f120}",
     tab: "\u{f144}",
@@ -185,7 +185,7 @@ const UNICODE: Icons = Icons {
     sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
-        "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
+        "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
     ],
     logo: "❯_",
     tab: "▶",
@@ -632,10 +632,11 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
     }
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), details);
 
-    if state.config.ui.hide_related {
-        let below = layout.comments.map_or(layout.related, |c| layout.related.union(c));
-        draw_description(frame, tab, lang, below);
-        return;
+    let below = layout.comments.map_or(layout.related, |c| layout.related.union(c));
+    match (state.config.ui.hide_related, state.config.ui.comments_hidden()) {
+        (true, true) => return draw_description(frame, tab, lang, below),
+        (true, false) => return draw_comments(frame, tab, lang, below),
+        _ => {}
     }
     let related = tab.related_videos();
     let focused = tab.on_related && !related.is_empty();
@@ -657,8 +658,10 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
         .highlight_symbol(if focused { "▌" } else { " " })
         .highlight_style(highlight);
     let selected = (!related.is_empty()).then_some(tab.related);
-    frame.render_stateful_widget(list, layout.related, &mut ListState::default().with_selected(selected));
-    if let Some(area) = layout.comments {
+    let comments = layout.comments.filter(|_| !state.config.ui.comments_hidden());
+    let area = if comments.is_some() { layout.related } else { below };
+    frame.render_stateful_widget(list, area, &mut ListState::default().with_selected(selected));
+    if let Some(area) = comments {
         draw_comments(frame, tab, lang, area);
     }
 }
@@ -1798,6 +1801,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             }
             Some(Items::Videos(_)) if state.listing().is_some_and(|l| l.kind == ListKind::History) => vec![
                 key("Enter", "ver (sigue donde lo dejaste)", "play (resumes where you left)"),
+                key("/", "buscar en el historial", "search the history"),
                 key("x", "quitar del historial", "remove from history"),
                 key("l / w", "ver después / en YouTube", "watch later / on YouTube"),
                 key("c", "canal", "channel"),

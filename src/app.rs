@@ -1785,7 +1785,7 @@ impl State {
                 let see = if update.automatic {
                     self.tr("Configuración → Actualizar ahora", "Settings → Update now")
                 } else {
-                    self.tr("mirá Acerca de", "see About")
+                    self.tr("cómo instalarla: Configuración → Actualizar ahora", "how to get it: Settings → Update now")
                 };
                 self.status = format!("⬆ tubetui {} {} · {see}", update.version, self.tr("disponible", "available"));
                 let now = (self.config.ui.auto_update && update.automatic).then(|| update.version.clone());
@@ -2450,10 +2450,11 @@ impl State {
             }
             Setting::UpdateNow => match &self.update {
                 Some(update) if update.automatic => self.self_update(update.version.clone()),
+                // It can't be replaced from here: show the command or installer.
                 Some(_) => {
-                    self.status = self
-                        .tr("Acá hay que actualizar a mano: mirá Acerca de", "Update by hand here: see About")
-                        .into();
+                    let title = Section::AcercaDe.label(self.lang()).to_owned();
+                    self.stack.push(Listing::new(title, Items::About, ListKind::Plain));
+                    self.status = self.tr("Acá se actualiza a mano, así:", "Here you update by hand, like this:").into();
                     Vec::new()
                 }
                 None => {

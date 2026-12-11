@@ -1619,8 +1619,10 @@ fn setting_row(state: &State, icon: &str, setting: Setting) -> ListItem<'static>
 }
 
 fn draw_status(frame: &mut Frame, state: &State, icons: &Icons, view: &View, area: Rect) {
+    // Stays until it is installed: the message at start is soon replaced.
+    let news = state.update.as_ref().map_or_else(String::new, |u| format!("⬆ {}  ", u.version));
     let right = format!(
-        "{} {}  {} {} ",
+        "{news}{} {}  {} {} ",
         icons.user,
         state.session_label(),
         icons.language,
@@ -2892,6 +2894,8 @@ mod tests {
         assert!(s.status.contains("⬆ tubetui 9.9.9 disponible"), "{}", s.status);
         let screen = render(&s);
         assert!(screen.contains("Ajustes ⬆"), "{screen}");
+        s.update(Action::Status("otra cosa".into()));
+        assert!(render(&s).contains("⬆ 9.9.9"), "the notice stays");
         let about = Section::ALL.iter().position(|x| *x == Section::AcercaDe).unwrap();
         s.update(Action::OpenSection(about));
         let screen = render(&s);

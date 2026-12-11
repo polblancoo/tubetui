@@ -375,7 +375,7 @@ playlists. The sub-tabs beside it search only videos, only channels or only
 playlists.
 
 Inside a channel, `←` `→` go through its **Videos**, **Shorts**, **Live** and
-**Playlists** pages.
+**Playlists** pages, going round; `Esc` leaves the channel.
 
 Without a YouTube login, `s` on a video or a channel subscribes **on this
 computer** (kept in `channels.json`); *Channels* then shows them and their

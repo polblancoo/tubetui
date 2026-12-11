@@ -203,6 +203,8 @@ struct Runtime {
     mouse_on: bool,
     /// The last left click, to tell double clicks.
     last_click: Option<(Instant, u16, u16)>,
+    /// How this terminal draws images, if it can.
+    graphics: Option<Graphics>,
     /// Programs overlay mode needs that are not installed.
     x11_missing: Vec<&'static str>,
     /// Overlay: where the terminal's cell grid starts on the screen, and when it was checked.
@@ -267,6 +269,12 @@ impl Runtime {
             thumbs: Thumbnails::default(),
             mouse_on: false,
             last_click: None,
+            graphics: {
+                let env = |key: &str| std::env::var(key).ok();
+                Graphics::detect(env).or_else(|| {
+                    (tubetui::thumbs::worth_asking(env) && tubetui::thumbs::ask_kitty()).then_some(Graphics::Kitty)
+                })
+            },
             x11_missing: player::OVERLAY_TOOLS.into_iter().filter(|tool| !on_path(tool)).collect(),
             grid: None,
             grid_checked: None,
@@ -349,7 +357,7 @@ impl Runtime {
                 let loading = self.loading_since.map(|t| t.elapsed());
                 let embedded = self.mode().in_pane();
                 // Thumbnails need a terminal with images, whatever the video mode.
-                let graphics = Graphics::detect(|key| std::env::var(key).ok());
+                let graphics = self.graphics;
                 let thumbnails = graphics.is_some() && self.state.config.ui.thumbnails;
                 let playing = self.state.active_tab().and_then(|t| self.players.get(&t.id)).map(Player::info);
                 let view = ui::View { embedded, now: now(), loading, opening, thumbnails, playing };

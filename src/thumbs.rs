@@ -63,6 +63,63 @@ impl Graphics {
     }
 }
 
+/// `st` draws kitty images only when built with a patch, and nothing in the
+/// environment tells: such terminals have to be asked.
+pub fn worth_asking(env: impl Fn(&str) -> Option<String>) -> bool {
+    let term = env("TERM").unwrap_or_default();
+    (term == "st" || term.starts_with("st-"))
+        && env("TUBETUI_GRAPHICS").is_none()
+        && !crate::player::in_multiplexer(&env)
+}
+
+/// Asks the terminal whether it understands kitty's graphics protocol: a
+/// query for a 1-pixel image, then one every terminal answers, so that one
+/// without graphics doesn't keep us waiting. Call before reading any input.
+#[cfg(unix)]
+pub fn ask_kitty() -> bool {
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let tty = || File::options().read(true).write(true).open("/dev/tty");
+    let stty = |args: &[&str]| -> Option<String> {
+        let out = Command::new("stty").args(args).stdin(Stdio::from(tty().ok()?)).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let Some(before) = stty(&["-g"]) else { return false };
+    // Reads give up after 0.5 s instead of waiting for ever.
+    if stty(&["raw", "-echo", "min", "0", "time", "5"]).is_none() {
+        return false;
+    }
+    let mut reply = Vec::new();
+    if let Ok(mut tty) = tty() {
+        let _ = tty.write_all(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
+        let _ = tty.flush();
+        let mut chunk = [0; 256];
+        while let Ok(n @ 1..) = tty.read(&mut chunk) {
+            reply.extend_from_slice(&chunk[..n]);
+            if answered(&reply) || reply.len() > 4096 {
+                break;
+            }
+        }
+    }
+    let _ = stty(&[&before]);
+    says_kitty(&reply)
+}
+
+#[cfg(not(unix))]
+pub fn ask_kitty() -> bool {
+    false
+}
+
+/// The reply to the last question (`ESC [ ? … c`) is in.
+fn answered(reply: &[u8]) -> bool {
+    reply.windows(3).position(|w| w == b"\x1b[?").is_some_and(|at| reply[at..].contains(&b'c'))
+}
+
+fn says_kitty(reply: &[u8]) -> bool {
+    reply.windows(9).any(|w| w == b"_Gi=31;OK")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thumb {
     pub width: u32,
@@ -328,6 +385,17 @@ mod tests {
         assert_eq!(Graphics::detect(env(&[("TERM", "foot"), ("TMUX", "1")])), None);
         assert_eq!(Graphics::detect(env(&[("TUBETUI_GRAPHICS", "sixel"), ("TMUX", "1")])), Some(Graphics::Sixel));
         assert_eq!(Graphics::detect(env(&[("TUBETUI_GRAPHICS", "none"), ("TERM", "foot")])), None);
+    }
+
+    #[test]
+    fn only_st_is_asked_about_graphics() {
+        assert!(worth_asking(env(&[("TERM", "st-256color")])));
+        assert!(!worth_asking(env(&[("TERM", "screen")])));
+        assert!(!worth_asking(env(&[("TERM", "st-256color"), ("TMUX", "1")])));
+        assert!(!worth_asking(env(&[("TERM", "st-256color"), ("TUBETUI_GRAPHICS", "none")])));
+        assert!(says_kitty(b"\x1b_Gi=31;OK\x1b\\\x1b[?6c"));
+        assert!(!says_kitty(b"\x1b[?6c"), "an unpatched st only answers the second");
+        assert!(answered(b"\x1b[?6c") && !answered(b"\x1b_Gi=31;OK\x1b\\"));
     }
 
     #[test]

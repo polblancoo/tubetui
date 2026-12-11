@@ -17,7 +17,7 @@ use crate::app::{
 };
 use crate::config::{IconSet, Language, donations};
 use crate::doctor::{Manager, Tool};
-use crate::domain::{Channel, Download, DownloadState, Live, Playlist, Size, Video, bytes_label, clock, date_labels};
+use crate::domain::{Hit, Channel, Download, DownloadState, Live, Playlist, Size, Video, bytes_label, clock, date_labels};
 use crate::i18n::Lang;
 use crate::media::{LocalFile, MediaKind};
 use crate::player::Info;
@@ -26,7 +26,7 @@ use crate::theme::{self, border, palette};
 use crate::update::Install;
 #[cfg(test)]
 use crate::youtube::Watch;
-use crate::youtube::{Items, Rating, compact};
+use crate::youtube::{ChannelTab, Items, Rating, compact};
 use crate::{keymap, session};
 
 pub const SIDEBAR_WIDTH: u16 = 26;
@@ -84,7 +84,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 17],
+    pub sections: [&'static str; 19],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -116,7 +116,7 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🔎", "📡", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
@@ -148,8 +148,10 @@ const NERD: Icons = Icons {
         "\u{f0cb}",
         "\u{f005}",
         "\u{f0eb}",
+        "\u{f0ac}",
         "\u{f002}",
         "\u{f2ce}",
+        "\u{f03a}",
         "\u{f03d}",
         "\u{f001}",
         "\u{f019}",
@@ -180,7 +182,7 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "⌕", "⌁", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
@@ -380,7 +382,7 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
     let listing = state.listing()?;
     let (_, rest) = split_prompt(state, areas.content);
     let list = match listing.items {
-        Items::Videos(_) | Items::Channels(_) => split_preview(rest).0,
+        Items::Videos(_) | Items::Channels(_) | Items::Results(_) => split_preview(rest).0,
         Items::About | Items::System => return None,
         _ => rest,
     };
@@ -966,6 +968,19 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                     Span::styled(scope.label(lang), Style::new().fg(yellow()).bold()),
                     Span::raw(lang.pick(" · Tab cambia ", " · Tab changes ")).fg(muted()),
                 ]),
+                Prompt::Everything => Line::from(vec![
+                    Span::raw(format!(
+                        " {} {} ",
+                        icons.section(Section::BuscarTodo),
+                        lang.pick("Buscar en YouTube", "Search YouTube")
+                    )),
+                    Span::raw(lang.pick("· Tab: solo en mis canales ", "· Tab: only in my channels ")).fg(muted()),
+                ]),
+                Prompt::Playlists => Line::from(format!(
+                    " {} {} ",
+                    icons.section(Section::BuscarListas),
+                    lang.pick("Buscar listas", "Search playlists")
+                )),
                 Prompt::Channels => Line::from(format!(
                     " {} {} ",
                     icons.section(Section::BuscarCanales),
@@ -1175,7 +1190,20 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
                 let (sort, by) = (state.file_sort.label(state.lang()), state.lang().pick("orden", "sort"));
                 format!(" {} · {count} · {by}: {sort} ", breadcrumb.join(" › "))
             }
-            _ => format!(" {} · {count} ", breadcrumb.join(" › ")),
+            _ => match listing.kind {
+                // The channel's pages, the open one in brackets.
+                ListKind::Channel(_) => {
+                    let tabs: Vec<String> = ChannelTab::ALL
+                        .iter()
+                        .map(|tab| match *tab == listing.channel_tab {
+                            true => format!("[{}]", tab.label(state.lang())),
+                            false => tab.label(state.lang()).to_owned(),
+                        })
+                        .collect();
+                    format!(" {} · {count} · ← {} → ", breadcrumb.join(" › "), tabs.join("  "))
+                }
+                _ => format!(" {} · {count} ", breadcrumb.join(" › ")),
+            },
         },
     };
     let items: Vec<ListItem> = match &listing.items {
@@ -1187,6 +1215,16 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             // The description goes in the panel when there is one, other details in the row.
             let panel = split_preview(area).1.is_some();
             channels.iter().map(|c| channel_row(state, icons, c, panel)).collect()
+        }
+        Items::Results(hits) => {
+            let panel = split_preview(area).1.is_some();
+            hits.iter()
+                .map(|hit| match hit {
+                    Hit::Video(v) => video_row(state, icons, view, v),
+                    Hit::Channel(c) => channel_row(state, icons, c, panel),
+                    Hit::Playlist(p) => playlist_row(icons, p, state.lang()),
+                })
+                .collect()
         }
         Items::Profiles(profiles) => profiles.iter().map(|p| profile_row(state, icons, p)).collect(),
         Items::Playlists(playlists) => playlists.iter().map(|p| playlist_row(icons, p, state.lang())).collect(),
@@ -1220,6 +1258,14 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         }
         (Items::Channels(channels), (left, Some(preview))) => {
             draw_channel_preview(frame, state, icons, channels.get(listing.selected), preview);
+            left
+        }
+        (Items::Results(hits), (left, Some(preview))) => {
+            match hits.get(listing.selected) {
+                Some(Hit::Channel(c)) => draw_channel_preview(frame, state, icons, Some(c), preview),
+                Some(Hit::Video(v)) => draw_preview(frame, state, icons, view, Some(v), preview),
+                _ => draw_preview(frame, state, icons, view, None, preview),
+            }
             left
         }
         _ => area,
@@ -1679,7 +1725,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
         return keys;
     } else if let Some(prompt) = &state.prompt {
         match prompt {
-            Prompt::Videos { .. } => rows(keymap::IN_SEARCH),
+            Prompt::Videos { .. } | Prompt::Everything => rows(keymap::IN_SEARCH),
             Prompt::Filter => vec![
                 key("Enter", "dejar el filtro", "keep the filter"),
                 key("Esc", "quitar el filtro", "clear the filter"),
@@ -1768,7 +1814,11 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 back,
             ],
             Some(Items::Channels(_)) => vec![key("Enter", "ver sus videos", "its videos"), subscribe, back],
+            Some(Items::Results(_)) => vec![key("Enter", "abrir", "open"), subscribe, back],
             Some(Items::Profiles(_)) => vec![key("Enter", "usar esta sesión", "use this login"), back],
+            Some(Items::Playlists(_)) if !state.my_playlists_shown() => {
+                vec![key("Enter", "ver sus videos", "its videos"), back]
+            }
             Some(Items::Playlists(_)) => vec![
                 key("Enter", "ver sus videos", "its videos"),
                 key("x", "borrar la lista (pide confirmar)", "delete the playlist (asks first)"),
@@ -2443,6 +2493,8 @@ mod tests {
     fn search_box_shows_scope_and_query() {
         let mut s = state();
         s.update(Action::FocusSearch);
+        assert!(render(&s).contains("Buscar en YouTube"));
+        s.update(Action::OpenSection(Section::BuscarVideos.index()));
         for c in "lofi".chars() {
             s.update(Action::Input(c));
         }
@@ -2519,6 +2571,8 @@ mod tests {
         );
         let mut search = state();
         search.update(Action::FocusSearch);
+        assert!(hint_keys(&search).contains(&"Tab".to_string()));
+        search.update(Action::CycleScope);
         assert!(hint_keys(&search).contains(&"Tab".to_string()));
     }
 

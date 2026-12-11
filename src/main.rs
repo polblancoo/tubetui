@@ -387,6 +387,7 @@ impl Runtime {
     fn new(config: Config, config_path: Option<PathBuf>, paths: Paths, later: Vec<Video>) -> Self {
         let mut state = State::new(config, later);
         state.update(Action::SubsLoaded(store::load_subs(&paths.subs)));
+        state.update(Action::LocalChannelsLoaded(store::load_channels(&paths.channels)));
         state.update(Action::HistoryLoaded(store::load_watched(&paths.watched)));
         state.history = store::load_history(&paths.history);
         state.clock = now();
@@ -1081,8 +1082,15 @@ impl Runtime {
                 }
             }
             Effect::SaveSubs(subs) => {
-                // Cache only; a failure just means reading them again next time.
-                let _ = store::save_subs(&self.paths.subs, &subs);
+                // Cache of YouTube's; a failure just means reading them again.
+                if self.state.logged_in() {
+                    let _ = store::save_subs(&self.paths.subs, &subs);
+                }
+            }
+            Effect::SaveLocalChannels(channels) => {
+                if let Err(e) = store::save_channels(&self.paths.channels, &channels) {
+                    self.send(Action::Status(format!("{}: {e}", self.paths.channels.display())));
+                }
             }
             Effect::Subscribe { channel_id, name, subscribe } => {
                 let cookies = self.cookies.clone();

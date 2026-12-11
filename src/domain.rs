@@ -241,7 +241,7 @@ pub fn clock(s: u32) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Channel {
     pub id: String,
     pub name: String,
@@ -252,6 +252,24 @@ pub struct Channel {
     pub handle: Option<String>,
     /// What the channel says about itself, as YouTube shortens it.
     pub description: Option<String>,
+}
+
+/// One result of a general search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hit {
+    Video(Video),
+    Channel(Channel),
+    Playlist(Playlist),
+}
+
+impl Hit {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Video(v) => &v.id,
+            Self::Channel(c) => &c.id,
+            Self::Playlist(p) => &p.id,
+        }
+    }
 }
 
 /// One of my YouTube playlists.

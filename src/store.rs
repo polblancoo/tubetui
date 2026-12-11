@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::domain::{Download, DownloadState, HistoryEntry, Video};
+use crate::domain::{Channel, Download, DownloadState, HistoryEntry, Video};
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -12,6 +12,8 @@ pub struct Paths {
     pub later: PathBuf,
     /// One channel id per line.
     pub subs: PathBuf,
+    /// `channels.json`: the channels I follow without a YouTube login.
+    pub channels: PathBuf,
     /// Cookie exports.
     pub cache: PathBuf,
     /// Videos watched in tubetui, one id per line, oldest first.
@@ -32,6 +34,7 @@ impl Paths {
     pub fn new(data: &Path, cache: &Path) -> Self {
         Self {
             later: data.join("later.json"),
+            channels: data.join("channels.json"),
             subs: cache.join("subs.txt"),
             cache: cache.into(),
             watched: data.join("watched.txt"),
@@ -51,6 +54,20 @@ pub fn load_later(path: &Path) -> io::Result<Vec<Video>> {
 
 pub fn save_later(path: &Path, videos: &[Video]) -> io::Result<()> {
     write_atomic(path, &serde_json::to_string_pretty(videos).map_err(io::Error::other)?)
+}
+
+/// The channels followed on this computer; a damaged file is set aside
+/// rather than overwritten on the next save.
+pub fn load_channels(path: &Path) -> Vec<Channel> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        let _ = std::fs::rename(path, path.with_extension("json.bak"));
+        Vec::new()
+    })
+}
+
+pub fn save_channels(path: &Path, channels: &[Channel]) -> io::Result<()> {
+    write_atomic(path, &serde_json::to_string_pretty(channels).map_err(io::Error::other)?)
 }
 
 pub fn load_subs(path: &Path) -> HashSet<String> {

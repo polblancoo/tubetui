@@ -14,7 +14,7 @@ use crate::config::{
     next_quality,
 };
 use crate::doctor::{Check, Manager};
-use crate::domain::{Download, DownloadState, HistoryEntry, Size, TabId, Video, clock, resume_point};
+use crate::domain::{Channel, Hit, Download, DownloadState, HistoryEntry, Size, TabId, Video, clock, resume_point};
 use crate::fast::Direct;
 use crate::i18n::Lang;
 use crate::keymap::KeyContext;
@@ -23,7 +23,7 @@ use crate::relocate::Outcome;
 use crate::sponsorblock::Segment;
 use crate::theme::Border;
 use crate::update::Update;
-use crate::youtube::{Comment, HistoryPage, Items, Rating, SearchPage, Source, Watch};
+use crate::youtube::{ChannelTab, Comment, HistoryPage, Items, Rating, SearchPage, Source, Watch};
 
 /// Lists that are filtered afterwards ask YouTube for more videos.
 pub const FILTERED_LIMIT: u32 = 200;
@@ -56,8 +56,11 @@ pub enum Section {
     Canales,
     /// YouTube's picks from channels I don't follow.
     DescubrirCanales,
+    /// A general search: videos, channels, playlists…
+    BuscarTodo,
     BuscarVideos,
     BuscarCanales,
+    BuscarListas,
     MisVideos,
     MiMusica,
     /// Running and finished downloads.
@@ -86,7 +89,7 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
@@ -96,8 +99,10 @@ impl Section {
         Self::MisListas,
         Self::Canales,
         Self::DescubrirCanales,
+        Self::BuscarTodo,
         Self::BuscarVideos,
         Self::BuscarCanales,
+        Self::BuscarListas,
         Self::MisVideos,
         Self::MiMusica,
         Self::Descargas,
@@ -137,6 +142,8 @@ impl Section {
             Self::DescubrirCanales => ("Descubrir canales", "Discover channels"),
             Self::BuscarVideos => ("Buscar videos", "Search videos"),
             Self::BuscarCanales => ("Buscar canales", "Search channels"),
+            Self::BuscarTodo => ("Buscar todo", "Search all"),
+            Self::BuscarListas => ("Buscar listas", "Search playlists"),
             Self::MisVideos => ("Mis videos", "My videos"),
             Self::MiMusica => ("Mi música", "My music"),
             Self::Descargas => ("Descargas", "Downloads"),
@@ -170,7 +177,7 @@ impl Hub {
         match self {
             Self::Home => &[Inicio, ParaVos, Descubrir],
             Self::Channels => &[Suscripciones, Canales, DescubrirCanales],
-            Self::Search => &[BuscarVideos, BuscarCanales],
+            Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
             Self::Library => &[VerDespues, Historial, MisListas],
             Self::Local => &[MisVideos, MiMusica, Descargas],
             Self::Settings => &[Configuracion, AcercaDe],
@@ -419,6 +426,9 @@ impl Scope {
 /// What the text box is asking for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Prompt {
+    /// The general search.
+    Everything,
+    Playlists,
     /// `channel` is the channel offered as a scope, when there is one.
     Videos {
         scope: Scope,
@@ -513,11 +523,14 @@ pub struct Listing {
     pub source: Option<Items>,
     /// What the list is narrowed to (lowercase); empty when it shows everything.
     pub filter: String,
+    /// Which page of a channel it is.
+    pub channel_tab: ChannelTab,
 }
 
 impl Listing {
     pub fn new(title: String, items: Items, kind: ListKind) -> Self {
         Self {
+            channel_tab: ChannelTab::default(),
             title,
             items,
             selected: 0,
@@ -675,6 +688,7 @@ pub enum Action {
     YoutubeHistory(u64, Result<HistoryPage, String>),
     /// Cached channel ids, read at startup.
     SubsLoaded(HashSet<String>),
+    LocalChannelsLoaded(Vec<Channel>),
     /// When each browser profile last wrote its cookies, by spec (the browser picker).
     BrowsersUsed(HashMap<String, i64>),
     /// The watch page of a tab's video arrived.
@@ -947,6 +961,7 @@ pub enum Effect {
     SaveLater(Vec<Video>),
     SaveHistory(Vec<HistoryEntry>),
     SaveSubs(HashSet<String>),
+    SaveLocalChannels(Vec<Channel>),
     /// Read my channels again with the current login (no browser).
     LoadSubs,
     Subscribe {
@@ -1140,6 +1155,8 @@ struct Pending {
     favorites_first: bool,
     /// "Mis recomendados".
     home: bool,
+    /// Another page of the channel on screen: it takes that one's place.
+    tab: Option<ChannelTab>,
 }
 
 #[derive(Debug, Clone)]
@@ -1187,6 +1204,8 @@ pub struct State {
     pub clock: i64,
     /// Ids of my channels.
     pub subs: HashSet<String>,
+    /// The channels followed on this computer, for use without a login.
+    pub local_channels: Vec<Channel>,
     /// How I rated the videos I opened or voted on.
     pub ratings: HashMap<String, Rating>,
     /// When each browser profile was last used, by spec.
@@ -1256,6 +1275,7 @@ impl State {
             favorites: HashSet::new(),
             clock: 0,
             subs: HashSet::new(),
+            local_channels: Vec::new(),
             ratings: HashMap::new(),
             browsers_used: HashMap::new(),
             confirm: None,
@@ -1308,6 +1328,12 @@ impl State {
                 let start = (*selected).min(videos.len());
                 &videos[start..(start + 1 + n).min(videos.len())]
             }
+            // A general search: just the selected one, when it is a video.
+            Some(Listing { items: Items::Results(hits), selected, .. }) if self.active == 0 => match hits.get(*selected)
+            {
+                Some(Hit::Video(video)) => std::slice::from_ref(video),
+                _ => &[],
+            },
             _ => &[],
         }
     }
@@ -1383,7 +1409,7 @@ impl State {
         }
     }
 
-    fn logged_in(&self) -> bool {
+    pub fn logged_in(&self) -> bool {
         let session = &self.config.session;
         !session.cookies_file.is_empty() || !session.browser.is_empty()
     }
@@ -1642,7 +1668,7 @@ impl State {
                 let current = self.listing().map(|l| l.filter.clone()).unwrap_or_default();
                 self.start_prompt(Prompt::Filter, current);
             }
-            Action::FocusSearch => self.search_videos(),
+            Action::FocusSearch => self.search(),
             Action::MoveFiles => self.ask_move(),
             Action::Rename => self.ask_rename(),
             Action::Relocated(outcome) => return self.relocated(outcome),
@@ -1659,6 +1685,12 @@ impl State {
             Action::Page(id, result) => return self.page(id, result),
             Action::YoutubeHistory(id, result) => self.youtube_history_page(id, result),
             Action::SubsLoaded(subs) => self.subs = subs,
+            Action::LocalChannelsLoaded(channels) => {
+                self.local_channels = channels;
+                if !self.logged_in() {
+                    self.subs = self.local_ids();
+                }
+            }
             Action::BrowsersUsed(used) => self.browsers_used = used,
             Action::Watched(id, result) => {
                 // Without details the tab just stays as it is.
@@ -1723,6 +1755,9 @@ impl State {
             Action::Confirm(yes) => match self.confirm.take().filter(|_| yes) {
                 Some(Confirm::Unsubscribe { channel_id, name }) => {
                     self.status = format!("{} {name}…", self.tr("Desuscribiendo de", "Unsubscribing from"));
+                    if !self.logged_in() {
+                        return self.unsubscribe_locally(channel_id, name);
+                    }
                     return vec![Effect::Subscribe { channel_id, name, subscribe: false }];
                 }
                 Some(Confirm::Trash(paths)) => {
@@ -2092,10 +2127,13 @@ impl State {
                 None => Vec::new(),
             },
             Items::Playlists(playlists) => match playlists.get(selected).cloned() {
-                Some(p) => {
-                    let title = p.name(self.lang()).to_owned();
-                    self.load(Source::Playlist(p.id), title, Filter::None, true, ListKind::Plain)
-                }
+                Some(p) => self.open_playlist(p),
+                None => Vec::new(),
+            },
+            Items::Results(hits) => match hits.get(selected).cloned() {
+                Some(Hit::Video(video)) => self.play(Playback::youtube(video)),
+                Some(Hit::Channel(c)) => self.open_channel_list(c.name, c.url),
+                Some(Hit::Playlist(p)) => self.open_playlist(p),
                 None => Vec::new(),
             },
             Items::Profiles(profiles) => match profiles.get(selected).cloned() {
@@ -2165,6 +2203,8 @@ impl State {
         let section = match self.prompt {
             Some(Prompt::Videos { .. }) => Section::BuscarVideos,
             Some(Prompt::Channels) => Section::BuscarCanales,
+            Some(Prompt::Everything) => Section::BuscarTodo,
+            Some(Prompt::Playlists) => Section::BuscarListas,
             Some(_) => return None,
             None => self.opened?,
         };
@@ -2176,6 +2216,20 @@ impl State {
         // Typing: the arrows switch only an empty search, and never close a box.
         if self.prompt.is_some() && (self.sub_tab().is_none() || !self.query.is_empty()) {
             return Vec::new();
+        }
+        // Inside a channel they go through its pages; `←` on the first one leaves.
+        if self.active == 0
+            && self.focus == Focus::List
+            && let Some(Listing { kind: ListKind::Channel(channel), channel_tab, .. }) = self.stack.last()
+        {
+            let at = ChannelTab::ALL.iter().position(|t| t == channel_tab).unwrap_or(0);
+            if let Some(to) = at.checked_add_signed(delta) {
+                let channel = channel.clone();
+                return match ChannelTab::ALL.get(to) {
+                    Some(tab) => self.open_channel_tab(channel, *tab),
+                    None => Vec::new(),
+                };
+            }
         }
         let Some((current, hub)) = self.sub_tab().and_then(|s| Some((s, s.hub()?))) else {
             if delta < 0 {
@@ -2217,6 +2271,15 @@ impl State {
             Section::Descubrir => self.discover(),
             Section::ParaVos => self.up_next(title),
             Section::DescubrirCanales => self.load_feed(Source::Recommended, title, Filter::NotMine),
+            Section::Suscripciones if self.uses_local_channels() => {
+                let source = Source::LocalSubscriptions(self.local_channels.clone());
+                self.load_feed(source, title, Filter::None)
+            }
+            Section::Canales if self.uses_local_channels() => {
+                let items = Items::Channels(self.local_channels.clone());
+                self.show(Listing::new(title, items, ListKind::MyChannels));
+                Vec::new()
+            }
             Section::Suscripciones => {
                 self.fresh_shown = self.fresh.drain(..).map(|v| v.id).collect();
                 self.load_feed(Source::Subscriptions, title, Filter::None)
@@ -2259,6 +2322,14 @@ impl State {
             }
             Section::BuscarCanales => {
                 self.start_prompt(Prompt::Channels, String::new());
+                Vec::new()
+            }
+            Section::BuscarTodo => {
+                self.start_prompt(Prompt::Everything, String::new());
+                Vec::new()
+            }
+            Section::BuscarListas => {
+                self.start_prompt(Prompt::Playlists, String::new());
                 Vec::new()
             }
             Section::Descargas => {
@@ -2556,6 +2627,18 @@ impl State {
     }
 
     /// Opens the search box; inside a channel the search starts scoped to it.
+    /// `/`: a general search. Inside a channel it searches that channel, and
+    /// with an Invidious instance set, videos (what the instance is for).
+    fn search(&mut self) {
+        let in_channel =
+            self.active == 0 && matches!(self.stack.last(), Some(Listing { kind: ListKind::Channel(_), .. }));
+        if in_channel || !self.config.search.invidious.is_empty() {
+            self.search_videos();
+        } else {
+            self.start_prompt(Prompt::Everything, String::new());
+        }
+    }
+
     fn search_videos(&mut self) {
         let channel = match self.stack.last() {
             Some(Listing { kind: ListKind::Channel(c), .. }) if self.active == 0 => Some(c.clone()),
@@ -2566,7 +2649,10 @@ impl State {
     }
 
     fn cycle_scope(&mut self) {
-        if let Some(Prompt::Videos { scope, channel }) = &mut self.prompt {
+        // Narrowing a general search means looking for videos among my channels.
+        if self.prompt == Some(Prompt::Everything) {
+            self.prompt = Some(Prompt::Videos { scope: Scope::Mine, channel: None });
+        } else if let Some(Prompt::Videos { scope, channel }) = &mut self.prompt {
             *scope = match (&*scope, channel) {
                 (Scope::All, _) => Scope::Mine,
                 (Scope::Mine, Some(c)) => Scope::Channel(c.clone()),
@@ -2592,6 +2678,8 @@ impl State {
         match prompt {
             Prompt::Videos { .. } => self.opened = Some(Section::BuscarVideos),
             Prompt::Channels => self.opened = Some(Section::BuscarCanales),
+            Prompt::Everything => self.opened = Some(Section::BuscarTodo),
+            Prompt::Playlists => self.opened = Some(Section::BuscarListas),
             _ => {}
         }
         match prompt {
@@ -2610,6 +2698,12 @@ impl State {
             }
             Prompt::Channels => {
                 self.load(Source::ChannelSearch(query.clone()), query, Filter::None, false, ListKind::Plain)
+            }
+            Prompt::Everything => {
+                self.load(Source::Everything(query.clone()), query, Filter::None, false, ListKind::Plain)
+            }
+            Prompt::Playlists => {
+                self.load(Source::PlaylistSearch(query.clone()), query, Filter::None, false, ListKind::Plain)
             }
             Prompt::CookiesFile => {
                 self.status = self.tr("Importando cookies.txt…", "Importing cookies.txt…").into();
@@ -2688,7 +2782,7 @@ impl State {
         let limit = if filter == Filter::None { self.config.search.results } else { FILTERED_LIMIT };
         let id = self.request(title, filter, push, kind);
         if let Some(pending) = &mut self.pending {
-            pending.favorites_first = matches!(source, Source::Subscriptions | Source::MyChannels);
+            pending.favorites_first = matches!(source, Source::Subscriptions | Source::MyChannels | Source::LocalSubscriptions(_));
         }
         vec![Effect::Load { id, source, limit }]
     }
@@ -2699,7 +2793,7 @@ impl State {
         self.next_request += 1;
         self.status = format!("{} {title}…", self.tr("Cargando", "Loading"));
         self.loading = Some(title.clone());
-        self.pending = Some(Pending { id, title, filter, push, kind, favorites_first: false, home: false });
+        self.pending = Some(Pending { id, title, filter, push, kind, favorites_first: false, home: false, tab: None });
         id
     }
 
@@ -2779,8 +2873,14 @@ impl State {
             self.recheck = Some((pending, items, next));
             return vec![Effect::LoadSubs];
         }
+        if let Items::Results(hits) = &mut items
+            && self.config.ui.hide_shorts
+        {
+            hits.retain(|h| !matches!(h, Hit::Video(v) if v.short));
+        }
         if let Items::Videos(videos) = &mut items {
-            if self.config.ui.hide_shorts {
+            // Not on a channel's Shorts page: they were asked for.
+            if self.config.ui.hide_shorts && pending.tab != Some(ChannelTab::Shorts) {
                 videos.retain(|v| !v.short);
             }
             let mine = |v: &Video| v.channel_id.as_ref().is_some_and(|c| self.subs.contains(c));
@@ -2838,7 +2938,12 @@ impl State {
         if listing.home {
             self.status = format!("{} · {}", self.status, self.home_mode());
         }
-        if pending.push {
+        if let Some(tab) = pending.tab {
+            listing.channel_tab = tab;
+            if let Some(last) = self.stack.last_mut() {
+                *last = listing;
+            }
+        } else if pending.push {
             self.stack.push(listing);
             self.focus = Focus::List;
         } else {
@@ -2929,7 +3034,7 @@ impl State {
                 } else {
                     self.tr("Sin sesión", "Not logged in").into()
                 };
-                self.subs = subs;
+                self.subs = if !self.logged_in() && subs.is_empty() { self.local_ids() } else { subs };
                 let mut effects = vec![Effect::SaveSubs(self.subs.clone())];
                 // The feed waiting for them, unless something else is loading now.
                 if let Some((pending, items, next)) = self.recheck.take()
@@ -2966,6 +3071,12 @@ impl State {
             Some(Listing { items: Items::Videos(videos), selected, .. }) if self.focus == Focus::List => {
                 videos.get(*selected)
             }
+            Some(Listing { items: Items::Results(hits), selected, .. }) if self.focus == Focus::List => {
+                match hits.get(*selected) {
+                    Some(Hit::Video(video)) => Some(video),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -3001,6 +3112,12 @@ impl State {
         match self.stack.last() {
             Some(Listing { items: Items::Channels(channels), selected, .. }) if self.focus == Focus::List => {
                 channels.get(*selected).map(|c| (c.id.clone(), c.name.clone(), Some(c.url.clone())))
+            }
+            Some(Listing { items: Items::Results(hits), selected, .. }) if self.focus == Focus::List => {
+                match hits.get(*selected) {
+                    Some(Hit::Channel(c)) => Some((c.id.clone(), c.name.clone(), Some(c.url.clone()))),
+                    _ => None,
+                }
             }
             _ => None,
         }
@@ -3096,13 +3213,18 @@ impl State {
                     items.push(item("Quitar del historial", "Remove from history", "x", Action::Trash));
                 }
             }
+            Items::Results(hits) if hits.get(selected).is_some() => {
+                items.push(item("Abrir", "Open", "Enter", Action::Enter));
+            }
             Items::Channels(channels) if channels.get(selected).is_some() => {
                 items.push(item("Ver sus videos", "Its videos", "Enter", Action::Enter));
                 items.extend(self.subscribe_item());
             }
             Items::Playlists(playlists) if playlists.get(selected).is_some() => {
                 items.push(item("Ver sus videos", "Its videos", "Enter", Action::Enter));
-                items.push(item("Borrar la lista", "Delete the playlist", "x", Action::Trash));
+                if self.my_playlists_shown() {
+                    items.push(item("Borrar la lista", "Delete the playlist", "x", Action::Trash));
+                }
             }
             Items::Files(files, kind) if files.get(selected).is_some() => {
                 items.push(match kind {
@@ -3201,10 +3323,32 @@ impl State {
         if self.subs.contains(&channel_id) {
             self.confirm = Some(Confirm::Unsubscribe { channel_id, name });
             Vec::new()
+        } else if !self.logged_in() {
+            let url = format!("https://www.youtube.com/channel/{channel_id}");
+            self.status = format!("✓ {} {name}", self.tr("Suscripto en este equipo a", "Subscribed on this computer to"));
+            self.subs.insert(channel_id.clone());
+            self.local_channels.push(Channel { id: channel_id, name, url, ..Channel::default() });
+            vec![Effect::SaveLocalChannels(self.local_channels.clone())]
         } else {
             self.status = format!("{} {name}…", self.tr("Suscribiendo a", "Subscribing to"));
             vec![Effect::Subscribe { channel_id, name, subscribe: true }]
         }
+    }
+
+    /// Without a login, the channels followed on this computer stand in.
+    fn uses_local_channels(&self) -> bool {
+        !self.logged_in() && !self.local_channels.is_empty()
+    }
+
+    fn local_ids(&self) -> HashSet<String> {
+        self.local_channels.iter().map(|c| c.id.clone()).collect()
+    }
+
+    fn unsubscribe_locally(&mut self, channel_id: String, name: String) -> Vec<Effect> {
+        self.local_channels.retain(|c| c.id != channel_id);
+        let mut effects = self.apply(Action::SubscriptionDone { channel_id, name, result: Ok(false) });
+        effects.push(Effect::SaveLocalChannels(self.local_channels.clone()));
+        effects
     }
 
     /// The selected file of a local files list.
@@ -3370,7 +3514,15 @@ impl State {
         }
     }
 
+    /// The list on screen is "My playlists": a channel's or a search's aren't mine to delete.
+    pub(crate) fn my_playlists_shown(&self) -> bool {
+        self.opened == Some(Section::MisListas) && self.stack.len() == 1
+    }
+
     fn ask_delete_playlist(&mut self) {
+        if !self.my_playlists_shown() {
+            return;
+        }
         let Some(playlist) = self.selected_playlist() else { return };
         // Liked videos and Watch later are YouTube's own: they can't go.
         if matches!(playlist.id.as_str(), "LL" | "WL") {
@@ -3494,6 +3646,25 @@ impl State {
         }
         let Some(video) = self.selected_video().cloned() else { return Vec::new() };
         self.play(Playback { audio_only: true, ..Playback::youtube(video) })
+    }
+
+    fn open_playlist(&mut self, playlist: crate::domain::Playlist) -> Vec<Effect> {
+        let title = playlist.name(self.lang()).to_owned();
+        self.load(Source::Playlist(playlist.id), title, Filter::None, true, ListKind::Plain)
+    }
+
+    /// Another page of the channel on screen (Videos, Shorts, Live, Playlists).
+    fn open_channel_tab(&mut self, channel: ChannelRef, tab: ChannelTab) -> Vec<Effect> {
+        let source = match tab {
+            ChannelTab::Videos => Source::Channel(channel.url.clone()),
+            tab => Source::ChannelTab { url: channel.url.clone(), tab },
+        };
+        let name = channel.name.clone();
+        let effects = self.load(source, name, Filter::None, false, ListKind::Channel(channel));
+        if let Some(pending) = &mut self.pending {
+            pending.tab = Some(tab);
+        }
+        effects
     }
 
     fn open_channel(&mut self) -> Vec<Effect> {
@@ -4807,7 +4978,7 @@ mod tests {
     #[test]
     fn search_results_come_in_pages_loaded_while_scrolling() {
         let mut s = state();
-        s.update(Action::FocusSearch);
+        open(&mut s, Section::BuscarVideos);
         type_text(&mut s, "rust");
         let id = match s.update(Action::Enter).as_slice() {
             [Effect::Search { id, .. }] => *id,
@@ -5065,6 +5236,7 @@ mod tests {
     #[test]
     fn subscribe_directly_but_confirm_unsubscribe() {
         let mut s = with_videos(&["a"]);
+        s.config.session.browser = "brave".into();
         let subscribe = Effect::Subscribe { channel_id: "UCa".into(), name: "chan a".into(), subscribe: true };
         assert_eq!(s.update(Action::ToggleSubscription), vec![subscribe]);
         s.update(Action::SubscriptionDone { channel_id: "UCa".into(), name: "chan a".into(), result: Ok(true) });
@@ -5217,7 +5389,7 @@ mod tests {
     fn slash_still_searches_youtube_outside_file_lists() {
         let mut s = with_videos(&["a"]);
         s.update(Action::FocusSearch);
-        assert!(matches!(s.prompt, Some(Prompt::Videos { .. })));
+        assert_eq!(s.prompt, Some(Prompt::Everything));
     }
 
     #[test]
@@ -5292,6 +5464,7 @@ mod tests {
     #[test]
     fn unsubscribing_takes_the_channel_out_of_my_channels() {
         let mut s = state();
+        s.config.session.browser = "brave".into();
         let id = load_id(&open(&mut s, Section::Canales));
         s.update(Action::Loaded(id, Ok(Items::Channels(vec![channel("UCa"), channel("UCb")]))));
         s.subs.extend(["UCa".to_string(), "UCb".to_string()]);
@@ -5306,6 +5479,7 @@ mod tests {
     #[test]
     fn subscribe_from_channel_list() {
         let mut s = state();
+        s.config.session.browser = "brave".into();
         let id = load_id(&open(&mut s, Section::Canales));
         s.update(Action::Loaded(id, Ok(Items::Channels(vec![channel("UCx")]))));
         assert!(matches!(s.update(Action::ToggleSubscription).as_slice(), [Effect::Subscribe { subscribe: true, .. }]));
@@ -5434,6 +5608,81 @@ mod tests {
         s.update(Action::Status("a download moved on".into()));
         assert_eq!(s.press(key('q', KeyModifiers::NONE)), Some(Action::Quit));
         assert!(!s.key_context().prefix, "used up");
+    }
+
+    #[test]
+    fn without_a_login_channels_are_followed_on_this_computer() {
+        let mut s = with_videos(&["a"]);
+        let saved = s.update(Action::ToggleSubscription);
+        assert!(matches!(saved.as_slice(), [Effect::SaveLocalChannels(c)] if c[0].id == "UCa"), "{saved:?}");
+        assert!(s.subs.contains("UCa"));
+        // The feed and the channel list come from them.
+        let feed = open(&mut s, Section::Suscripciones);
+        assert!(matches!(feed.first(), Some(Effect::Load { source: Source::LocalSubscriptions(c), .. }) if c.len() == 1));
+        open(&mut s, Section::Canales);
+        assert_eq!(s.listing().unwrap().items.len(), 1);
+        assert!(s.update(Action::ToggleSubscription).is_empty(), "asks first");
+        let gone = s.update(Action::Confirm(true));
+        assert!(gone.contains(&Effect::SaveLocalChannels(Vec::new())), "{gone:?}");
+        assert!(s.subs.is_empty() && s.listing().unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn arrows_go_through_the_pages_of_a_channel() {
+        let mut s = with_videos(&["a"]);
+        let id = load_id(&s.update(Action::OpenChannel));
+        s.update(Action::Loaded(id, Ok(Items::Videos(vec![video("b")]))));
+        assert_eq!(s.stack.len(), 2);
+        let shorts = s.update(Action::SubTab(1));
+        assert!(
+            matches!(shorts.as_slice(), [Effect::Load { source: Source::ChannelTab { tab: ChannelTab::Shorts, .. }, .. }]),
+            "{shorts:?}"
+        );
+        let short = Video { short: true, ..video("c") };
+        s.config.ui.hide_shorts = true;
+        s.update(Action::Loaded(load_id(&shorts), Ok(Items::Videos(vec![short]))));
+        let top = s.listing().unwrap();
+        assert_eq!((s.stack.len(), top.channel_tab, top.items.len()), (2, ChannelTab::Shorts, 1), "same place");
+        let videos = s.update(Action::SubTab(-1));
+        s.update(Action::Loaded(load_id(&videos), Ok(Items::Videos(vec![video("b")]))));
+        assert!(s.update(Action::SubTab(-1)).is_empty());
+        assert_eq!(s.stack.len(), 1, "left of the first page goes back");
+    }
+
+    #[test]
+    fn only_my_own_playlists_can_be_deleted() {
+        let mut s = state();
+        open(&mut s, Section::BuscarListas);
+        type_text(&mut s, "x");
+        let id = load_id(&s.update(Action::Enter));
+        let list = crate::domain::Playlist { id: "PLa".into(), title: "theirs".into(), count: None };
+        s.update(Action::Loaded(id, Ok(Items::Playlists(vec![list]))));
+        s.update(Action::Trash);
+        assert!(s.confirm.is_none());
+    }
+
+    #[test]
+    fn a_general_search_opens_whatever_is_picked() {
+        let mut s = state();
+        s.update(Action::FocusSearch);
+        type_text(&mut s, "lofi");
+        let search = s.update(Action::Enter);
+        assert!(matches!(search.as_slice(), [Effect::Load { source: Source::Everything(q), .. }] if q == "lofi"));
+        let list = crate::domain::Playlist { id: "PL1".into(), title: "mix".into(), count: None };
+        let hits = vec![Hit::Video(video("a")), Hit::Channel(channel("UCx")), Hit::Playlist(list)];
+        s.update(Action::Loaded(load_id(&search), Ok(Items::Results(hits))));
+        s.update(Action::Select(1));
+        assert!(matches!(
+            s.update(Action::Enter).as_slice(),
+            [Effect::Load { source: Source::Channel(_), .. }]
+        ));
+        s.update(Action::Select(2));
+        assert!(matches!(
+            s.update(Action::Enter).as_slice(),
+            [Effect::Load { source: Source::Playlist(id), .. }] if id == "PL1"
+        ));
+        s.update(Action::Select(0));
+        assert!(matches!(s.update(Action::Enter).first(), Some(Effect::Open(..))));
     }
 
     #[test]

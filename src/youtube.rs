@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::domain::{Channel, Live, Playlist, Video};
+use crate::domain::{Hit, Channel, Live, Playlist, Video};
 use crate::session;
 
 const ORIGIN: &str = "https://www.youtube.com";
@@ -29,7 +29,7 @@ pub enum YoutubeError {
     Failed(String),
     #[error("respuesta inesperada: {0}")]
     Parse(#[from] serde_json::Error),
-    #[error("sin sesión: configurala en ⚙ Configuración")]
+    #[error("sin sesión: configurala en ⚙ Configuración (o seguí canales en este equipo con s)")]
     NoSession,
     #[error("YouTube: {0}")]
     Http(String),
@@ -60,6 +60,50 @@ pub enum Source {
     Discover(Vec<String>),
     /// The "up next" of these videos (the last ones I watched), taking turns.
     UpNext(Vec<String>),
+    /// Videos, Shorts, live streams, channels and playlists matching a query.
+    Everything(String),
+    PlaylistSearch(String),
+    /// The other pages of a channel: its Shorts, live streams or playlists.
+    ChannelTab {
+        url: String,
+        tab: ChannelTab,
+    },
+    /// New videos from the channels I follow on this computer, without a login.
+    LocalSubscriptions(Vec<Channel>),
+}
+
+/// The pages of a channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChannelTab {
+    #[default]
+    Videos,
+    Shorts,
+    Live,
+    Playlists,
+}
+
+impl ChannelTab {
+    pub const ALL: [Self; 4] = [Self::Videos, Self::Shorts, Self::Live, Self::Playlists];
+
+    pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
+        let (es, en) = match self {
+            Self::Videos => ("Videos", "Videos"),
+            Self::Shorts => ("Shorts", "Shorts"),
+            Self::Live => ("En vivo", "Live"),
+            Self::Playlists => ("Listas", "Playlists"),
+        };
+        lang.pick(es, en)
+    }
+
+    /// The end of the page's address.
+    fn path(self) -> &'static str {
+        match self {
+            Self::Videos => "videos",
+            Self::Shorts => "shorts",
+            Self::Live => "streams",
+            Self::Playlists => "playlists",
+        }
+    }
 }
 
 impl Source {
@@ -94,7 +138,13 @@ impl Source {
             Self::SearchInChannel { url, query } => {
                 format!("{}/search?query={}", url.trim_end_matches('/'), percent_encode(query))
             }
-            Self::Discover(_) | Self::UpNext(_) => String::new(), // read through InnerTube, not yt-dlp
+            Self::ChannelTab { url, tab } => format!("{}/{}", url.trim_end_matches('/'), tab.path()),
+            // Read through InnerTube, not yt-dlp.
+            Self::Discover(_)
+            | Self::UpNext(_)
+            | Self::Everything(_)
+            | Self::PlaylistSearch(_)
+            | Self::LocalSubscriptions(_) => String::new(),
         }
     }
 }
@@ -104,6 +154,8 @@ impl Source {
 pub enum Items {
     Videos(Vec<Video>),
     Channels(Vec<Channel>),
+    /// A general search: a bit of everything.
+    Results(Vec<Hit>),
     /// Browser profiles to log in with (`--cookies-from-browser` specs).
     Profiles(Vec<String>),
     Playlists(Vec<Playlist>),
@@ -126,6 +178,7 @@ impl Items {
         match self {
             Self::Videos(v) => v.len(),
             Self::Channels(c) => c.len(),
+            Self::Results(hits) => hits.len(),
             Self::Profiles(p) => p.len(),
             Self::Playlists(p) => p.len(),
             Self::Settings => crate::app::SettingsGroup::ALL.len(),
@@ -182,6 +235,18 @@ pub fn fetch(source: &Source, limit: u32, cookies: Option<&Path>) -> Result<Item
     if let Source::UpNext(ids) = source {
         return up_next(ids, cookies).map(Items::Videos);
     }
+    if let Source::Everything(query) = source {
+        let reply = InnerTube::anonymous().call("search", json!({ "query": query }))?;
+        return Ok(Items::Results(parse_everything(&reply, unix_now())));
+    }
+    if let Source::PlaylistSearch(query) = source {
+        // `EgIQAw==` is the website's "playlists only" filter.
+        let body = json!({ "query": query, "params": "EgIQAw%3D%3D" });
+        return Ok(Items::Playlists(collect_playlists(&InnerTube::anonymous().call("search", body)?)));
+    }
+    if let Source::LocalSubscriptions(channels) = source {
+        return local_feed(channels, limit).map(Items::Videos);
+    }
     if source == &Source::MyPlaylists {
         return my_playlists(cookies.ok_or(YoutubeError::NoSession)?).map(Items::Playlists);
     }
@@ -189,16 +254,156 @@ pub fn fetch(source: &Source, limit: u32, cookies: Option<&Path>) -> Result<Item
         return Err(YoutubeError::NoSession);
     }
     let copy = cookies.map(JarCopy::new).transpose()?;
-    let json = run_yt_dlp(&fetch_args(source, limit, copy.as_ref().map(JarCopy::path)))?;
-    if source.lists_channels() {
+    let json = run_yt_dlp(&fetch_args(source, limit, copy.as_ref().map(JarCopy::path)));
+    let json = match (source, json) {
+        // Not every channel has every page: that is an empty list, not a failure.
+        (Source::ChannelTab { tab, .. }, result) if missing_page(&result) => {
+            return Ok(match tab {
+                ChannelTab::Playlists => Items::Playlists(Vec::new()),
+                _ => Items::Videos(Vec::new()),
+            });
+        }
+        (_, result) => result?,
+    };
+    if let Source::ChannelTab { tab: ChannelTab::Playlists, .. } = source {
+        Ok(Items::Playlists(parse_playlist_entries(&json)?))
+    } else if source.lists_channels() {
         Ok(Items::Channels(parse_channels(&json)?))
     } else {
         let mut videos = parse_videos(&json)?;
+        if let Source::ChannelTab { tab: ChannelTab::Shorts, .. } = source {
+            videos.iter_mut().for_each(|v| v.short = true);
+        }
         if source.newest_first() {
             videos.sort_by_key(|v| std::cmp::Reverse(v.recency()));
         }
         Ok(Items::Videos(videos))
     }
+}
+
+/// What yt-dlp says about a page the channel doesn't have: it fails, or with
+/// `--ignore-errors` answers `null`.
+fn missing_page(result: &Result<String, YoutubeError>) -> bool {
+    match result {
+        Ok(json) => json.trim() == "null",
+        Err(e) => e.to_string().contains("does not have a"),
+    }
+}
+
+/// A search page with all it has, in YouTube's order.
+pub fn parse_everything(reply: &Value, now: i64) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut seen = HashSet::new();
+    walk(reply, &mut |map| {
+        let found: Vec<Hit> = if let Some(r) = map.get("videoRenderer") {
+            video_renderer(r, now).map(Hit::Video).into_iter().collect()
+        } else if let Some(r) = map.get("channelRenderer") {
+            collect_channels(&json!({ "channelRenderer": r })).into_iter().map(Hit::Channel).collect()
+        } else if let Some(short) = map.get("shortsLockupViewModel") {
+            short_video(short).map(Hit::Video).into_iter().collect()
+        } else if let Some(lockup) = map.get("lockupViewModel") {
+            match lockup_video(lockup, now) {
+                Some(video) => vec![Hit::Video(video)],
+                None => collect_playlists(&json!({ "lockupViewModel": lockup }))
+                    .into_iter()
+                    .map(Hit::Playlist)
+                    .collect(),
+            }
+        } else if map.contains_key("gridPlaylistRenderer") {
+            Vec::new()
+        } else {
+            return;
+        };
+        for hit in found {
+            if seen.insert(hit.id().to_owned()) {
+                hits.push(hit);
+            }
+        }
+    });
+    hits
+}
+
+/// A Short as search pages list it: only its id and title.
+fn short_video(short: &Value) -> Option<Video> {
+    Some(Video {
+        id: short["onTap"]["innertubeCommand"]["reelWatchEndpoint"]["videoId"].as_str()?.to_owned(),
+        title: short["overlayMetadata"]["primaryText"]["content"].as_str()?.to_owned(),
+        channel: String::new(),
+        channel_id: None,
+        channel_url: None,
+        duration: None,
+        published: None,
+        live: Live::No,
+        short: true,
+    })
+}
+
+/// The newest videos of each channel, all together, newest first. A channel
+/// that can't be read contributes nothing; only all of them failing is an error.
+fn local_feed(channels: &[Channel], limit: u32) -> Result<Vec<Video>, YoutubeError> {
+    /// Each channel's share of the feed.
+    const PER_CHANNEL: usize = 10;
+    const AT_ONCE: usize = 8;
+    let one = |channel: &Channel| -> Result<Vec<Video>, YoutubeError> {
+        // `EgZ2aWRlb3PyBgQKAjoA` is the channel's "Videos" page.
+        let body = json!({ "browseId": channel.id, "params": "EgZ2aWRlb3PyBgQKAjoA" });
+        let page = InnerTube::anonymous().call("browse", body)?;
+        Ok(parse_channel_videos(&page, channel, unix_now()).into_iter().take(PER_CHANNEL).collect())
+    };
+    let mut videos = Vec::new();
+    let mut failure = None;
+    for group in channels.chunks(AT_ONCE) {
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = group.iter().map(|c| scope.spawn(move || one(c))).collect();
+            running.into_iter().filter_map(|t| t.join().ok()).collect()
+        });
+        for result in results {
+            match result {
+                Ok(found) => videos.extend(found),
+                Err(e) => failure = Some(e),
+            }
+        }
+    }
+    if videos.is_empty()
+        && let Some(e) = failure
+    {
+        return Err(e);
+    }
+    videos.sort_by_key(|v: &Video| std::cmp::Reverse(v.recency()));
+    videos.truncate(limit as usize);
+    Ok(videos)
+}
+
+/// The videos of a channel's page, which doesn't repeat whose they are.
+pub fn parse_channel_videos(page: &Value, channel: &Channel, now: i64) -> Vec<Video> {
+    let mut videos = Vec::new();
+    walk(page, &mut |map| {
+        let Some(lockup) = map.get("lockupViewModel") else { return };
+        let Some(mut video) = lockup_video(lockup, now) else { return };
+        // Without a channel name in it, the first row is views and age.
+        let rows = &lockup["metadata"]["lockupMetadataViewModel"]["metadata"]["contentMetadataViewModel"]["metadataRows"];
+        walk(rows, &mut |o| {
+            if let Some(age) = o.get("content").and_then(Value::as_str).and_then(|t| parse_age(t, now)) {
+                video.published = Some(age);
+            }
+        });
+        video.channel = channel.name.clone();
+        video.channel_id = Some(channel.id.clone());
+        video.channel_url = Some(channel.url.clone());
+        videos.push(video);
+    });
+    videos
+}
+
+/// A channel's playlists, as yt-dlp lists them.
+fn parse_playlist_entries(json: &str) -> Result<Vec<Playlist>, serde_json::Error> {
+    let list: Value = serde_json::from_str(json)?;
+    let entries = list["entries"].as_array().into_iter().flatten();
+    Ok(entries
+        .filter_map(|e| {
+            Some(Playlist { id: e["id"].as_str()?.to_owned(), title: e["title"].as_str()?.to_owned(), count: None })
+        })
+        .collect())
 }
 
 /// My channels. YouTube caps every listing at about a thousand, so this

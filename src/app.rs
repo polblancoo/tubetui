@@ -701,6 +701,7 @@ pub enum Action {
     /// Next search scope (Tab in the search box).
     CycleScope,
     Input(char),
+    Paste(String),
     Backspace,
     /// A list requested with `Effect::Load` / `Effect::ScanBrowsers` arrived.
     Loaded(u64, Result<Items, String>),
@@ -1796,6 +1797,11 @@ impl State {
                 self.query.push(c);
                 self.narrow();
             }
+            Action::Paste(text) if self.prompt.is_some() => {
+                self.query.extend(text.chars().filter(|c| !c.is_control()));
+                self.narrow();
+            }
+            Action::Paste(_) => {}
             Action::Backspace => {
                 self.query.pop();
                 self.narrow();
@@ -2847,6 +2853,13 @@ impl State {
             Prompt::Playlists => self.opened = Some(Section::BuscarListas),
             _ => {}
         }
+        if matches!(prompt, Prompt::Videos { .. } | Prompt::Everything)
+            && let Some(id) = crate::youtube::video_id_from_link(&query)
+        {
+            let source = Source::Video(id.to_owned());
+            let title = self.tr("Video de YouTube", "YouTube video").to_owned();
+            return self.load(source, title, Filter::None, false, ListKind::Plain);
+        }
         match prompt {
             Prompt::Videos { scope: Scope::All, .. } => {
                 let id = self.request(query.clone(), Filter::None, false, ListKind::Plain);
@@ -2948,6 +2961,7 @@ impl State {
         let id = self.request(title, filter, push, kind);
         if let Some(pending) = &mut self.pending {
             pending.favorites_first = matches!(source, Source::Subscriptions | Source::MyChannels | Source::LocalSubscriptions(_));
+            pending.keep_shorts = matches!(source, Source::Video(_));
         }
         vec![Effect::Load { id, source, limit }]
     }
@@ -5222,6 +5236,22 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(s.pending.as_ref().map(|p| p.filter), Some(Filter::NotMine), "out of my channels");
+    }
+
+    #[test]
+    fn pasted_video_links_load_a_single_result_in_both_search_modes() {
+        let mut s = state();
+        for section in [Section::BuscarTodo, Section::BuscarVideos] {
+            open(&mut s, section);
+            s.update(Action::CycleScope);
+            s.update(Action::Paste(" https://youtu.be/dQw4w9WgXcQ?t=10\n".into()));
+            assert!(matches!(
+                s.update(Action::Enter).as_slice(),
+                [Effect::Load { source: Source::Video(id), .. }] if id == "dQw4w9WgXcQ"
+            ));
+            assert!(s.prompt.is_none());
+            assert!(s.pending.as_ref().unwrap().keep_shorts);
+        }
     }
 
     #[test]

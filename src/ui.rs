@@ -983,7 +983,8 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                         lang.pick("Buscar videos en", "Search videos in")
                     )),
                     Span::styled(scope.label(lang), Style::new().fg(yellow()).bold()),
-                    Span::raw(lang.pick(" · Tab cambia ", " · Tab changes ")).fg(muted()),
+                    Span::raw(lang.pick(" · Tab cambia · o pega un enlace ", " · Tab changes · or paste a link "))
+                        .fg(muted()),
                 ]),
                 Prompt::Everything => Line::from(vec![
                     Span::raw(format!(
@@ -991,7 +992,8 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                         icons.section(Section::BuscarTodo),
                         lang.pick("Buscar en YouTube", "Search YouTube")
                     )),
-                    Span::raw(lang.pick("· Tab: solo en mis canales ", "· Tab: only in my channels ")).fg(muted()),
+                    Span::raw(lang.pick("· Tab: mis canales · o pega un enlace ", "· Tab: my channels · or paste a link "))
+                        .fg(muted()),
                 ]),
                 Prompt::Playlists => Line::from(format!(
                     " {} {} ",

@@ -438,9 +438,11 @@ impl Runtime {
             exe: std::env::current_exe().unwrap_or_default(),
             graphics: {
                 let env = |key: &str| std::env::var(key).ok();
-                Graphics::detect(env).or_else(|| {
-                    (tubetui::thumbs::worth_asking(env) && tubetui::thumbs::ask_kitty()).then_some(Graphics::Kitty)
-                })
+                if tubetui::thumbs::worth_asking(env) && tubetui::thumbs::ask_kitty() {
+                    Some(Graphics::Kitty)
+                } else {
+                    Graphics::detect(env)
+                }
             },
             x11_missing: player::OVERLAY_TOOLS.into_iter().filter(|tool| !on_path(tool)).collect(),
             grid: None,
@@ -530,8 +532,15 @@ impl Runtime {
                 let view = ui::View { embedded, now: now(), loading, opening, thumbnails, playing };
                 let t = Instant::now();
                 self.animations.observe(&self.state, terminal.size()?.into());
+                let painted = (thumbnails && graphics == Some(Graphics::Blocks))
+                    .then(|| ui::thumbnail_area(&self.state, terminal.size().unwrap_or_default().into()));
                 terminal.draw(|f| {
                     ui::draw(f, &self.state, &view);
+                    if let Some(target) = painted {
+                        let true_color = std::env::var("COLORTERM")
+                            .is_ok_and(|c| c.contains("truecolor") || c.contains("24bit"));
+                        self.thumbs.paint(f.buffer_mut(), target, true_color);
+                    }
                     self.animations.render(f);
                 })?;
                 dbg(|| format!("draw {:?}", t.elapsed()));
@@ -1007,6 +1016,16 @@ impl Runtime {
                         None => Err(youtube::YoutubeError::NoSession.to_string()),
                     };
                     Action::Rated { video, title, rating, result }
+                });
+            }
+            Effect::EditPlaylist { playlist, video, title, add } => {
+                let cookies = self.cookies.clone();
+                self.background(move || {
+                    let result = match cookies {
+                        Some(cookies) => youtube::edit_playlist(&cookies, &playlist, &video, add).map_err(|e| e.to_string()),
+                        None => Err(youtube::YoutubeError::NoSession.to_string()),
+                    };
+                    Action::PlaylistEdited { playlist, video, title, added: add, result }
                 });
             }
             Effect::DeletePlaylist { id, title } => {

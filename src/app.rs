@@ -469,6 +469,8 @@ pub enum ListKind {
     Downloads,
     /// A channel's videos; `/` searches inside it.
     Channel(ChannelRef),
+    /// The videos of one of my YouTube playlists, by id: `x` takes one out.
+    MyPlaylist(String),
     /// "Mis canales": unsubscribing takes the channel out.
     MyChannels,
     /// Inicio, Descubrir, Suscripciones, Descubrir canales: videos already watched can be hidden.
@@ -636,6 +638,12 @@ pub enum Confirm {
         id: String,
         title: String,
     },
+    /// Take a video out of one of my playlists.
+    RemoveFromPlaylist {
+        playlist: String,
+        video: String,
+        title: String,
+    },
 }
 
 /// The right-click menu: what can be done with what is under the pointer.
@@ -720,6 +728,9 @@ pub enum Action {
     /// `config.toml` was edited outside the app.
     ConfigReloaded(Result<Config, String>),
     ToggleLater,
+    /// Save the video to YouTube's own Watch later.
+    YoutubeLater,
+    PlaylistEdited { playlist: String, video: String, title: String, added: bool, result: Result<(), String> },
     ToggleSubscription,
     /// Answer to "¿Desuscribirte?".
     Confirm(bool),
@@ -977,6 +988,13 @@ pub enum Effect {
     DeletePlaylist {
         id: String,
         title: String,
+    },
+    /// Add a video to one of my playlists, or take it out.
+    EditPlaylist {
+        playlist: String,
+        video: String,
+        title: String,
+        add: bool,
     },
     Rate {
         video: String,
@@ -1808,6 +1826,10 @@ impl State {
                 }
             }
             Action::ToggleLater => return self.toggle_later(),
+            Action::YoutubeLater => return self.youtube_later(),
+            Action::PlaylistEdited { playlist, video, title, added, result } => {
+                self.playlist_edited(playlist, video, title, added, result);
+            }
             Action::ToggleSubscription => return self.toggle_subscription(),
             Action::Confirm(yes) => match self.confirm.take().filter(|_| yes) {
                 Some(Confirm::Unsubscribe { channel_id, name }) => {
@@ -1822,6 +1844,10 @@ impl State {
                     return vec![Effect::Trash(paths)];
                 }
                 Some(Confirm::Quit(_)) => self.quit = true,
+                Some(Confirm::RemoveFromPlaylist { playlist, video, title }) => {
+                    self.status = format!("🗑 {} {title}…", self.tr("Quitando de la lista:", "Removing from the list:"));
+                    return vec![Effect::EditPlaylist { playlist, video, title, add: false }];
+                }
                 Some(Confirm::DeletePlaylist { id, title }) => {
                     self.status = format!("🗑 {} {title}…", self.tr("Borrando la lista", "Deleting the playlist"));
                     return vec![Effect::DeletePlaylist { id, title }];
@@ -1913,6 +1939,7 @@ impl State {
                 return self.cancel_or_forget_download();
             }
             Action::Trash if self.active == 0 && self.selected_playlist().is_some() => self.ask_delete_playlist(),
+            Action::Trash if self.active == 0 && self.my_playlist_open().is_some() => self.ask_remove_from_playlist(),
             Action::Trash => self.ask_trash(),
             Action::PlaylistDeleted { id, title, result } => self.playlist_deleted(id, title, result),
             Action::Trashed(result) => self.trashed(result),
@@ -3301,6 +3328,13 @@ impl State {
                 if listing.kind == ListKind::History {
                     items.push(item("Quitar del historial", "Remove from history", "x", Action::Trash));
                 }
+                if matches!(listing.kind, ListKind::MyPlaylist(_)) {
+                    items.push(item("Quitar de esta lista", "Remove from this list", "x", Action::Trash));
+                }
+                if self.logged_in() {
+                    let save = ("Ver más tarde (YouTube)", "Watch later (YouTube)");
+                    items.push(item(save.0, save.1, "w", Action::YoutubeLater));
+                }
             }
             Items::Results(hits) if hits.get(selected).is_some() => {
                 items.push(item("Abrir", "Open", "Enter", Action::Enter));
@@ -3603,6 +3637,59 @@ impl State {
         }
     }
 
+    /// The id of my playlist whose videos are on screen.
+    pub(crate) fn my_playlist_open(&self) -> Option<&str> {
+        match self.listing() {
+            Some(Listing { kind: ListKind::MyPlaylist(id), .. }) if self.active == 0 => Some(id),
+            _ => None,
+        }
+    }
+
+    fn ask_remove_from_playlist(&mut self) {
+        let Some(playlist) = self.my_playlist_open().map(str::to_owned) else { return };
+        let Some(video) = self.selected_video() else { return };
+        let (video, title) = (video.id.clone(), video.title.clone());
+        self.confirm = Some(Confirm::RemoveFromPlaylist { playlist, video, title });
+    }
+
+    fn youtube_later(&mut self) -> Vec<Effect> {
+        let Some(video) = self.selected_video() else { return Vec::new() };
+        let (video, title) = (video.id.clone(), video.title.clone());
+        if !self.logged_in() {
+            self.status = self
+                .tr(
+                    "Sin sesión: l lo guarda en el Ver después de tubetui",
+                    "Not logged in: l saves it to tubetui's own Watch later",
+                )
+                .into();
+            return Vec::new();
+        }
+        self.status = format!("{} {title}…", self.tr("Guardando en YouTube:", "Saving on YouTube:"));
+        vec![Effect::EditPlaylist { playlist: "WL".into(), video, title, add: true }]
+    }
+
+    fn playlist_edited(&mut self, playlist: String, video: String, title: String, added: bool, result: Result<(), String>) {
+        if let Err(e) = result {
+            self.status = format!("{}: {e}", self.tr("No se pudo cambiar la lista", "Couldn't change the list"));
+            return;
+        }
+        self.status = match added {
+            true => format!("✓ {} {title}", self.tr("En Ver más tarde de YouTube:", "In YouTube's Watch later:")),
+            false => format!("✓ {} {title}", self.tr("Quitado de la lista:", "Removed from the list:")),
+        };
+        if added {
+            return;
+        }
+        for listing in &mut self.stack {
+            if matches!(&listing.kind, ListKind::MyPlaylist(id) if *id == playlist)
+                && let Items::Videos(videos) = &mut listing.items
+            {
+                videos.retain(|v| v.id != video);
+                listing.selected = listing.selected.min(videos.len().saturating_sub(1));
+            }
+        }
+    }
+
     /// The list on screen is "My playlists": a channel's or a search's aren't mine to delete.
     pub(crate) fn my_playlists_shown(&self) -> bool {
         self.opened == Some(Section::MisListas) && self.stack.len() == 1
@@ -3739,7 +3826,12 @@ impl State {
 
     fn open_playlist(&mut self, playlist: crate::domain::Playlist) -> Vec<Effect> {
         let title = playlist.name(self.lang()).to_owned();
-        let effects = self.load(Source::Playlist(playlist.id), title, Filter::None, true, ListKind::Plain);
+        // "Liked videos" is changed by liking, not by editing the list.
+        let kind = match self.my_playlists_shown() && playlist.id != "LL" {
+            true => ListKind::MyPlaylist(playlist.id.clone()),
+            false => ListKind::Plain,
+        };
+        let effects = self.load(Source::Playlist(playlist.id), title, Filter::None, true, kind);
         if let Some(pending) = &mut self.pending {
             pending.keep_shorts = true;
         }
@@ -5753,6 +5845,43 @@ mod tests {
         s.update(Action::Loaded(id, Ok(Items::Playlists(vec![list]))));
         s.update(Action::Trash);
         assert!(s.confirm.is_none());
+    }
+
+    #[test]
+    fn w_saves_to_youtubes_watch_later() {
+        let mut s = with_videos(&["a"]);
+        assert!(s.update(Action::YoutubeLater).is_empty(), "needs a login");
+        s.config.session.browser = "brave".into();
+        let effects = s.update(Action::YoutubeLater);
+        assert!(
+            matches!(effects.as_slice(), [Effect::EditPlaylist { playlist, video, add: true, .. }] if playlist == "WL" && video == "a"),
+            "{effects:?}"
+        );
+    }
+
+    #[test]
+    fn x_takes_a_video_out_of_my_playlist_after_asking() {
+        let mut s = state();
+        s.config.session.browser = "brave".into();
+        let id = load_id(&open(&mut s, Section::MisListas));
+        let list = crate::domain::Playlist { id: "WL".into(), title: "WL".into(), count: None };
+        s.update(Action::Loaded(id, Ok(Items::Playlists(vec![list]))));
+        let id = load_id(&s.update(Action::Enter));
+        s.update(Action::Loaded(id, Ok(Items::Videos(vec![video("a"), video("b")]))));
+        assert!(s.update(Action::Trash).is_empty(), "asks first");
+        let effects = s.update(Action::Confirm(true));
+        assert!(matches!(effects.as_slice(), [Effect::EditPlaylist { add: false, video, .. }] if video == "a"));
+        let done = |result| Action::PlaylistEdited {
+            playlist: "WL".into(),
+            video: "a".into(),
+            title: "a".into(),
+            added: false,
+            result,
+        };
+        s.update(done(Err("401".into())));
+        assert_eq!(s.listing().unwrap().items.len(), 2, "stays if YouTube says no");
+        s.update(done(Ok(())));
+        assert_eq!(s.listing().unwrap().items.len(), 1);
     }
 
     #[test]

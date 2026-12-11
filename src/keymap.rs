@@ -50,7 +50,7 @@ pub const PREFIX: &[(char, Action, Text)] = &[
 
 /// Keys that act on the selected video, in lists and in video tabs.
 pub const ON_VIDEO: &[(&str, Text)] = &[
-    ("l", Text::new("agregar / quitar de Ver después", "add to / remove from Watch later")),
+    ("l  w", Text::new("Ver después: de tubetui · de YouTube", "Watch later: tubetui's · YouTube's")),
     ("s", Text::new("suscribirse / desuscribirse (pide confirmar)", "subscribe / unsubscribe (asks first)")),
     ("g", Text::new("me gusta (otra vez: lo quita)", "like (again: take it back)")),
     ("G", Text::new("no me gusta (otra vez: lo quita)", "dislike (again: take it back)")),
@@ -171,6 +171,7 @@ pub const NAMED: &[(&str, Action)] = &[
     ("options_menu", Action::OptionsMenu),
     ("quality", Action::CycleQuality),
     ("watch_later", Action::ToggleLater),
+    ("youtube_watch_later", Action::YoutubeLater),
     ("subscribe", Action::ToggleSubscription),
     ("download", Action::Download),
     ("sound_only", Action::Listen),
@@ -263,6 +264,7 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
     }
     match key.code {
         KeyCode::Char('l') => return Some(Action::ToggleLater),
+        KeyCode::Char('w') => return Some(Action::YoutubeLater),
         KeyCode::Char('s') => return Some(Action::ToggleSubscription),
         KeyCode::Char('g') => return Some(Action::Rate(Rating::Like)),
         KeyCode::Char('G') => return Some(Action::Rate(Rating::Dislike)),
@@ -392,7 +394,7 @@ mod tests {
         };
         use KeyCode::*;
         // Lists, and what works on a selected video.
-        check(LISTS, "jkh/vto mrxlsgGdac", &[Up, Down, Left, Right, Enter, Esc, Tab, Delete]);
+        check(LISTS, "jkh/vto mrxlwsgGdac", &[Up, Down, Left, Right, Enter, Esc, Tab, Delete]);
         let tab = KeyContext { in_tab: true, ..LISTS };
         check(tab, " vbfmjioMT.,[]lsgGdac", &[Up, Down, Left, Right, Esc, Tab, PageUp, PageDown, Enter]);
         check(KeyContext { related: true, ..tab }, "jk", &[Up, Down, Enter, Esc, Tab]);

@@ -1709,6 +1709,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Confirm::Trash(_) => key(lang.pick("s", "y"), "sí, a la papelera", "yes, to the trash"),
             Confirm::Quit(_) => key(lang.pick("s", "y"), "sí, salir y cortarlas", "yes, quit and stop them"),
             Confirm::DeletePlaylist { .. } => key(lang.pick("s", "y"), "sí, borrarla", "yes, delete it"),
+            Confirm::RemoveFromPlaylist { .. } => key(lang.pick("s", "y"), "sí, quitarlo", "yes, remove it"),
         };
         vec![yes, key(lang.pick("otra tecla", "other key"), "no", "no")]
     } else if state.help {
@@ -1800,6 +1801,12 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 key("x", "quitar del historial", "remove from history"),
                 key("l", "ver después", "watch later"),
                 key("c", "canal", "channel"),
+                back,
+            ],
+            Some(Items::Videos(_)) if state.my_playlist_open().is_some() => vec![
+                key("Enter", "ver", "play"),
+                key("x", "quitar de la lista (pide confirmar)", "remove from the list (asks first)"),
+                key("l", "ver después", "watch later"),
                 back,
             ],
             Some(Items::Videos(_)) => vec![
@@ -1995,6 +2002,11 @@ fn draw_confirm(frame: &mut Frame, confirm: &Confirm, lang: Lang) {
             Span::raw(lang.pick("¿Borrar de YouTube la lista ", "Delete the playlist ")),
             Span::styled(truncate(title, 24), Style::new().fg(magenta()).bold()),
             Span::raw(lang.pick("?", " from YouTube?")),
+        ]),
+        Confirm::RemoveFromPlaylist { title, .. } => Line::from(vec![
+            Span::raw(lang.pick("¿Quitar de la lista ", "Remove from the list ")),
+            Span::styled(truncate(title, 24), Style::new().fg(magenta()).bold()),
+            Span::raw("?"),
         ]),
         Confirm::Trash(paths) => {
             let what = match paths.as_slice() {

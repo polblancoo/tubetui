@@ -946,6 +946,24 @@ pub fn delete_playlist(cookies: &Path, id: &str) -> Result<(), YoutubeError> {
     Ok(())
 }
 
+/// Adds a video to one of my playlists (`WL` is Watch later), or takes it out.
+pub fn edit_playlist(cookies: &Path, playlist: &str, video: &str, add: bool) -> Result<(), YoutubeError> {
+    let reply = InnerTube::new(cookies)?.call("browse/edit_playlist", playlist_edit(playlist, video, add))?;
+    match reply["status"].as_str() {
+        Some("STATUS_SUCCEEDED") => Ok(()),
+        other => Err(YoutubeError::Http(other.unwrap_or("YouTube no hizo el cambio").to_owned())),
+    }
+}
+
+fn playlist_edit(playlist: &str, video: &str, add: bool) -> Value {
+    let action = if add {
+        json!({ "action": "ACTION_ADD_VIDEO", "addedVideoId": video })
+    } else {
+        json!({ "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID", "removedVideoId": video })
+    };
+    json!({ "playlistId": playlist, "actions": [action] })
+}
+
 /// Likes, dislikes or takes my vote back from a video.
 pub fn rate(cookies: &Path, video_id: &str, rating: Rating) -> Result<(), YoutubeError> {
     InnerTube::new(cookies)?.call(rating.endpoint(), json!({ "target": { "videoId": video_id } }))?;
@@ -1552,6 +1570,15 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
+    #[test]
+    fn playlist_edits_name_the_video_and_the_action() {
+        let add = playlist_edit("WL", "abc", true);
+        assert_eq!(add["actions"][0]["action"], "ACTION_ADD_VIDEO");
+        assert_eq!((add["playlistId"].as_str(), add["actions"][0]["addedVideoId"].as_str()), (Some("WL"), Some("abc")));
+        let remove = playlist_edit("PLa", "abc", false);
+        assert_eq!(remove["actions"][0]["removedVideoId"], "abc");
+    }
+
     #[test]
     fn mark_watched_uses_one_canonical_url_and_cleans_up_its_cookie_copy() {
         let dir = crate::config::temp_dir("mark-watched");

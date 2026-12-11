@@ -242,8 +242,8 @@ progress bar jumps there. A right click opens the options of what is under
 it (each with its key). Hold Shift to select text.
 
 In lists: `↑↓` / `jk`, `←→` sub-tabs, `Enter`, `Esc` to go back, `Tab` menu ↔ list,
-`l` watch later, `s` subscribe, `g` / `G` like / dislike, `d` download, `c` channel, `a` play as
-audio only. In **History** `x` removes the video; in **Downloads** it cancels
+`l` watch later (tubetui's own list), `w` save to YouTube's Watch later, `s` subscribe, `g` / `G` like / dislike, `d` download, `c` channel, `a` play as
+audio only. In **My playlists**, `x` takes a video out of the open list, after asking. In **History** `x` removes the video; in **Downloads** it cancels
 the download (or forgets a finished one). In **My videos**
 and **My music**: `space` marks files, `x` / `Del` moves the marked ones (or
 the selected one) to the system trash, after asking. `o` sorts the files by
@@ -382,6 +382,12 @@ newest videos.
 
 The tabs left open come back the next time, stopped: `Enter` plays them from
 where you were (`restore_tabs = false` under `[ui]` turns it off).
+
+## Thumbnails
+
+Real pictures in kitty, iTerm2 / WezTerm and Sixel terminals. Everywhere else,
+and inside tmux or Zellij, they are drawn with colored half blocks
+(`TUBETUI_GRAPHICS=none` turns them off).
 
 ## Updates
 

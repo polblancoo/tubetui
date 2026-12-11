@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use image::ImageEncoder;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 
 /// Our image in kitty, apart from the ones mpv draws.
 const IMAGE_ID: u32 = 0x7475_6265;
@@ -26,23 +28,28 @@ pub enum Graphics {
     Kitty,
     Iterm2,
     Sixel,
+    /// No image support (or a multiplexer in between): each cell shows two
+    /// pixels, as a half block in two colors. Drawn with the text.
+    Blocks,
 }
 
 impl Graphics {
     /// Picks the protocol from the environment. `TUBETUI_GRAPHICS`
-    /// (`kitty`, `iterm2`, `sixel` or `none`) overrides the detection, even
-    /// inside a multiplexer; otherwise multiplexers get no images.
+    /// (`kitty`, `iterm2`, `sixel`, `blocks` or `none`) overrides the
+    /// detection, even inside a multiplexer; otherwise multiplexers, and
+    /// terminals without images, get blocks.
     pub fn detect(env: impl Fn(&str) -> Option<String>) -> Option<Self> {
         if let Some(forced) = env("TUBETUI_GRAPHICS") {
             return match forced.to_lowercase().as_str() {
                 "kitty" => Some(Self::Kitty),
                 "iterm2" | "iterm" => Some(Self::Iterm2),
                 "sixel" => Some(Self::Sixel),
+                "blocks" => Some(Self::Blocks),
                 _ => None,
             };
         }
         if crate::player::in_multiplexer(&env) {
-            return None;
+            return Some(Self::Blocks);
         }
         let term = env("TERM").unwrap_or_default().to_lowercase();
         let program = env("TERM_PROGRAM").unwrap_or_default().to_lowercase();
@@ -57,8 +64,11 @@ impl Graphics {
             || term == "yaft-256color"
         {
             Some(Self::Sixel)
-        } else {
+        } else if term == "linux" || term == "dumb" {
+            // The bare console has neither the colors nor the character.
             None
+        } else {
+            Some(Self::Blocks)
         }
     }
 }
@@ -202,6 +212,10 @@ impl Thumbnails {
     /// kitty cannot delete (iTerm2, Sixel) was left on the cells: the caller
     /// must repaint the screen, and call this again.
     pub fn show(&mut self, target: Option<(String, Rect)>) -> bool {
+        // Blocks are part of the text: `paint` draws them with each frame.
+        if self.graphics == Graphics::Blocks {
+            return false;
+        }
         let target = target.filter(|(id, _)| self.cache.contains_key(id));
         if target == self.shown {
             return false;
@@ -219,12 +233,23 @@ impl Thumbnails {
                 Graphics::Kitty => place(&self.cache[id], *area),
                 Graphics::Iterm2 => place_iterm2(&self.cache[id], *area),
                 Graphics::Sixel => place_sixel(&self.cache[id], *area, self.cell),
+                Graphics::Blocks => String::new(),
             });
         }
         let mut stdout = std::io::stdout().lock();
         let _ = stdout.write_all(out.as_bytes()).and_then(|()| stdout.flush());
         self.shown = target;
         false
+    }
+
+    /// Draws the thumbnail of `target` as blocks, if it is here. `true_color`:
+    /// the terminal takes any color, not just its 256.
+    pub fn paint(&self, buffer: &mut Buffer, target: Option<(String, Rect)>, true_color: bool) {
+        if let Some((id, area)) = target
+            && let Some(thumb) = self.cache.get(&id)
+        {
+            blocks(thumb, buffer, area, true_color);
+        }
     }
 
     /// Something removed every image from the screen: draw it again next time.
@@ -246,6 +271,36 @@ fn decode(jpeg: &[u8]) -> Result<Thumb, String> {
     let image = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
     let rgb = image.to_rgb8();
     Ok(Thumb { width: rgb.width(), height: rgb.height(), rgb: rgb.into_raw() })
+}
+
+/// The thumbnail in half blocks: the character's color is the upper pixel,
+/// its background the lower one.
+fn blocks(thumb: &Thumb, buffer: &mut Buffer, area: Rect, true_color: bool) {
+    let area = area.intersection(buffer.area);
+    let Some(source) = image::RgbImage::from_raw(thumb.width, thumb.height, thumb.rgb.clone()) else { return };
+    if area.is_empty() {
+        return;
+    }
+    let size = (u32::from(area.width), u32::from(area.height) * 2);
+    let small = image::imageops::resize(&source, size.0, size.1, image::imageops::FilterType::Triangle);
+    let color = |x: u16, y: u32| {
+        let [r, g, b] = small.get_pixel(u32::from(x), y).0;
+        if true_color {
+            Color::Rgb(r, g, b)
+        } else {
+            // The 6×6×6 cube of the 256 colors.
+            let step = |v: u8| ((u16::from(v) * 5 + 127) / 255) as u8;
+            Color::Indexed(16 + 36 * step(r) + 6 * step(g) + step(b))
+        }
+    };
+    for row in 0..area.height {
+        for column in 0..area.width {
+            if let Some(cell) = buffer.cell_mut((area.x + column, area.y + row)) {
+                let upper = u32::from(row) * 2;
+                cell.set_symbol("▀").set_fg(color(column, upper)).set_bg(color(column, upper + 1));
+            }
+        }
+    }
 }
 
 /// Removes our image (and frees it in kitty).
@@ -381,10 +436,26 @@ mod tests {
         assert_eq!(Graphics::detect(env(&[("TERM_PROGRAM", "iTerm.app")])), Some(Graphics::Iterm2));
         assert_eq!(Graphics::detect(env(&[("TERM_PROGRAM", "WezTerm")])), Some(Graphics::Iterm2));
         assert_eq!(Graphics::detect(env(&[("TERM", "foot")])), Some(Graphics::Sixel));
-        assert_eq!(Graphics::detect(env(&[("TERM", "xterm-256color")])), None);
-        assert_eq!(Graphics::detect(env(&[("TERM", "foot"), ("TMUX", "1")])), None);
+        assert_eq!(Graphics::detect(env(&[("TERM", "xterm-256color")])), Some(Graphics::Blocks));
+        assert_eq!(Graphics::detect(env(&[("TERM", "foot"), ("TMUX", "1")])), Some(Graphics::Blocks));
+        assert_eq!(Graphics::detect(env(&[("ZELLIJ", "0"), ("KITTY_WINDOW_ID", "1")])), Some(Graphics::Blocks));
+        assert_eq!(Graphics::detect(env(&[("TERM", "linux")])), None);
         assert_eq!(Graphics::detect(env(&[("TUBETUI_GRAPHICS", "sixel"), ("TMUX", "1")])), Some(Graphics::Sixel));
         assert_eq!(Graphics::detect(env(&[("TUBETUI_GRAPHICS", "none"), ("TERM", "foot")])), None);
+    }
+
+    #[test]
+    fn blocks_put_two_pixels_in_each_cell() {
+        // Top half red, bottom half blue, into one cell of a 3×2 screen.
+        let rgb = [[255, 0, 0], [0, 0, 255]].concat();
+        let picture = Thumb { width: 1, height: 2, rgb };
+        let mut screen = Buffer::empty(Rect::new(0, 0, 3, 2));
+        blocks(&picture, &mut screen, Rect::new(1, 0, 1, 1), true);
+        let cell = &screen[(1, 0)];
+        assert_eq!((cell.symbol(), cell.fg, cell.bg), ("▀", Color::Rgb(255, 0, 0), Color::Rgb(0, 0, 255)));
+        assert_eq!(screen[(0, 0)].symbol(), " ", "only inside its area");
+        blocks(&picture, &mut screen, Rect::new(2, 1, 5, 5), false);
+        assert!(matches!(screen[(2, 1)].fg, Color::Indexed(_)), "clipped to the screen");
     }
 
     #[test]

@@ -22,6 +22,7 @@ use ratatui::layout::Rect;
 use tubetui::anim::Animations;
 use tubetui::app::{Action, Effect, Playback, PlayerCommand, SettingValue, State};
 use tubetui::config::{self, Config, PROXY_VARS};
+use tubetui::fast::Direct;
 use tubetui::domain::{Live, TabId, Video};
 use tubetui::i18n::Lang;
 use tubetui::media::{self, MediaKind};
@@ -448,6 +449,7 @@ impl Runtime {
             self.poll_subs();
             self.ask_size();
             self.ask_prefetch();
+            self.retry_with_yt_dlp(terminal.size()?.into());
             self.retry_with_cookies(terminal.size()?.into());
             // Players that went away: their tab may stay (details and up next).
             let exited: Vec<TabId> =
@@ -907,21 +909,15 @@ impl Runtime {
                 }
             }
             Effect::Open(id, playback) => {
-                if !self.resolve_live(id, &playback) {
-                    self.open(id, &playback, false, terminal.size()?.into());
+                if !self.resolve_live(id, &playback) && !self.resolve_fast(id, &playback) {
+                    self.open(id, &playback, false, None, terminal.size()?.into());
                 }
             }
-            Effect::OpenDirect(id, playback) => self.open(id, &playback, false, terminal.size()?.into()),
-            Effect::Reopen(id, mut playback) => {
-                let Some(player) = self.players.get(&id) else { return Ok(()) };
-                let info = player.info();
-                playback.start = info.position.filter(|p| p.is_finite() && *p > 1.0).map(|p| p as u32);
-                let with_cookies = player.used_cookies();
-                self.stop(id);
-                if !self.resolve_live(id, &playback) {
-                    self.open(id, &playback, with_cookies, terminal.size()?.into());
-                }
+            Effect::OpenDirect(id, playback) => self.open(id, &playback, false, None, terminal.size()?.into()),
+            Effect::OpenFast(id, playback, direct) => {
+                self.open(id, &playback, false, direct.as_ref(), terminal.size()?.into())
             }
+            Effect::Reopen(id, playback) => self.reopen(id, playback, terminal.size()?.into()),
             Effect::Close(id) => self.stop(id),
             Effect::Voice(id, url) => {
                 if let Some(p) = self.players.get_mut(&id) {
@@ -946,7 +942,19 @@ impl Runtime {
                 {
                     player::set_window_fullscreen(on);
                 }
-                if let Some(p) = self.players.get_mut(&id) {
+                let new_format = matches!(
+                    command,
+                    PlayerCommand::Language(_)
+                        | PlayerCommand::SubLang(_)
+                        | PlayerCommand::Quality(_)
+                        | PlayerCommand::Codec(_)
+                );
+                if new_format && self.players.get(&id).is_some_and(Player::is_direct) {
+                    // Other streams have to be asked for.
+                    if let Some(tab) = self.state.tabs.iter().find(|t| t.id == id) {
+                        self.reopen(id, tab.playback.clone(), terminal.size()?.into());
+                    }
+                } else if let Some(p) = self.players.get_mut(&id) {
                     p.send(command);
                 }
             }
@@ -972,10 +980,61 @@ impl Runtime {
         true
     }
 
+    /// With fast playback on, asks YouTube for the streams in a thread and
+    /// answers with `Action::FastSource`. False when this playback is not one
+    /// it can try: a live stream, a local file, or a voice to translate (which
+    /// needs the language mpv gets from yt-dlp).
+    fn resolve_fast(&self, id: TabId, playback: &Playback) -> bool {
+        let config = &self.state.config.player;
+        let Some(video) = playback.video.as_ref().filter(|v| v.live == Live::No) else { return false };
+        if !config.fast || !config.voice.is_empty() || playback.queue != [video.url()] {
+            return false;
+        }
+        let (video, config, mode) = (video.id.clone(), config.clone(), self.mode());
+        let (playback, tx) = (playback.clone(), self.tx.clone());
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let direct = tubetui::fast::resolve(&video, &config, mode, playback.audio_only);
+            dbg(|| match &direct {
+                Ok(_) => format!("fast {video}: {:?}", started.elapsed()),
+                Err(why) => format!("fast {video}: {why}; using yt-dlp"),
+            });
+            let _ = tx.send(Action::FastSource(id, playback, direct.ok()));
+        });
+        true
+    }
+
+    /// Restarts a tab's player at the second it was at.
+    fn reopen(&mut self, id: TabId, mut playback: Playback, screen: Rect) {
+        let Some(player) = self.players.get(&id) else { return };
+        let info = player.info();
+        playback.start = info.position.filter(|p| p.is_finite() && *p > 1.0).map(|p| p as u32);
+        let with_cookies = player.used_cookies();
+        self.stop(id);
+        if !self.resolve_live(id, &playback) && (with_cookies || !self.resolve_fast(id, &playback)) {
+            self.open(id, &playback, with_cookies, None, screen);
+        }
+    }
+
+    /// Fast playback that ended before playing: try again through yt-dlp.
+    fn retry_with_yt_dlp(&mut self, screen: Rect) {
+        let failed: Vec<TabId> = (self.players.iter_mut())
+            .filter_map(|(id, p)| (p.is_direct() && p.opening().is_some() && p.has_exited()).then_some(*id))
+            .collect();
+        for id in failed {
+            self.players.remove(&id);
+            let Some(playback) = self.state.tabs.iter().find(|t| t.id == id).map(|t| t.playback.clone()) else {
+                continue;
+            };
+            dbg(|| format!("retry {id:?} with yt-dlp"));
+            self.open(id, &playback, false, None, screen);
+        }
+    }
+
     /// Starts mpv for a tab. Videos open without the login: yt-dlp takes
     /// several times longer with cookies (measured 7 s against 23 s), and
     /// only a few videos (age-restricted, members-only, private) need them.
-    fn open(&mut self, id: TabId, playback: &Playback, with_cookies: bool, screen: Rect) {
+    fn open(&mut self, id: TabId, playback: &Playback, with_cookies: bool, direct: Option<&Direct>, screen: Rect) {
         if self.mode() == Mode::Overlay {
             self.grid = player::grid_origin(player::cell_size());
         }
@@ -993,6 +1052,7 @@ impl Runtime {
             queue: &playback.queue,
             audio_only: playback.audio_only,
             start: playback.start,
+            direct,
         };
         match Player::spawn(&launch, geometry) {
             Ok(p) => {
@@ -1022,7 +1082,7 @@ impl Runtime {
                 continue;
             };
             dbg(|| format!("retry {id:?} with cookies"));
-            self.open(id, &playback, true, screen);
+            self.open(id, &playback, true, None, screen);
         }
     }
 

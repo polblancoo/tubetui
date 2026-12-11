@@ -104,6 +104,9 @@ pub struct PlayerConfig {
     /// When a YouTube video ends, play the first unwatched Up next video in the same tab.
     #[serde(default = "default_true")]
     pub autoplay: bool,
+    /// Ask YouTube for the streams directly instead of through yt-dlp, which
+    /// is slower; yt-dlp still plays whatever this can't. Experimental.
+    pub fast: bool,
 }
 
 fn default_true() -> bool {
@@ -379,6 +382,7 @@ impl Default for PlayerConfig {
             sponsorblock: true,
             voice: String::new(),
             autoplay: true,
+            fast: false,
         }
     }
 }

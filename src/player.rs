@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use serde_json::{Value, json};
 
 use crate::app::PlayerCommand;
+use crate::fast::{self, Direct};
 use crate::config::{Language, PlayerConfig, PlayerMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,10 +208,12 @@ pub struct Launch<'a> {
     pub audio_only: bool,
     /// Second to start at.
     pub start: Option<u32>,
+    /// Streams already found, to play without yt-dlp (instead of `queue`).
+    pub direct: Option<&'a Direct>,
 }
 
 pub fn mpv_args(launch: &Launch, geometry: Option<Geometry>, ipc: &str) -> Vec<String> {
-    let Launch { config, mode, cookies, queue, audio_only, start } = *launch;
+    let Launch { config, mode, cookies, queue, audio_only, start, direct } = *launch;
     let lang = &config.sub_lang;
     let raw = raw_options(config, cookies);
     let mut args = vec![
@@ -274,8 +277,19 @@ pub fn mpv_args(launch: &Launch, geometry: Option<Geometry>, ipc: &str) -> Vec<S
             }
         }
     }
+    if let Some(direct) = direct {
+        args.push("--ytdl=no".into());
+        args.push(format!("--user-agent={}", fast::USER_AGENT));
+        args.push(format!("--force-media-title={}", direct.title));
+        if let Some(url) = &direct.subtitles {
+            args.push(format!("--sub-file={url}"));
+        }
+    }
     args.push("--".into());
-    args.extend(queue.iter().cloned());
+    match direct {
+        Some(direct) => args.push(direct.source.clone()),
+        None => args.extend(queue.iter().cloned()),
+    }
     args
 }
 
@@ -563,6 +577,8 @@ pub struct Player {
     audio_only: bool,
     config: PlayerConfig,
     cookies: Option<std::path::PathBuf>,
+    /// Playing streams found without yt-dlp.
+    direct: bool,
     /// Where the video is drawn; `None` while hidden or in window mode.
     shown_at: Option<Geometry>,
     /// We paused it because another video took over; a user pause is left alone.
@@ -610,6 +626,7 @@ impl Player {
             audio_only: launch.audio_only,
             config,
             cookies,
+            direct: launch.direct.is_some(),
             shown_at,
             paused_by_us: false,
             opened_at,
@@ -737,6 +754,11 @@ impl Player {
         if std::mem::take(&mut self.paused_by_us) {
             self.write(&set_property("pause", false.into()).to_string());
         }
+    }
+
+    /// It plays without yt-dlp, so mpv can't change its format by itself.
+    pub fn is_direct(&self) -> bool {
+        self.direct
     }
 
     /// It was started with the login cookies.
@@ -984,7 +1006,7 @@ mod tests {
     const QUEUE: &[String] = &[];
 
     fn launch(config: &PlayerConfig, mode: Mode) -> Launch<'_> {
-        Launch { config, mode, cookies: None, queue: QUEUE, audio_only: false, start: None }
+        Launch { config, mode, cookies: None, queue: QUEUE, audio_only: false, start: None, direct: None }
     }
 
     #[test]
@@ -995,6 +1017,18 @@ mod tests {
         assert_eq!(&args[args.len() - 3..], ["--", "/m/a.mp3", "-raro.mp3"]);
         assert!(args.contains(&"--vid=no".into()));
         assert!(!args.iter().any(|a| a.starts_with("--vo=")), "music needs no video output");
+    }
+
+    #[test]
+    fn direct_streams_replace_the_address_and_yt_dlp() {
+        let config = PlayerConfig::default();
+        let direct = Direct { source: "edl://x".into(), title: "A, b".into(), subtitles: Some("https://s".into()) };
+        let args = mpv_args(&Launch { direct: Some(&direct), ..launch(&config, Mode::Window) }, None, "s");
+        assert_eq!(&args[args.len() - 2..], ["--", "edl://x"]);
+        for wanted in ["--ytdl=no", "--force-media-title=A, b", "--sub-file=https://s"] {
+            assert!(args.contains(&wanted.into()), "{wanted}: {args:?}");
+        }
+        assert!(!mpv_args(&launch(&config, Mode::Window), None, "s").contains(&"--ytdl=no".into()));
     }
 
     #[test]

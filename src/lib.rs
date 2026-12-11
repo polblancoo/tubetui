@@ -10,6 +10,7 @@ pub mod app;
 pub mod config;
 pub mod doctor;
 pub mod domain;
+pub mod fast;
 pub mod i18n;
 pub mod keymap;
 pub mod media;

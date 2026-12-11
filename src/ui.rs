@@ -85,7 +85,7 @@ pub struct Icons {
     /// In `Section::ALL` order.
     pub sections: [&'static str; 17],
     /// In `Setting::ALL` order.
-    pub settings: [&'static str; 34],
+    pub settings: [&'static str; 35],
     pub logo: &'static str,
     pub tab: &'static str,
     pub live: &'static str,
@@ -117,7 +117,7 @@ impl Icons {
 const EMOJI: Icons = Icons {
     sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🔎", "📡", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
-        "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🎬", "🎧", "⏩", "🎙", "⏭", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎞", "✨",
+        "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🔔", "⭐", "⬆", "📝",
     ],
     logo: "❯_",
@@ -157,7 +157,7 @@ const NERD: Icons = Icons {
         "\u{f08b}",
     ],
     settings: [
-        "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f008}", "\u{f025}",
+        "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f135}", "\u{f008}", "\u{f025}",
         "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f04b}", "\u{f0d0}",
         "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
         "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f044}",
@@ -181,7 +181,7 @@ const NERD: Icons = Icons {
 const UNICODE: Icons = Icons {
     sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "⌕", "⌁", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
-        "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "▶", "♪", "»", "☊", "↠", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈", "✸", "▷", "♫",
+        "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⇅", "✚", "◉", "▯", "♪", "★", "↑", "✎",
     ],
     logo: "❯_",
@@ -2360,9 +2360,14 @@ mod tests {
 
     #[test]
     fn settings_screen_shows_labels_and_values() {
-        let screen = render(&open_settings());
+        let mut s = open_settings();
+        let screen = render(&s);
+        // The list is taller than the screen: scroll to its end for the rest.
+        s.stack[0].selected = Setting::ALL.len() - 1;
+        let end = render(&s);
         for setting in Setting::ALL {
-            assert!(screen.contains(setting.label(Lang::Es)), "{setting:?}\n{screen}");
+            let label = setting.label(Lang::Es);
+            assert!(screen.contains(label) || end.contains(label), "{setting:?}\n{screen}");
         }
         assert!(screen.contains("720p"));
         assert!(screen.contains("~/Videos"));

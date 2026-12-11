@@ -314,6 +314,7 @@ background_audio = true  # keep listening while browsing
 sponsorblock = true      # skip sponsors, self promotion and "subscribe!" reminders
 voice = ""               # "ru" | "en": translate videos in other languages by itself (needs vot-cli)
 autoplay = true          # play the next Up next video when one ends
+fast = false             # experimental: start videos without waiting for yt-dlp (it stays as the fallback)
 
 [media]
 video_dirs = ["~/Videos"]

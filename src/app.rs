@@ -14,6 +14,7 @@ use crate::config::{
 };
 use crate::doctor::{Check, Manager};
 use crate::domain::{Download, DownloadState, HistoryEntry, Size, TabId, Video, clock, resume_point};
+use crate::fast::Direct;
 use crate::i18n::Lang;
 use crate::keymap::KeyContext;
 use crate::media::{LocalFile, MediaKind, parse_dirs};
@@ -198,6 +199,7 @@ pub enum Setting {
     Language,
     SubLang,
     Quality,
+    FastPlayback,
     VideoMode,
     BackgroundAudio,
     SponsorBlock,
@@ -228,7 +230,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -236,6 +238,7 @@ impl Setting {
         Self::Language,
         Self::SubLang,
         Self::Quality,
+        Self::FastPlayback,
         Self::VideoMode,
         Self::BackgroundAudio,
         Self::SponsorBlock,
@@ -276,6 +279,7 @@ impl Setting {
             Self::Language => ("Audio y subtítulos", "Audio and subtitles"),
             Self::SubLang => ("Idioma del doblaje y los subtítulos", "Dubbing and subtitles language"),
             Self::Quality => ("Calidad máxima", "Maximum quality"),
+            Self::FastPlayback => ("Reproducción rápida (experimental)", "Fast playback (experimental)"),
             Self::VideoMode => ("Video", "Video"),
             Self::BackgroundAudio => ("Al salir de la pestaña del video", "When leaving the video tab"),
             Self::SponsorBlock => ("Saltar patrocinios (SponsorBlock)", "Skip sponsors (SponsorBlock)"),
@@ -663,6 +667,8 @@ pub enum Action {
     PlayerClosed(TabId, Option<String>, bool),
     /// streamlink's answer for a live stream: the address to play, or `None` to use yt-dlp.
     LiveSource(TabId, Option<String>),
+    /// Fast playback's answer: the streams of this playback, or `None` to use yt-dlp.
+    FastSource(TabId, Playback, Option<Direct>),
     /// The player of a YouTube video stopped here (seconds), to resume it later.
     Stopped {
         video: String,
@@ -864,6 +870,8 @@ pub enum Effect {
     /// Start the player as given, without looking for a better source (a live
     /// stream already went through streamlink, or streamlink was no help).
     OpenDirect(TabId, Playback),
+    /// Start the player with what fast playback found (`None`: through yt-dlp).
+    OpenFast(TabId, Playback, Option<Direct>),
     /// Restart a tab's player with a changed playback, at the second it was at.
     Reopen(TabId, Playback),
     Close(TabId),
@@ -1273,6 +1281,10 @@ impl State {
             }
             Setting::SubLang => language_name(&player.sub_lang, lang),
             Setting::Quality => format!("{}p", player.max_height),
+            Setting::FastPlayback => {
+                let (es, en) = on_off(player.fast);
+                self.tr(es, en).into()
+            }
             Setting::VideoMode => match player.mode {
                 PlayerMode::Auto => self.tr("automático (integrado en kitty)", "automatic (embedded in kitty)").into(),
                 PlayerMode::Embedded => self.tr("integrado", "embedded").into(),
@@ -1660,6 +1672,16 @@ impl State {
                     playback.queue = vec![url];
                 }
                 return vec![Effect::OpenDirect(id, playback)];
+            }
+            Action::FastSource(id, playback, direct) => {
+                // The tab may have been closed, or changed, while waiting.
+                let wanted = |t: &Tab| {
+                    t.id == id && t.playback.queue == playback.queue && t.playback.audio_only == playback.audio_only
+                };
+                if !self.tabs.iter().any(wanted) {
+                    return Vec::new();
+                }
+                return vec![Effect::OpenFast(id, playback, direct)];
             }
             Action::PlayerClosed(id, error, finished) => {
                 if error.is_none() && finished && self.config.player.autoplay {
@@ -2130,6 +2152,11 @@ impl State {
             Setting::Quality => {
                 player.max_height = next_quality(player.max_height);
                 save("player", "max_height", SettingValue::Number(player.max_height.into()))
+            }
+            Setting::FastPlayback => {
+                player.fast = !player.fast;
+                self.status = self.tr("Se aplica a los próximos videos", "Applies to the next videos").into();
+                save("player", "fast", SettingValue::Bool(self.config.player.fast))
             }
             Setting::VideoMode => {
                 player.mode = player.mode.next();
@@ -4940,6 +4967,26 @@ mod tests {
         assert_eq!(s.setting_value(Setting::Language), "audio doblado · inglés (en)");
         s.config.player.language = Language::Original;
         assert_eq!(s.setting_value(Setting::Language), "original, sin subtítulos");
+    }
+
+    #[test]
+    fn fast_playback_is_off_until_turned_on() {
+        let mut s = state();
+        assert!(!s.config.player.fast);
+        assert_eq!(change(&mut s, Setting::FastPlayback), [saved("player", "fast", SettingValue::Bool(true))]);
+        assert!(s.config.player.fast);
+    }
+
+    #[test]
+    fn fast_streams_are_dropped_if_the_tab_is_gone() {
+        let mut s = with_videos(&["a"]);
+        let a = play(&mut s, 0);
+        let playback = s.tabs[0].playback.clone();
+        assert!(matches!(
+            s.update(Action::FastSource(a, playback.clone(), None)).as_slice(),
+            [Effect::OpenFast(id, _, None)] if *id == a
+        ));
+        assert!(s.update(Action::FastSource(TabId(99), playback, None)).is_empty());
     }
 
     #[test]

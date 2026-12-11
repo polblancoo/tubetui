@@ -85,7 +85,7 @@ pub struct Icons {
     /// In `Section::ALL` order.
     pub sections: [&'static str; 17],
     /// In `Setting::ALL` order.
-    pub settings: [&'static str; 35],
+    pub settings: [&'static str; 36],
     pub logo: &'static str,
     pub tab: &'static str,
     pub live: &'static str,
@@ -118,7 +118,7 @@ const EMOJI: Icons = Icons {
     sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🔎", "📡", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎞", "✨",
-        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🔔", "⭐", "⬆", "📝",
+        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📝",
     ],
     logo: "❯_",
     tab: "🎬",
@@ -160,7 +160,7 @@ const NERD: Icons = Icons {
         "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f135}", "\u{f008}", "\u{f025}",
         "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f04b}", "\u{f0d0}",
         "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
-        "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f044}",
+        "\u{f070}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f044}",
     ],
     logo: "\u{f120}",
     tab: "\u{f144}",
@@ -182,7 +182,7 @@ const UNICODE: Icons = Icons {
     sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "⌕", "⌁", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈", "✸", "▷", "♫",
-        "▭", "#", "⇅", "✚", "◉", "▯", "♪", "★", "↑", "✎",
+        "▭", "#", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "✎",
     ],
     logo: "❯_",
     tab: "▶",
@@ -629,6 +629,11 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
     }
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), details);
 
+    if state.config.ui.hide_related {
+        let below = layout.comments.map_or(layout.related, |c| layout.related.union(c));
+        draw_description(frame, tab, lang, below);
+        return;
+    }
     let related = tab.related_videos();
     let focused = tab.on_related && !related.is_empty();
     let next = lang.pick("A continuación", "Up next");
@@ -653,6 +658,22 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
     if let Some(area) = layout.comments {
         draw_comments(frame, tab, lang, area);
     }
+}
+
+/// What the author wrote, from the line scrolled to (PgUp / PgDn).
+fn draw_description(frame: &mut Frame, tab: &Tab, lang: Lang, area: Rect) {
+    let description = tab.watch.as_ref().and_then(|w| w.description.as_deref());
+    let title = match (&tab.watch, description) {
+        (None, _) => lang.pick(" Buscando la descripción… ", " Looking for the description… "),
+        (_, None) => lang.pick(" Sin descripción ", " No description "),
+        _ => lang.pick(" Descripción · PgUp PgDn ", " Description · PgUp PgDn "),
+    };
+    let lines: Vec<Line> = (description.into_iter().flat_map(str::lines))
+        .skip(tab.comments_from)
+        .map(|l| Line::from(l.to_owned()).fg(fg()))
+        .collect();
+    let text = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }).block(panel(title, muted()));
+    frame.render_widget(text, area);
 }
 
 /// The video's top comments, from the one scrolled to (PgUp / PgDn).
@@ -2766,6 +2787,7 @@ mod tests {
         let screen = render_with(&s, &View { embedded: false, ..VIEW });
         assert!(screen.contains("Buscando videos relacionados"), "{screen}");
         let watch = Watch {
+            description: None,
             views: Some(5771),
             likes: Some(739),
             published: None,

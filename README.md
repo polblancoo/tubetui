@@ -328,6 +328,7 @@ mouse = true             # clicks and wheel; hold Shift to select text
 splash = true            # the tubetui logo for a moment when it opens (any key skips it)
 check_updates = true     # once a day, tell me about new versions and how to install them here
 hide_shorts = true       # leave Shorts out of every list
+hide_related = false     # a video's page shows only its description, no Up next nor comments
 notify_new = true        # check my subscriptions every 15 minutes and tell me about new videos
 favorites_first = true   # my most watched channels first in Subscriptions and My channels
 home_all = false         # My recommendations: only my channels, or all YouTube recommends (t switches)

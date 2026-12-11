@@ -204,6 +204,9 @@ pub struct UiConfig {
     pub hide_watched: bool,
     /// Feeds, searches and channels leave out YouTube Shorts.
     pub hide_shorts: bool,
+    /// A video's page shows only its details and description, without "Up
+    /// next" and the comments.
+    pub hide_related: bool,
     /// While the app is open, tell when my channels publish something new.
     pub notify_new: bool,
     /// The channels I watch most go first in Suscripciones and Mis canales.
@@ -423,6 +426,7 @@ impl Default for UiConfig {
             check_updates: true,
             hide_watched: true,
             hide_shorts: true,
+            hide_related: false,
             notify_new: true,
             home_all: false,
             favorites_first: true,

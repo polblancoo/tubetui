@@ -223,6 +223,7 @@ pub enum Setting {
     SystemCheck,
     HideWatched,
     HideShorts,
+    HideRelated,
     NotifyNew,
     FavoritesFirst,
     CheckUpdates,
@@ -230,7 +231,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -262,6 +263,7 @@ impl Setting {
         Self::SystemCheck,
         Self::HideWatched,
         Self::HideShorts,
+        Self::HideRelated,
         Self::NotifyNew,
         Self::FavoritesFirst,
         Self::CheckUpdates,
@@ -305,6 +307,9 @@ impl Setting {
                 ("Ocultar los vistos en Inicio (v los muestra)", "Hide watched in Home (v shows them)")
             }
             Self::HideShorts => ("Ocultar los Shorts", "Hide Shorts"),
+            Self::HideRelated => {
+                ("Ocultar recomendados y comentarios en el video", "Hide Up next and comments on a video")
+            }
             Self::NotifyNew => ("Avisar de videos nuevos de mis canales", "Tell me about new videos from my channels"),
             Self::FavoritesFirst => ("Primero mis canales más vistos", "My most watched channels first"),
             Self::CheckUpdates => ("Buscar versiones nuevas (una vez por día)", "Look for new versions (once a day)"),
@@ -713,6 +718,8 @@ pub enum Action {
     OptionsMenu,
     SetSubLang(&'static str),
     SetLanguage(Language),
+    /// Show or hide "Up next" and the comments on a video's page.
+    ToggleRelated,
     /// Voice translation of the video (vot-cli): off → English → Russian → off.
     CycleVoice,
     /// vot-cli's answer for a tab: the address of the translated voice, or why not.
@@ -1226,7 +1233,8 @@ impl State {
 
     /// The active tab shows its related videos (details shown, list fetched).
     pub fn related_shown(&self) -> Option<&Tab> {
-        self.active_tab().filter(|t| self.details_shown(t) && !t.related_videos().is_empty())
+        self.active_tab()
+            .filter(|t| !self.config.ui.hide_related && self.details_shown(t) && !t.related_videos().is_empty())
     }
 
     /// The related list of the active tab takes the keys.
@@ -1356,6 +1364,10 @@ impl State {
             },
             Setting::HideWatched => {
                 let (es, en) = on_off(self.config.ui.hide_watched);
+                self.tr(es, en).into()
+            }
+            Setting::HideRelated => {
+                let (es, en) = on_off(self.config.ui.hide_related);
                 self.tr(es, en).into()
             }
             Setting::HideShorts => {
@@ -1537,10 +1549,16 @@ impl State {
                 }
             }
             Action::ScrollComments(delta) => {
+                // With the comments hidden, the same keys scroll the description.
+                let description = self.config.ui.hide_related;
                 if let Some(tab) = self.active_tab_mut()
-                    && let Some(comments) = &tab.comments
+                    && let Some(rows) = if description {
+                        tab.watch.as_ref().and_then(|w| w.description.as_ref()).map(|d| d.lines().count())
+                    } else {
+                        tab.comments.as_ref().map(Vec::len)
+                    }
                 {
-                    let last = comments.len().saturating_sub(1);
+                    let last = rows.saturating_sub(1);
                     tab.comments_from = tab.comments_from.saturating_add_signed(delta as isize).min(last);
                 }
             }
@@ -1751,6 +1769,7 @@ impl State {
             Action::CycleLanguage => return self.set_language(self.config.player.language.next()),
             Action::SetLanguage(language) => return self.set_language(language),
             Action::LanguageMenu => self.open_language_menu(),
+            Action::ToggleRelated => return self.toggle_related(),
             Action::OptionsMenu => self.open_context_menu(MENU_AT.0, MENU_AT.1, true),
             Action::CycleVoice => return self.cycle_voice(),
             Action::AutoVoice(id) => return self.auto_voice(id),
@@ -2208,6 +2227,7 @@ impl State {
                 self.refresh_favorites();
                 save("ui", "favorites_first", SettingValue::Bool(self.config.ui.favorites_first))
             }
+            Setting::HideRelated => self.toggle_related(),
             Setting::HideShorts => {
                 self.config.ui.hide_shorts = !self.config.ui.hide_shorts;
                 self.status = self.tr("Se aplica a las próximas listas", "Applies to the next lists").into();
@@ -2792,6 +2812,13 @@ impl State {
                     item("Solo audio", "Sound only", "a", Action::Listen)
                 });
                 items.extend(self.video_items());
+                if self.details_shown(tab) {
+                    items.push(if self.config.ui.hide_related {
+                        item("Mostrar recomendados y comentarios", "Show Up next and comments", "", Action::ToggleRelated)
+                    } else {
+                        item("Solo la descripción", "Only the description", "", Action::ToggleRelated)
+                    });
+                }
             }
             items.push(item("Cerrar la pestaña", "Close the tab", "Ctrl+y x", Action::CloseTab));
             return items;
@@ -3686,6 +3713,17 @@ impl State {
             lang.pick("(la primera vez puede tardar unos minutos)", "(the first time can take a few minutes)")
         );
         vec![Effect::Translate { tab: id, url: video.url(), lang: code }]
+    }
+
+    fn toggle_related(&mut self) -> Vec<Effect> {
+        let hide = !self.config.ui.hide_related;
+        self.config.ui.hide_related = hide;
+        // The scroll position means something else now.
+        for tab in &mut self.tabs {
+            tab.comments_from = 0;
+            tab.on_related = false;
+        }
+        vec![Effect::SaveSetting { table: "ui", key: "hide_related", value: SettingValue::Bool(hide) }]
     }
 
     fn set_language(&mut self, language: Language) -> Vec<Effect> {
@@ -5014,6 +5052,26 @@ mod tests {
         assert_eq!(s.setting_value(Setting::Language), "audio doblado · inglés (en)");
         s.config.player.language = Language::Original;
         assert_eq!(s.setting_value(Setting::Language), "original, sin subtítulos");
+    }
+
+    #[test]
+    fn related_videos_and_comments_can_be_hidden() {
+        let mut s = with_videos(&["a"]);
+        s.video_window = true;
+        let a = play(&mut s, 0);
+        let watch = Watch {
+            related: vec![video("r")],
+            description: Some("one\ntwo\nthree".into()),
+            ..Watch::default()
+        };
+        s.update(Action::Watched(a, Ok(watch)));
+        assert!(s.related_shown().is_some());
+        assert_eq!(s.update(Action::ToggleRelated), [saved("ui", "hide_related", SettingValue::Bool(true))]);
+        assert!(s.related_shown().is_none());
+        s.update(Action::ToggleFocus);
+        assert!(!s.key_context().related, "Tab has nowhere to go");
+        s.update(Action::ScrollComments(9));
+        assert_eq!(s.active_tab().unwrap().comments_from, 2, "scrolls the description, to its last line");
     }
 
     #[test]

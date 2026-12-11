@@ -572,6 +572,8 @@ pub struct Watch {
     pub subscribers: Option<String>,
     /// "Up next".
     pub related: Vec<Video>,
+    /// What the author wrote under the video.
+    pub description: Option<String>,
     /// How I rated it; `None` without a login.
     pub rating: Option<Rating>,
     /// Asks YouTube for the comments (see [`comments`]).
@@ -722,6 +724,9 @@ pub fn parse_watch(reply: &Value, now: i64) -> Watch {
                     watch.comments_token = Some(token.to_owned());
                 }
             });
+        }
+        if let Some(secondary) = object.get("videoSecondaryInfoRenderer") {
+            watch.description = secondary["attributedDescription"]["content"].as_str().map(str::to_owned);
         }
         if let Some(owner) = object.get("videoOwnerRenderer") {
             watch.subscribers =
@@ -1469,7 +1474,8 @@ mod tests {
                             "toggleButtonViewModel": { "defaultButtonViewModel": { "buttonViewModel": {
                             "accessibilityText": "like this video along with 1,733 other people" } } } } } }] } } } },
                 { "videoSecondaryInfoRenderer": { "owner": { "videoOwnerRenderer": {
-                    "subscriberCountText": { "simpleText": "559K subscribers" } } } } },
+                    "subscriberCountText": { "simpleText": "559K subscribers" } } },
+                    "attributedDescription": { "content": "About this video\nSecond line" } } },
                 { "itemSectionRenderer": { "sectionIdentifier": "comment-item-section", "contents": [
                     { "continuationItemRenderer": { "continuationEndpoint": {
                         "continuationCommand": { "token": "COMMENTS" } } } }] } }

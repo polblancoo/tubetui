@@ -42,7 +42,7 @@ pub const PREFIX: &[(char, Action, Text)] = &[
     ('n', Action::NextTab, Text::new("pestaña siguiente", "next tab")),
     ('p', Action::PrevTab, Text::new("pestaña anterior", "previous tab")),
     ('x', Action::CloseTab, Text::new("cerrar la pestaña", "close the tab")),
-    ('/', Action::FocusSearch, Text::new("buscar videos", "search videos")),
+    ('/', Action::FocusSearch, Text::new("buscar en YouTube", "search YouTube")),
     ('l', Action::ToggleUiLang, Text::new("idioma: pasar a English", "language: switch to español")),
     ('?', Action::ToggleHelp, Text::new("esta ayuda", "this help")),
     ('q', Action::Quit, Text::new("salir", "quit")),
@@ -63,13 +63,13 @@ pub const IN_MENU: &[(&str, Text)] = &[
     ("↑ ↓  ← →", Text::new("elegir sección y solapa", "choose a section and sub-tab")),
     ("Enter", Text::new("abrir", "open")),
     ("Tab", Text::new("ir a la lista", "go to the list")),
-    ("/", Text::new("buscar videos", "search videos")),
+    ("/", Text::new("buscar en YouTube", "search YouTube")),
 ];
 
 pub const IN_LISTS: &[(&str, Text)] = &[
     ("↑ ↓  j k", Text::new("moverse", "move")),
     ("Enter", Text::new("ver video · abrir canal · cambiar opción", "play · open channel · change option")),
-    ("Esc  ←  h", Text::new("volver", "back")),
+    ("Esc h  ← →", Text::new("volver · ← → cambian de solapa", "back · ← → switch sub-tabs")),
     ("Tab", Text::new("ir al menú", "go to the menu")),
     ("/", Text::new("buscar · en archivos: filtrar", "search · in files: filter")),
     ("v  t  o", Text::new("vistos · t: todo o lo mío · o: ordenar", "watched · t: all or mine · o: sort")),
@@ -379,6 +379,26 @@ pub fn help(lang: Lang) -> Vec<(&'static str, Vec<(String, &'static str)>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_key_the_help_names_does_something() {
+        let check = |context: KeyContext, chars: &str, codes: &[KeyCode]| {
+            for c in chars.chars() {
+                assert!(map(char(c), context).is_some(), "{c:?} {context:?}");
+            }
+            for code in codes {
+                assert!(map(KeyEvent::new(*code, KeyModifiers::NONE), context).is_some(), "{code:?} {context:?}");
+            }
+        };
+        use KeyCode::*;
+        // Lists, and what works on a selected video.
+        check(LISTS, "jkh/vto mrxlsgGdac", &[Up, Down, Left, Right, Enter, Esc, Tab, Delete]);
+        let tab = KeyContext { in_tab: true, ..LISTS };
+        check(tab, " vbfmjioMT.,[]lsgGdac", &[Up, Down, Left, Right, Esc, Tab, PageUp, PageDown, Enter]);
+        check(KeyContext { related: true, ..tab }, "jk", &[Up, Down, Enter, Esc, Tab]);
+        check(KeyContext { typing: true, ..LISTS }, "a", &[Enter, Esc, Tab, Backspace]);
+        check(KeyContext { prefix: true, ..LISTS }, "bmfnpx/l?q0123456789", &[]);
+    }
 
     #[test]
     fn every_menu_key_works_with_ctrl_held_or_not() {

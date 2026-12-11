@@ -230,7 +230,7 @@ Global commands use a **`Ctrl+y` prefix** (tmux style): press `Ctrl+y`, then:
 | `f` | fullscreen |
 | `n` `p` `0-9` | next / previous / numbered tab (`0` = Home) |
 | `x` | close the tab |
-| `/` | search videos |
+| `/` | search YouTube |
 | `l` | English / Spanish |
 | `?` | every shortcut, explained |
 | `q` | quit |
@@ -249,7 +249,7 @@ and **My music**: `space` marks files, `x` / `Del` moves the marked ones (or
 the selected one) to the system trash, after asking. `o` sorts the files by
 folder, name or size (largest first).
 While watching: `space` pause, `←→` seek, `↑↓` volume, `m` mute, `j`
-subtitles, `i` original / subtitles / dubbed, `o` language, `T` voice translation, `v` quality
+subtitles, `i` original / subtitles / dubbed, `o` language and subtitles menu, `M` more options, `T` voice translation, `v` quality
 (360p–1440p), `b` codec (H.264 / VP9 / AV1 / any), `f` fullscreen, `.` `,`
 next / previous song, `[` `]` previous / next chapter, `a` audio only ⇄ video,
 `PgUp` `PgDn` scroll the comments. Quality, codec and language reload the video at the
@@ -366,6 +366,19 @@ Actions: `menu_key` (instead of `Ctrl+y`), `sidebar`, `go_to_menu`, `fullscreen`
 
 Keys: a letter or sign, `space`, `tab`, `enter`, `backspace`, `delete`, `home`,
 `end`, `pageup`, `pagedown`, `f1`–`f12`, with `ctrl+` or `alt+` in front.
+
+## Search, channels and following without an account
+
+`/` searches everything at once: videos, Shorts, live streams, channels and
+playlists. The sub-tabs beside it search only videos, only channels or only
+playlists.
+
+Inside a channel, `←` `→` go through its **Videos**, **Shorts**, **Live** and
+**Playlists** pages.
+
+Without a YouTube login, `s` on a video or a channel subscribes **on this
+computer** (kept in `channels.json`); *Channels* then shows them and their
+newest videos.
 
 ## Updates
 

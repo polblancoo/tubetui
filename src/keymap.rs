@@ -50,7 +50,7 @@ pub const PREFIX: &[(char, Action, Text)] = &[
 
 /// Keys that act on the selected video, in lists and in video tabs.
 pub const ON_VIDEO: &[(&str, Text)] = &[
-    ("l  w", Text::new("Ver después: de tubetui · de YouTube", "Watch later: tubetui's · YouTube's")),
+    ("l / w", Text::new("Ver después: de tubetui · de YouTube", "Watch later: tubetui's · YouTube's")),
     ("s", Text::new("suscribirse / desuscribirse (pide confirmar)", "subscribe / unsubscribe (asks first)")),
     ("g", Text::new("me gusta (otra vez: lo quita)", "like (again: take it back)")),
     ("G", Text::new("no me gusta (otra vez: lo quita)", "dislike (again: take it back)")),

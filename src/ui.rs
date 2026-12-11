@@ -1738,7 +1738,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             key("Enter", "ver", "play"),
             key("↑ ↓", "elegir", "choose"),
             key("Tab", "volver al video", "back to the video"),
-            key("l", "ver después", "watch later"),
+            key("l / w", "ver después / en YouTube", "watch later / on YouTube"),
             key("c", "canal", "channel"),
             if state.active_tab().is_some_and(|t| t.ended) {
                 key(lang.pick("espacio", "space"), "volver a verlo", "play it again")
@@ -1782,7 +1782,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                     } else {
                         key("v", "mostrar vistos", "show watched")
                     },
-                    key("l", "ver después", "watch later"),
+                    key("l / w", "ver después / en YouTube", "watch later / on YouTube"),
                     key("a", "solo audio", "sound only"),
                     subscribe.clone(),
                     key("g", "me gusta", "like"),
@@ -1799,19 +1799,19 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Some(Items::Videos(_)) if state.listing().is_some_and(|l| l.kind == ListKind::History) => vec![
                 key("Enter", "ver (sigue donde lo dejaste)", "play (resumes where you left)"),
                 key("x", "quitar del historial", "remove from history"),
-                key("l", "ver después", "watch later"),
+                key("l / w", "ver después / en YouTube", "watch later / on YouTube"),
                 key("c", "canal", "channel"),
                 back,
             ],
             Some(Items::Videos(_)) if state.my_playlist_open().is_some() => vec![
                 key("Enter", "ver", "play"),
                 key("x", "quitar de la lista (pide confirmar)", "remove from the list (asks first)"),
-                key("l", "ver después", "watch later"),
+                key("l / w", "ver después / en YouTube", "watch later / on YouTube"),
                 back,
             ],
             Some(Items::Videos(_)) => vec![
                 key("Enter", "ver", "play"),
-                key("l", "ver después", "watch later"),
+                key("l / w", "ver después / en YouTube", "watch later / on YouTube"),
                 key("a", "solo audio", "sound only"),
                 subscribe.clone(),
                 key("g", "me gusta", "like"),
@@ -2578,7 +2578,7 @@ mod tests {
         let list = with_items(Items::Videos(vec![video("a")]));
         assert_eq!(
             hint_keys(&list),
-            ["Enter", "v", "l", "a", "s", "g", "d", "c", "/", "Esc", "Ctrl+y + ?"],
+            ["Enter", "v", "l / w", "a", "s", "g", "d", "c", "/", "Esc", "Ctrl+y + ?"],
             "Inicio: a feed"
         );
         let mut search = state();
@@ -2627,7 +2627,7 @@ mod tests {
     #[test]
     fn hint_bar_shows_keys_with_descriptions() {
         let screen = render(&with_items(Items::Videos(vec![video("a")])));
-        assert!(screen.contains("l  ver después"), "{screen}");
+        assert!(screen.contains("l / w  ver después / en YouTube"), "{screen}");
         assert!(screen.contains("Ctrl+y + ?  todos los atajos"));
     }
 

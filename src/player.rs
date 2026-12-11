@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::app::PlayerCommand;
 use crate::fast::{self, Direct};
-use crate::config::{Language, PlayerConfig, PlayerMode};
+use crate::config::{regional_subtitles, sub_langs, Language, PlayerConfig, PlayerMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -387,7 +387,9 @@ pub fn reload_line(path: &str, seconds: f64) -> String {
 
 /// yt-dlp options passed through mpv: subtitles to fetch and the login.
 fn raw_options(config: &PlayerConfig, cookies: Option<&std::path::Path>) -> String {
-    let mut raw = format!("sub-langs=[{}],write-subs=,write-auto-subs=", config.sub_lang);
+    // `%n%` is mpv's way to pass a value with commas and brackets in it.
+    let langs = sub_langs(&config.sub_lang);
+    let mut raw = format!("sub-langs=%{}%{langs},write-subs=,write-auto-subs=", langs.len());
     if let Some(cookies) = cookies {
         raw.push_str(&format!(",cookies={}", cookies.display()));
     }
@@ -499,6 +501,8 @@ pub struct Info {
     /// Up to which second the video is already downloaded.
     pub buffered: Option<f64>,
     pub paused: bool,
+    /// Subtitle tracks: mpv's id and the language.
+    pub subtitles: Vec<(i64, String)>,
     /// Where each chapter starts (seconds) and its title.
     pub chapters: Vec<(f64, String)>,
     /// The chapter playing, as an index of `chapters`.
@@ -513,7 +517,7 @@ impl Info {
 }
 
 /// Properties mpv reports to [`Info`] whenever they change.
-const OBSERVED: [&str; 11] = [
+const OBSERVED: [&str; 12] = [
     "volume",
     "mute",
     "height",
@@ -525,6 +529,7 @@ const OBSERVED: [&str; 11] = [
     "demuxer-cache-time",
     "chapter-list",
     "chapter",
+    "track-list",
 ];
 
 impl Info {
@@ -548,6 +553,12 @@ impl Info {
                     .collect();
             }
             "chapter" => self.chapter = data.as_i64().and_then(|i| usize::try_from(i).ok()),
+            "track-list" => {
+                self.subtitles = (data.as_array().into_iter().flatten())
+                    .filter(|t| t["type"] == "sub")
+                    .filter_map(|t| Some((t["id"].as_i64()?, t["lang"].as_str()?.to_owned())))
+                    .collect();
+            }
             _ => {}
         }
         let second = |p: Option<f64>| p.map(|p| p as i64);
@@ -579,6 +590,8 @@ pub struct Player {
     cookies: Option<std::path::PathBuf>,
     /// Playing streams found without yt-dlp.
     direct: bool,
+    /// The subtitle tracks already looked at to pick one.
+    subtitles_seen: Vec<(i64, String)>,
     /// Where the video is drawn; `None` while hidden or in window mode.
     shown_at: Option<Geometry>,
     /// We paused it because another video took over; a user pause is left alone.
@@ -627,6 +640,7 @@ impl Player {
             config,
             cookies,
             direct: launch.direct.is_some(),
+            subtitles_seen: Vec::new(),
             shown_at,
             paused_by_us: false,
             opened_at,
@@ -754,6 +768,22 @@ impl Player {
         if std::mem::take(&mut self.paused_by_us) {
             self.write(&set_property("pause", false.into()).to_string());
         }
+    }
+
+    /// When the video's subtitles show up, switches to the regional variant if
+    /// there is one. Once per list, so changing them by hand sticks.
+    pub fn prefer_written_subtitles(&mut self) {
+        if self.config.language != Language::Subtitles {
+            return;
+        }
+        let subtitles = self.info().subtitles;
+        if subtitles == self.subtitles_seen {
+            return;
+        }
+        if let Some(id) = regional_subtitles(&subtitles, &self.config.sub_lang) {
+            self.write(&set_property("sid", id.into()).to_string());
+        }
+        self.subtitles_seen = subtitles;
     }
 
     /// It plays without yt-dlp, so mpv can't change its format by itself.
@@ -962,6 +992,7 @@ mod tests {
         assert_eq!(
             info,
             Info {
+                subtitles: Vec::new(),
                 volume: Some(85.0),
                 muted: true,
                 height: Some(480),
@@ -1079,7 +1110,7 @@ mod tests {
         let args = mpv_args(&launch(&config, Mode::Window), None, "s");
         assert!(args.contains(&"--sid=auto".into()));
         assert!(args.contains(&"--slang=es".into()));
-        assert!(args.contains(&"--ytdl-raw-options=sub-langs=[es],write-subs=,write-auto-subs=".into()));
+        assert!(args.contains(&"--ytdl-raw-options=sub-langs=%23%es,es-[A-Z][A-Z],es-419,write-subs=,write-auto-subs=".into()));
         let original = PlayerConfig { language: Language::Original, ..Default::default() };
         assert!(mpv_args(&launch(&original, Mode::Window), None, "s").contains(&"--sid=no".into()));
     }
@@ -1204,7 +1235,7 @@ mod tests {
             lines,
             [
                 r#"{"command":["set_property","ytdl-format","bv*[height<=720]+ba[language^=en]/bv*[height<=720]+ba/b[height<=720]/b"]}"#,
-                r#"{"command":["set_property","ytdl-raw-options","sub-langs=[en],write-subs=,write-auto-subs=,cookies=/c.txt"]}"#,
+                r#"{"command":["set_property","ytdl-raw-options","sub-langs=%23%en,en-[A-Z][A-Z],en-419,write-subs=,write-auto-subs=,cookies=/c.txt"]}"#,
                 r#"{"command":["set_property","slang","en"]}"#,
                 r#"{"command":["set_property","sid","no"]}"#,
             ]

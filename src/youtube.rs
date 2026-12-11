@@ -1090,7 +1090,7 @@ pub fn download_args(
     ));
     args.extend(["--print", "after_move:filepath"].map(String::from));
     args.extend(["--write-subs", "--write-auto-subs", "--sub-langs"].map(String::from));
-    args.push(sub_lang.into());
+    args.push(crate::config::sub_langs(sub_lang));
     args.extend(["-P".into(), format!("home:{}", dir.display())]);
     args.extend(["-P".into(), format!("temp:{}", temp.display())]);
     args.extend(["-o".into(), "%(title)s.%(ext)s".into()]);
@@ -1104,10 +1104,46 @@ pub fn download_args(
 /// Downloads with subtitles, calling `progress` on every progress line;
 /// blocking. The yt-dlp process waits in `slot` meanwhile, so another thread
 /// can kill it (cancel). Returns the downloaded file.
+///
+/// yt-dlp gives up on the whole video when a subtitle fails, which YouTube
+/// causes often with the translated ones: then it tries again asking for less.
 pub fn download(
     args: &[String],
     slot: &std::sync::Mutex<Option<std::process::Child>>,
     mut progress: impl FnMut(u16, String, String),
+) -> Result<std::path::PathBuf, YoutubeError> {
+    let mut args = args.to_vec();
+    loop {
+        match download_once(&args, slot, &mut progress) {
+            Err(YoutubeError::Failed(why)) if why.contains("subtitles") => match fewer_subtitles(&args) {
+                Some(fewer) => args = fewer,
+                None => return Err(YoutubeError::Failed(why)),
+            },
+            result => return result,
+        }
+    }
+}
+
+/// The same download without the automatic subtitles, or then without any;
+/// `None` when there are none left to drop.
+fn fewer_subtitles(args: &[String]) -> Option<Vec<String>> {
+    let mut fewer = args.to_vec();
+    if let Some(i) = fewer.iter().position(|a| a == "--write-auto-subs") {
+        fewer.remove(i);
+        return Some(fewer);
+    }
+    let i = fewer.iter().position(|a| a == "--write-subs")?;
+    fewer.remove(i);
+    if let Some(i) = fewer.iter().position(|a| a == "--sub-langs") {
+        fewer.drain(i..(i + 2).min(fewer.len()));
+    }
+    Some(fewer)
+}
+
+fn download_once(
+    args: &[String],
+    slot: &std::sync::Mutex<Option<std::process::Child>>,
+    progress: &mut impl FnMut(u16, String, String),
 ) -> Result<std::path::PathBuf, YoutubeError> {
     use std::io::{BufRead, BufReader, Read};
     use std::process::Stdio;
@@ -1390,10 +1426,21 @@ mod tests {
         assert_eq!(args.last().unwrap(), "URL");
         let joined = args.join(" ");
         assert!(joined.contains("-f best"));
-        assert!(joined.contains("--sub-langs es"));
+        assert!(joined.contains("--sub-langs es,es-[A-Z][A-Z],es-419"));
         assert!(joined.contains("-P home:/v -P temp:/v/.tubetui-3 -o %(title)s.%(ext)s"), "pieces apart");
         assert!(joined.contains("--print after_move:filepath"), "the final file, to play it");
         assert!(joined.contains(&format!("--progress-template download:{PROGRESS_PREFIX}%(progress._percent_str)s|")));
+    }
+
+    #[test]
+    fn a_refused_subtitle_does_not_cost_the_download() {
+        let args = download_args("URL", "best", "es", Path::new("/v"), Path::new("/t"), None);
+        let written = fewer_subtitles(&args).unwrap();
+        assert!(written.contains(&"--write-subs".into()) && !written.contains(&"--write-auto-subs".into()));
+        let none = fewer_subtitles(&written).unwrap();
+        assert!(!none.iter().any(|a| a.contains("sub") || a.starts_with("es,")), "{none:?}");
+        assert_eq!(none.last().unwrap(), "URL");
+        assert_eq!(fewer_subtitles(&none), None);
     }
 
     /// Same shape as a real `next` reply (trimmed).

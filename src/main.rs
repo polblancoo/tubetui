@@ -449,6 +449,7 @@ impl Runtime {
             self.poll_subs();
             self.ask_size();
             self.ask_prefetch();
+            self.players.values_mut().for_each(Player::prefer_written_subtitles);
             self.retry_with_yt_dlp(terminal.size()?.into());
             self.retry_with_cookies(terminal.size()?.into());
             // Players that went away: their tab may stay (details and up next).

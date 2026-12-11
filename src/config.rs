@@ -274,6 +274,27 @@ pub const LANGUAGES: [(&str, Text); 9] = [
     ("ru", Text::new("ruso", "Russian")),
 ];
 
+/// The subtitles to ask yt-dlp for: `es` and its regional variants (`es-419`,
+/// `es-ES`…), which are often the ones a person wrote.
+pub fn sub_langs(code: &str) -> String {
+    format!("{code},{code}-[A-Z][A-Z],{code}-419")
+}
+
+/// Among a video's subtitle tracks (id, language), the regional variant of
+/// `code` to show, if there is one. mpv would take the bare `es`, which for
+/// many videos is only a machine translation that YouTube refuses (error 429),
+/// while `es-419` or `es-ES` is the one a person wrote.
+pub fn regional_subtitles(tracks: &[(i64, String)], code: &str) -> Option<i64> {
+    let region = |lang: &str| -> Option<String> {
+        let region = lang.strip_prefix(code)?.strip_prefix('-')?;
+        // `es-en` is Spanish translated from English, not a region.
+        let real = region == "419" || (region.len() == 2 && region.bytes().all(|b| b.is_ascii_uppercase()));
+        real.then(|| region.to_owned())
+    };
+    let rank = |r: &str| ["419", "ES", "US", "BR", "GB"].iter().position(|x| *x == r).unwrap_or(usize::MAX);
+    (tracks.iter()).filter_map(|(id, lang)| Some((rank(&region(lang)?), *id))).min().map(|(_, id)| id)
+}
+
 /// Whether an audio track's language (mpv says `eng`, `spa`, or `en-US`
 /// as YouTube spells it) is the 2-letter `code` of [`LANGUAGES`].
 pub fn same_language(track: &str, code: &str) -> bool {
@@ -479,6 +500,16 @@ pub(crate) fn temp_dir(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn written_regional_subtitles_are_preferred() {
+        let tracks = |langs: &[&str]| -> Vec<(i64, String)> {
+            langs.iter().enumerate().map(|(i, l)| (i as i64 + 1, (*l).to_owned())).collect()
+        };
+        assert_eq!(regional_subtitles(&tracks(&["es", "es-ES", "es-419", "es-en"]), "es"), Some(3));
+        assert_eq!(regional_subtitles(&tracks(&["en", "es-MX"]), "es"), Some(2));
+        assert_eq!(regional_subtitles(&tracks(&["es", "es-en", "es-de-DE", "pt-BR"]), "es"), None);
+    }
 
     #[test]
     fn only_http_proxies_are_accepted() {

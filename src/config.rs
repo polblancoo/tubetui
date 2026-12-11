@@ -104,6 +104,8 @@ pub struct PlayerConfig {
     /// When a YouTube video ends, play the first unwatched Up next video in the same tab.
     #[serde(default = "default_true")]
     pub autoplay: bool,
+    /// Record naturally completed videos in YouTube history.
+    pub sync_youtube_history: bool,
 }
 
 fn default_true() -> bool {
@@ -379,6 +381,7 @@ impl Default for PlayerConfig {
             sponsorblock: true,
             voice: String::new(),
             autoplay: true,
+            sync_youtube_history: false,
         }
     }
 }
@@ -475,6 +478,12 @@ pub(crate) fn temp_dir(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finished_video_history_setting_loads_from_toml() {
+        assert!(!Config::from_toml("[player]\nautoplay = false").unwrap().player.sync_youtube_history);
+        assert!(Config::from_toml("[player]\nsync_youtube_history = true").unwrap().player.sync_youtube_history);
+    }
 
     #[test]
     fn only_http_proxies_are_accepted() {

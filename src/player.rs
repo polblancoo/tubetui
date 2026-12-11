@@ -551,6 +551,8 @@ impl Info {
 struct Observed {
     info: Mutex<Info>,
     changed: AtomicBool,
+    eof: AtomicBool,
+    done: AtomicBool,
 }
 
 /// One running mpv instance, killed on drop.
@@ -568,13 +570,14 @@ pub struct Player {
     /// We paused it because another video took over; a user pause is left alone.
     paused_by_us: bool,
     opened_at: Instant,
+    exited_at: Option<Instant>,
     /// mpv reports a playback position: the video is loaded.
     started: Arc<AtomicBool>,
     observed: Arc<Observed>,
 }
 
 impl Player {
-    pub fn spawn(launch: &Launch, geometry: Option<Geometry>) -> std::io::Result<Self> {
+    pub fn spawn(launch: &Launch, geometry: Option<Geometry>, track_completion: bool) -> std::io::Result<Self> {
         let ipc_path = ipc_path();
         // Music has no picture to place: treat it like a window that never shows.
         let mode = if launch.audio_only { Mode::Window } else { launch.mode };
@@ -600,7 +603,7 @@ impl Player {
         let (config, cookies) = (launch.config.clone(), launch.cookies.map(Into::into));
         let started = Arc::new(AtomicBool::new(false));
         let observed = Arc::new(Observed::default());
-        watch_start(ipc_path.clone(), Arc::clone(&started), Arc::clone(&observed));
+        watch_start(ipc_path.clone(), track_completion, Arc::clone(&started), Arc::clone(&observed));
         let opened_at = Instant::now();
         Ok(Self {
             child,
@@ -613,6 +616,7 @@ impl Player {
             shown_at,
             paused_by_us: false,
             opened_at,
+            exited_at: None,
             started,
             observed,
         })
@@ -748,6 +752,20 @@ impl Player {
         matches!(self.child.try_wait(), Ok(Some(_)))
     }
 
+    /// Wait briefly for terminal IPC from a successful opt-in playback.
+    pub fn ready_to_retire(&mut self, wait_for_ipc: bool) -> bool {
+        let Ok(Some(status)) = self.child.try_wait() else { return false };
+        !wait_for_ipc
+            || !status.success()
+            || self.observed.done.load(Ordering::Acquire)
+            || self.exited_at.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(250)
+    }
+
+    pub fn completed(&mut self) -> bool {
+        self.observed.eof.load(Ordering::Acquire)
+            && self.child.try_wait().is_ok_and(|status| status.is_some_and(|status| status.success()))
+    }
+
     /// Best effort: if mpv is not listening yet the message is dropped.
     fn write(&mut self, line: &str) {
         if self.ipc.is_none() {
@@ -796,37 +814,111 @@ fn query(ipc_path: &str, property: &str) -> Option<Value> {
         .map(|reply| reply["data"].clone())
 }
 
-/// Sets `started` once mpv has a playback position, then listens to the
-/// [`OBSERVED`] properties until mpv quits. Gives up when the player is
-/// dropped or after two minutes without starting.
-fn watch_start(ipc_path: String, started: Arc<AtomicBool>, observed: Arc<Observed>) {
+fn watch_start(ipc_path: String, track_completion: bool, started: Arc<AtomicBool>, observed: Arc<Observed>) {
     std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(120);
         while Instant::now() < deadline && Arc::strong_count(&started) > 1 {
-            if query(&ipc_path, "time-pos").is_some_and(|v| v.is_f64()) {
-                started.store(true, Ordering::Relaxed);
-                observe(&ipc_path, &observed);
-                return;
+            if track_completion {
+                // Short clips can complete before the normal startup poll.
+                if let Ok(stream) = connect_stream(&ipc_path) {
+                    observe(stream, Some(&started), &observed);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            } else {
+                if query(&ipc_path, "time-pos").is_some_and(|v| v.is_f64()) {
+                    started.store(true, Ordering::Relaxed);
+                    if let Ok(stream) = connect_stream(&ipc_path) {
+                        observe(stream, None, &observed);
+                    }
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
             }
-            std::thread::sleep(Duration::from_millis(200));
         }
+        observed.done.store(true, Ordering::Release);
     });
 }
 
+/// Terminal evidence belongs to one file. Preserve valid samples across MPV's
+/// property teardown, but never carry them across a reload or a seek.
+struct Completion {
+    position: Option<f64>,
+    duration: Option<f64>,
+    seeking: bool,
+    needs_advance: bool,
+}
+
+impl Default for Completion {
+    fn default() -> Self {
+        Self { position: None, duration: None, seeking: false, needs_advance: true }
+    }
+}
+
+impl Completion {
+    fn position(&mut self, value: f64) {
+        if self.seeking || !value.is_finite() || value < 0.0 {
+            return;
+        }
+        if self.position.is_some_and(|previous| value > previous) {
+            self.needs_advance = false;
+        }
+        self.position = Some(value);
+    }
+
+    fn reached_end(&self) -> bool {
+        let (Some(position), Some(duration)) = (self.position, self.duration) else { return false };
+        // Allow for output buffering and IPC lag, with tighter bounds for short clips.
+        let tolerance = (duration * 0.05).clamp(0.55, 1.0).min(duration * 0.25);
+        !self.seeking && !self.needs_advance && (duration - position).abs() <= tolerance
+    }
+}
+
 /// Keeps `observed` up to date; returns when mpv closes the connection.
-fn observe(ipc_path: &str, observed: &Observed) {
+fn observe(mut stream: impl std::io::Read + Write, started: Option<&AtomicBool>, observed: &Observed) {
     use std::io::{BufRead, BufReader};
-    let Ok(mut stream) = connect_stream(ipc_path) else { return };
     for (id, name) in OBSERVED.iter().enumerate() {
         if writeln!(stream, "{}", json!({ "command": ["observe_property", id + 1, name] })).is_err() {
             return;
         }
     }
+    let mut completion = Completion::default();
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
         let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
-        if event["event"] == "property-change"
+        let name = event["name"].as_str().unwrap_or_default();
+        let kind = event["event"].as_str();
+        if let Some(started) = started {
+            match kind {
+                Some("start-file") => {
+                    completion = Completion::default();
+                    observed.eof.store(false, Ordering::Release);
+                }
+                Some("end-file") => {
+                    observed.eof.store(completion.reached_end() && event["reason"] == "eof", Ordering::Release);
+                }
+                Some("seek") => {
+                    completion.position = None;
+                    completion.seeking = true;
+                    completion.needs_advance = true;
+                }
+                Some("playback-restart") => completion.seeking = false,
+                Some("property-change") if name == "duration" => {
+                    if let Some(duration) = event["data"].as_f64().filter(|d| d.is_finite() && *d > 0.0) {
+                        completion.duration = Some(duration);
+                    }
+                }
+                Some("property-change") if name == "time-pos" => {
+                    if let Some(position) = event["data"].as_f64() {
+                        completion.position(position);
+                        started.store(true, Ordering::Relaxed);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if kind == Some("property-change")
             && let Ok(mut info) = observed.info.lock()
-            && info.apply(event["name"].as_str().unwrap_or_default(), &event["data"])
+            && info.apply(name, &event["data"])
         {
             observed.changed.store(true, Ordering::Relaxed);
         }
@@ -870,17 +962,22 @@ mod tests {
         move |key| vars.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())
     }
 
-    /// A fake mpv that answers every `get_property` with `data`.
+    /// Sends events after the observer subscribes, with no real player.
     #[cfg(unix)]
-    fn fake_mpv(data: Value) -> String {
+    fn fake_mpv(events: Vec<Value>) -> String {
         use std::io::{BufRead, BufReader};
         let path = ipc_path();
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let socket = path.clone();
         std::thread::spawn(move || {
-            for mut stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).unwrap();
-                writeln!(stream, "{}", json!({ "data": data, "request_id": 1, "error": "success" })).unwrap();
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = std::fs::remove_file(socket);
+            let mut lines = BufReader::new(&stream).lines();
+            for _ in OBSERVED {
+                lines.next().unwrap().unwrap();
+            }
+            for event in events {
+                writeln!(stream, "{event}").unwrap();
             }
         });
         path
@@ -906,15 +1003,112 @@ mod tests {
         assert_eq!(parse_stream_url(""), None);
     }
 
+    #[cfg(unix)]
+    fn observe_events(events: Vec<Value>) -> (bool, bool) {
+        let started = Arc::new(AtomicBool::new(false));
+        let observed = Arc::new(Observed::default());
+        watch_start(fake_mpv(events), true, Arc::clone(&started), Arc::clone(&observed));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !observed.done.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "fake MPV did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (started.load(Ordering::Relaxed), observed.eof.load(Ordering::Acquire))
+    }
+
+    #[cfg(unix)]
     #[test]
     fn start_is_detected_when_mpv_reports_a_position() {
-        let loading = Arc::new(AtomicBool::new(false));
-        watch_start(fake_mpv(Value::Null), Arc::clone(&loading), Arc::default());
-        let playing = Arc::new(AtomicBool::new(false));
-        watch_start(fake_mpv(json!(0.5)), Arc::clone(&playing), Arc::default());
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(playing.load(Ordering::Relaxed));
-        assert!(!loading.load(Ordering::Relaxed), "no position yet: still loading");
+        let position = |data| json!({"event": "property-change", "name": "time-pos", "data": data});
+        assert_eq!(observe_events(vec![position(Value::Null)]), (false, false));
+        assert_eq!(observe_events(vec![position(json!(0.5))]), (true, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_eof_after_playback_confirms_completion() {
+        let end = |reason: &str| json!({"event": "end-file", "reason": reason});
+        let played = json!({"event": "playback-restart"});
+        let cleared = json!({"event": "property-change", "name": "time-pos", "data": null});
+        let duration = json!({"event": "property-change", "name": "duration", "data": 5.0});
+        let start = json!({"event": "property-change", "name": "time-pos", "data": 0.0});
+        let position = json!({"event": "property-change", "name": "time-pos", "data": 4.9});
+        assert_eq!(observe_events(vec![played.clone(), duration, start, position, cleared, end("eof")]), (true, true));
+        assert_eq!(observe_events(vec![played.clone(), end("eof")]), (false, false));
+        assert_eq!(observe_events(vec![end("eof")]), (false, false));
+        assert_eq!(observe_events(vec![played.clone(), end("error")]), (false, false));
+        assert_eq!(observe_events(vec![played.clone(), end("quit")]), (false, false));
+        assert_eq!(observe_events(vec![played, end("stop")]), (false, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn eof_needs_fresh_terminal_progress_for_this_file() {
+        let event = |name: &str| json!({"event": name});
+        let property = |name: &str, value: f64| {
+            json!({
+                "event": "property-change", "name": name, "data": value
+            })
+        };
+        let complete = |duration, position| {
+            observe_events(vec![
+                event("playback-restart"),
+                property("duration", duration),
+                property("time-pos", 0.0),
+                property("time-pos", position),
+                json!({"event": "end-file", "reason": "eof"}),
+            ])
+            .1
+        };
+        assert!(!complete(20.0, 1.0));
+        assert!(complete(0.8, 0.78));
+        assert!(complete(3600.0, 3599.7));
+        assert!(!complete(3600.0, 3590.0));
+
+        let end = || json!({"event": "end-file", "reason": "eof"});
+        assert!(
+            !observe_events(vec![
+                property("duration", 20.0),
+                property("time-pos", 19.9), // A resume target alone is not playback.
+                end(),
+            ])
+            .1
+        );
+        assert!(
+            observe_events(vec![
+                property("duration", 20.0),
+                property("time-pos", 18.2), // Resume and actually play to the end.
+                property("time-pos", 19.8),
+                end(),
+            ])
+            .1
+        );
+        assert!(
+            observe_events(vec![
+                property("duration", 20.0),
+                event("seek"),
+                property("time-pos", 19.9), // Coalesced property before playback restarts.
+                event("playback-restart"),
+                property("time-pos", 18.0),
+                property("time-pos", 19.6),
+                end(),
+            ])
+            .1
+        );
+
+        for reset in ["seek", "start-file"] {
+            assert!(
+                !observe_events(vec![
+                    event("playback-restart"),
+                    property("duration", 20.0),
+                    property("time-pos", 19.9),
+                    event(reset),
+                    event("playback-restart"),
+                    json!({"event": "end-file", "reason": "eof"}),
+                ])
+                .1
+            );
+        }
     }
 
     #[test]

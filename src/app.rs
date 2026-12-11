@@ -203,6 +203,7 @@ pub enum Setting {
     SponsorBlock,
     Voice,
     Autoplay,
+    SyncYoutubeHistory,
     AppLang,
     Icons,
     Theme,
@@ -228,7 +229,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -241,6 +242,7 @@ impl Setting {
         Self::SponsorBlock,
         Self::Voice,
         Self::Autoplay,
+        Self::SyncYoutubeHistory,
         Self::AppLang,
         Self::Icons,
         Self::Theme,
@@ -281,6 +283,9 @@ impl Setting {
             Self::SponsorBlock => ("Saltar patrocinios (SponsorBlock)", "Skip sponsors (SponsorBlock)"),
             Self::Voice => ("Traducir la voz solo a…", "Translate the voice automatically to…"),
             Self::Autoplay => ("Reproducir el siguiente video al terminar", "Autoplay the next video"),
+            Self::SyncYoutubeHistory => {
+                ("Marcar como vistos en YouTube los videos terminados", "Mark finished videos watched on YouTube")
+            }
             Self::AppLang => ("Idioma de la app (Ctrl+y + l)", "App language (Ctrl+y + l)"),
             Self::Icons => ("Íconos", "Icons"),
             Self::Theme => ("Tema de colores", "Colour theme"),
@@ -606,7 +611,13 @@ pub enum Action {
     },
     /// The login was (re)read. `cookies` is for the runtime; `subs` are my channels.
     SessionReady {
+        generation: u64,
         cookies: Option<PathBuf>,
+        subs: Result<HashSet<String>, String>,
+    },
+    /// Subscription reads can refresh the channel list without replacing the login.
+    SubscriptionsRefreshed {
+        generation: u64,
         subs: Result<HashSet<String>, String>,
     },
     /// A `cookies.txt` was validated and copied; carries its new path.
@@ -661,6 +672,15 @@ pub enum Action {
     /// The player went away on its own (window closed, video ended, failed to start).
     /// `finished` is true when the video played to the end.
     PlayerClosed(TabId, Option<String>, bool),
+    /// MPV reached EOF for the outgoing video, with the write permission it started with.
+    PlaybackCompleted {
+        video: String,
+        generation: u64,
+    },
+    /// A finished-video history attempt ended. A successful process exit is unverified.
+    HistorySyncDone {
+        failed: bool,
+    },
     /// streamlink's answer for a live stream: the address to play, or `None` to use yt-dlp.
     LiveSource(TabId, Option<String>),
     /// The player of a YouTube video stopped here (seconds), to resume it later.
@@ -768,6 +788,10 @@ pub enum Effect {
     CheckSystem,
     /// Fetch my YouTube watch history (to hide what I watched).
     LoadHistory,
+    SyncYoutubeHistory {
+        video: String,
+        generation: u64,
+    },
     /// A page of my YouTube watch history, for "Historial": the first, or the next one.
     YoutubeHistory {
         id: u64,
@@ -1300,6 +1324,10 @@ impl State {
                 let (es, en) = on_off(player.autoplay);
                 self.tr(es, en).into()
             }
+            Setting::SyncYoutubeHistory => {
+                let (es, en) = on_off(player.sync_youtube_history);
+                self.tr(es, en).into()
+            }
             Setting::AppLang => lang.name().into(),
             Setting::Icons => self.config.ui.icons.as_str().into(),
             Setting::Theme => self.config.ui.theme.name().into(),
@@ -1524,7 +1552,9 @@ impl State {
                     tab.comments_from = tab.comments_from.saturating_add_signed(delta as isize).min(last);
                 }
             }
-            Action::SessionReady { subs, .. } => return self.session_ready(subs),
+            Action::SessionReady { subs, .. } | Action::SubscriptionsRefreshed { subs, .. } => {
+                return self.session_ready(subs);
+            }
             Action::CookiesImported(Ok(path)) => {
                 self.status = self
                     .tr("cookies.txt importado, leyendo tus canales…", "cookies.txt imported, reading your channels…")
@@ -1681,6 +1711,20 @@ impl State {
                 self.fullscreen = false;
                 self.status =
                     self.tr("⏹ Video cerrado · Enter lo vuelve a ver", "⏹ Video closed · Enter plays it again").into();
+            }
+            Action::PlaybackCompleted { video, generation } if self.config.player.sync_youtube_history => {
+                return vec![Effect::SyncYoutubeHistory { video, generation }];
+            }
+            Action::PlaybackCompleted { .. } => {}
+            Action::HistorySyncDone { failed, .. } => {
+                if failed {
+                    self.status = self
+                        .tr(
+                            "No se pudo marcar el video como visto en YouTube",
+                            "Could not mark the video watched on YouTube",
+                        )
+                        .into();
+                }
             }
             Action::Stopped { video, position, duration } => {
                 let Some(entry) = self.history.iter_mut().find(|e| e.video.id == video) else { return Vec::new() };
@@ -2161,6 +2205,20 @@ impl State {
                 player.autoplay = !player.autoplay;
                 self.status = self.tr("Se aplica al terminar el video", "Applies when the video ends").into();
                 save("player", "autoplay", SettingValue::Bool(self.config.player.autoplay))
+            }
+            Setting::SyncYoutubeHistory => {
+                player.sync_youtube_history = !player.sync_youtube_history;
+                let enabled = player.sync_youtube_history;
+                self.status = if enabled {
+                    self.tr(
+                        "YouTube puede mostrar el video como visto por completo",
+                        "YouTube may show the video as fully watched",
+                    )
+                } else {
+                    self.tr("Marcado en YouTube desactivado", "YouTube watch marking is off")
+                }
+                .into();
+                save("player", "sync_youtube_history", SettingValue::Bool(enabled))
             }
             Setting::AppLang => self.toggle_ui_lang(),
             Setting::Icons => {
@@ -3833,6 +3891,54 @@ mod tests {
     }
 
     #[test]
+    fn finished_video_history_setting_is_opt_in() {
+        let mut s = state();
+        let setting = Setting::ALL
+            .into_iter()
+            .find(|setting| setting.label(Lang::En) == "Mark finished videos watched on YouTube")
+            .expect("finished-video history toggle");
+        assert_eq!(
+            change(&mut s, setting),
+            [Effect::SaveSetting { table: "player", key: "sync_youtube_history", value: SettingValue::Bool(true) }]
+        );
+    }
+
+    #[test]
+    fn remote_history_requires_opt_in_and_keeps_the_outgoing_autoplay_video() {
+        let mut s = with_videos(&["a"]);
+        s.video_window = true;
+        let id = play(&mut s, 0);
+        let completed = Action::PlaybackCompleted { video: "a".into(), generation: 1 };
+        assert!(s.update(completed.clone()).is_empty());
+
+        s.config.player.sync_youtube_history = true;
+        s.update(Action::Watched(id, Ok(Watch { related: vec![video("b")], ..Watch::default() })));
+        let effects = s.update(Action::PlayerClosed(id, None, true));
+        assert!(matches!(effects.first(), Some(Effect::Open(tab, p)) if *tab == id && p.video == Some(video("b"))));
+        assert_eq!(s.update(completed), [Effect::SyncYoutubeHistory { video: "a".into(), generation: 1 }]);
+
+        // A normal stop still saves just the local resume point.
+        let effects = s.update(Action::Stopped { video: "b".into(), position: Some(125), duration: Some(600) });
+        assert!(matches!(effects.as_slice(), [Effect::SaveHistory(_)]));
+        assert_eq!(s.resume_at("b"), Some(125));
+    }
+
+    #[test]
+    fn remote_history_attempt_reports_only_definite_failure() {
+        let mut s = state();
+        let done = |failed| Action::HistorySyncDone { failed };
+        let previous = s.status.clone();
+        assert!(s.update(done(false)).is_empty());
+        assert_eq!(s.status, previous);
+        assert!(s.update(done(true)).is_empty());
+        assert_eq!(
+            s.status,
+            s.tr("No se pudo marcar el video como visto en YouTube", "Could not mark the video watched on YouTube",)
+        );
+        assert!(s.history_entries().is_empty());
+    }
+
+    #[test]
     fn playing_remembers_the_video_and_resumes_where_it_stopped() {
         let mut s = with_videos(&["a", "b"]);
         s.clock = 100;
@@ -4317,7 +4423,7 @@ mod tests {
         assert_eq!(s.update(Action::Loaded(id, Ok(feed))), [Effect::LoadSubs], "an old copy of my channels");
         assert!(s.status.contains("Releyendo"), "{}", s.status);
         let subs = HashSet::from(["UCb".to_string()]);
-        s.update(Action::SessionReady { cookies: None, subs: Ok(subs) });
+        s.update(Action::SessionReady { generation: 0, cookies: None, subs: Ok(subs) });
         assert_eq!(s.listing().unwrap().items, Items::Videos(vec![video("b")]));
         // Only once: still none of mine shows an empty list.
         let id = match open(&mut s, Section::Inicio).as_slice() {
@@ -5535,10 +5641,12 @@ mod tests {
         let mut s = state();
         s.config.session.browser = "brave:Default".into();
         let subs = HashSet::from(["UCa".to_string()]);
-        let effects = s.update(Action::SessionReady { cookies: None, subs: Ok(subs.clone()) });
+        let effects = s.update(Action::SessionReady { generation: 0, cookies: None, subs: Ok(subs.clone()) });
         assert_eq!(effects, vec![Effect::SaveSubs(subs)]);
         assert!(s.status.contains("1 canales"));
-        assert!(s.update(Action::SessionReady { cookies: None, subs: Err("keyring".into()) }).is_empty());
+        assert!(
+            s.update(Action::SessionReady { generation: 0, cookies: None, subs: Err("keyring".into()) }).is_empty()
+        );
         assert_eq!(s.status, "keyring");
     }
 

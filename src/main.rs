@@ -79,10 +79,25 @@ struct Cli {
     /// Config file [default: platform config dir, e.g. ~/.config/tubetui/config.toml]
     #[arg(long)]
     config: Option<PathBuf>,
+    /// Go back to the version the last update replaced, and exit
+    #[arg(long)]
+    rollback: bool,
 }
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    // Where this program is, asked before an update moves things around.
+    let exe = std::env::current_exe().context("no se encontró el programa")?;
+    if cli.rollback {
+        tubetui::update::rollback(&exe).map_err(anyhow::Error::msg)?;
+        println!("Listo: volvió la versión anterior. / Previous version restored.");
+        return Ok(());
+    }
+    // An update that crashed twice at startup: back to the one that worked.
+    if tubetui::update::failed_update_undone(&exe) {
+        eprintln!("La versión nueva no arrancaba: volvió la anterior. / The new version kept failing: restored.");
+        return Ok(std::process::Command::new(&exe).args(std::env::args_os().skip(1)).status().map(|_| ())?);
+    }
     let config_path = cli.config.or_else(Config::default_path);
     let mut config = match &config_path {
         Some(path) => Config::load(path).inspect_err(|e| wait_on_error(e))?,
@@ -111,7 +126,15 @@ fn main() -> anyhow::Result<()> {
     tubetui::tray::start(runtime.tx.clone(), runtime.state.config.ui.lang.unwrap_or_default());
     let mut terminal = ratatui::init();
     set_focus_reports(true);
+    let running = exe.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        tubetui::update::started_well(&running);
+    });
     let result = runtime.run(&mut terminal);
+    if result.is_ok() {
+        tubetui::update::started_well(&exe);
+    }
     // Stop every mpv first so no frame arrives after the cleanup.
     drop(runtime);
     player::clear_images();
@@ -203,6 +226,8 @@ struct Runtime {
     mouse_on: bool,
     /// The last left click, to tell double clicks.
     last_click: Option<(Instant, u16, u16)>,
+    /// This program's file, which updates replace.
+    exe: PathBuf,
     /// How this terminal draws images, if it can.
     graphics: Option<Graphics>,
     /// Programs overlay mode needs that are not installed.
@@ -269,6 +294,8 @@ impl Runtime {
             thumbs: Thumbnails::default(),
             mouse_on: false,
             last_click: None,
+            // As it was at startup: after an update Linux would call it deleted.
+            exe: std::env::current_exe().unwrap_or_default(),
             graphics: {
                 let env = |key: &str| std::env::var(key).ok();
                 Graphics::detect(env).or_else(|| {
@@ -927,6 +954,17 @@ impl Runtime {
                 self.open(id, &playback, false, direct.as_ref(), terminal.size()?.into())
             }
             Effect::Reopen(id, playback) => self.reopen(id, playback, terminal.size()?.into()),
+            Effect::SelfUpdate(version) => {
+                let exe = self.exe.clone();
+                self.background(move || {
+                    let result = tubetui::update::install(&version, &exe);
+                    Action::SelfUpdated(result.map(|()| version))
+                });
+            }
+            Effect::Rollback => {
+                let exe = self.exe.clone();
+                self.background(move || Action::RolledBack(tubetui::update::rollback(&exe)));
+            }
             Effect::Close(id) => self.stop(id),
             Effect::Voice(id, url) => {
                 if let Some(p) = self.players.get_mut(&id) {

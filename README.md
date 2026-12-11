@@ -342,6 +342,17 @@ pages = true
 dialogs = true
 ```
 
+## Updates
+
+When there is a new release, tubetui says so. **Settings → Update now** installs
+it (or turn on *Install new versions automatically*, `auto_update = true` under
+`[ui]`). It works with the tarball and `cargo` installs on Linux x86_64 and Apple
+Silicon; the `.deb` and Windows are updated as before.
+
+The version replaced is kept: **Settings → Go back to the previous version**, or
+`tubetui --rollback`. If a new version fails to start twice, tubetui goes back by
+itself; if it can't even do that, run `tubetui.previous --rollback`.
+
 ## Proxy
 
 To send everything (search, thumbnails, playback, downloads) through an HTTP

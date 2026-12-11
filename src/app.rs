@@ -227,11 +227,14 @@ pub enum Setting {
     NotifyNew,
     FavoritesFirst,
     CheckUpdates,
+    UpdateNow,
+    AutoUpdate,
+    Rollback,
     EditFile,
 }
 
 impl Setting {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 39] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -267,6 +270,9 @@ impl Setting {
         Self::NotifyNew,
         Self::FavoritesFirst,
         Self::CheckUpdates,
+        Self::UpdateNow,
+        Self::AutoUpdate,
+        Self::Rollback,
         Self::EditFile,
     ];
 
@@ -313,6 +319,9 @@ impl Setting {
             Self::NotifyNew => ("Avisar de videos nuevos de mis canales", "Tell me about new videos from my channels"),
             Self::FavoritesFirst => ("Primero mis canales más vistos", "My most watched channels first"),
             Self::CheckUpdates => ("Buscar versiones nuevas (una vez por día)", "Look for new versions (once a day)"),
+            Self::UpdateNow => ("Actualizar ahora", "Update now"),
+            Self::AutoUpdate => ("Actualizar sola cuando haya una nueva", "Install new versions automatically"),
+            Self::Rollback => ("Volver a la versión anterior", "Go back to the previous version"),
             Self::EditFile => ("Editar config.toml", "Edit config.toml"),
         };
         lang.pick(es, en)
@@ -720,6 +729,9 @@ pub enum Action {
     SetLanguage(Language),
     /// Show or hide "Up next" and the comments on a video's page.
     ToggleRelated,
+    /// A new version was installed (its number), or why not.
+    SelfUpdated(Result<String, String>),
+    RolledBack(Result<(), String>),
     /// Voice translation of the video (vot-cli): off → English → Russian → off.
     CycleVoice,
     /// vot-cli's answer for a tab: the address of the translated voice, or why not.
@@ -885,6 +897,10 @@ pub enum Effect {
     /// Start the player as given, without looking for a better source (a live
     /// stream already went through streamlink, or streamlink was no help).
     OpenDirect(TabId, Playback),
+    /// Download and install this version over the running one.
+    SelfUpdate(String),
+    /// Put back the version the last update replaced.
+    Rollback,
     /// Start the player with what fast playback found (`None`: through yt-dlp).
     OpenFast(TabId, Playback, Option<Direct>),
     /// Restart a tab's player with a changed playback, at the second it was at.
@@ -1350,6 +1366,15 @@ impl State {
                 let (es, en) = on_off(self.config.ui.splash);
                 self.tr(es, en).into()
             }
+            Setting::UpdateNow => match &self.update {
+                Some(update) => format!("{} {}", self.tr("hay la", "new:"), update.version),
+                None => env!("CARGO_PKG_VERSION").into(),
+            },
+            Setting::AutoUpdate => {
+                let (es, en) = on_off(self.config.ui.auto_update);
+                self.tr(es, en).into()
+            }
+            Setting::Rollback => String::new(),
             Setting::CheckUpdates => {
                 let (es, en) = on_off(self.config.ui.check_updates);
                 self.tr(es, en).into()
@@ -1642,10 +1667,36 @@ impl State {
                 }
             }
             Action::UpdateFound(update) => {
-                let (available, see) = (self.tr("disponible", "available"), self.tr("mirá Acerca de", "see About"));
-                self.status = format!("⬆ tubetui {} {available} · {see}", update.version);
+                let see = if update.automatic {
+                    self.tr("Configuración → Actualizar ahora", "Settings → Update now")
+                } else {
+                    self.tr("mirá Acerca de", "see About")
+                };
+                self.status = format!("⬆ tubetui {} {} · {see}", update.version, self.tr("disponible", "available"));
+                let now = (self.config.ui.auto_update && update.automatic).then(|| update.version.clone());
                 self.update = Some(update);
+                if let Some(version) = now {
+                    return self.self_update(version);
+                }
             }
+            Action::SelfUpdated(Ok(version)) => {
+                self.update = None;
+                self.status = format!(
+                    "✓ tubetui {version} {}",
+                    self.tr("instalada: se usa al volver a abrirla", "installed: restart to use it")
+                );
+            }
+            Action::RolledBack(Ok(())) => {
+                self.status = self
+                    .tr("✓ Volvió la versión anterior: cerrá y abrí tubetui", "✓ Previous version restored: restart tubetui")
+                    .into();
+                // Or it would update again right away.
+                if self.config.ui.auto_update {
+                    self.config.ui.auto_update = false;
+                    return vec![Effect::SaveSetting { table: "ui", key: "auto_update", value: SettingValue::Bool(false) }];
+                }
+            }
+            Action::SelfUpdated(Err(why)) | Action::RolledBack(Err(why)) => self.status = why,
             Action::ToggleMark => return self.toggle_mark(),
             Action::Trash if self.listing().is_some_and(|l| l.kind == ListKind::History) && self.active == 0 => {
                 return self.forget_selected();
@@ -2233,6 +2284,24 @@ impl State {
                 self.status = self.tr("Se aplica a las próximas listas", "Applies to the next lists").into();
                 save("ui", "hide_shorts", SettingValue::Bool(self.config.ui.hide_shorts))
             }
+            Setting::UpdateNow => match &self.update {
+                Some(update) if update.automatic => self.self_update(update.version.clone()),
+                Some(_) => {
+                    self.status = self
+                        .tr("Acá hay que actualizar a mano: mirá Acerca de", "Update by hand here: see About")
+                        .into();
+                    Vec::new()
+                }
+                None => {
+                    self.status = self.tr("No hay una versión nueva", "There is no newer version").into();
+                    Vec::new()
+                }
+            },
+            Setting::AutoUpdate => {
+                self.config.ui.auto_update = !self.config.ui.auto_update;
+                save("ui", "auto_update", SettingValue::Bool(self.config.ui.auto_update))
+            }
+            Setting::Rollback => vec![Effect::Rollback],
             Setting::CheckUpdates => {
                 self.config.ui.check_updates = !self.config.ui.check_updates;
                 save("ui", "check_updates", SettingValue::Bool(self.config.ui.check_updates))
@@ -3715,6 +3784,11 @@ impl State {
         vec![Effect::Translate { tab: id, url: video.url(), lang: code }]
     }
 
+    fn self_update(&mut self, version: String) -> Vec<Effect> {
+        self.status = format!("⬇ {} tubetui {version}…", self.tr("Descargando", "Downloading"));
+        vec![Effect::SelfUpdate(version)]
+    }
+
     fn toggle_related(&mut self) -> Vec<Effect> {
         let hide = !self.config.ui.hide_related;
         self.config.ui.hide_related = hide;
@@ -5072,6 +5146,25 @@ mod tests {
         assert!(!s.key_context().related, "Tab has nowhere to go");
         s.update(Action::ScrollComments(9));
         assert_eq!(s.active_tab().unwrap().comments_from, 2, "scrolls the description, to its last line");
+    }
+
+    #[test]
+    fn new_versions_install_only_when_wanted() {
+        let found = |automatic| {
+            let how = crate::update::Install::Command("x".into());
+            Action::UpdateFound(Update { version: "9.0.0".into(), how, automatic })
+        };
+        let mut s = state();
+        assert!(s.update(found(true)).is_empty(), "off by default: it only says so");
+        assert_eq!(change(&mut s, Setting::UpdateNow), [Effect::SelfUpdate("9.0.0".into())]);
+        s.config.ui.auto_update = true;
+        assert_eq!(s.update(found(true)), [Effect::SelfUpdate("9.0.0".into())]);
+        assert!(s.update(found(false)).is_empty(), "can't replace itself here");
+        assert_eq!(
+            s.update(Action::RolledBack(Ok(()))),
+            [saved("ui", "auto_update", SettingValue::Bool(false))],
+            "or it would install it again"
+        );
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! is one, says how to get it on this machine: the package that fits how
 //! tubetui was installed here, or `cargo install` when none does.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -17,6 +18,8 @@ pub struct Update {
     /// `0.5.2`.
     pub version: String,
     pub how: Install,
+    /// tubetui can install it by itself here.
+    pub automatic: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +28,117 @@ pub enum Install {
     Command(String),
     /// A file to download and open (the Windows installer).
     Link(String),
+}
+
+/// The release file tubetui can unpack over itself on this kind of machine.
+fn package(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("linux", "x86_64") => Some("tubetui-x86_64-linux.tar.gz"),
+        ("macos", "aarch64") => Some("tubetui-aarch64-macos.tar.gz"),
+        _ => None,
+    }
+}
+
+/// `tubetui.previous`: the version an update replaced, kept to go back to.
+pub fn previous(exe: &Path) -> PathBuf {
+    beside(exe, "previous")
+}
+
+/// Exists from an update until the new version has run well once; counts the
+/// times it started.
+fn trial(exe: &Path) -> PathBuf {
+    beside(exe, "updated")
+}
+
+fn beside(exe: &Path, suffix: &str) -> PathBuf {
+    let mut name = exe.file_name().unwrap_or_default().to_os_string();
+    name.push(".");
+    name.push(suffix);
+    exe.with_file_name(name)
+}
+
+/// Downloads release `version` and puts it where `exe` is, keeping the
+/// current one to go back to. Blocking.
+pub fn install(version: &str, exe: &Path) -> Result<(), String> {
+    let name = package(std::env::consts::OS, std::env::consts::ARCH).ok_or("no package for this machine")?;
+    // Beside the program: the final rename can't cross disks.
+    let work = beside(exe, "download");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let result = fetch(&format!("{DOWNLOAD}/v{version}/{name}"), &work.join(name))
+        .and_then(|()| unpack(&work.join(name), &work))
+        .and_then(|()| replace(&work.join("tubetui/tubetui"), exe, version));
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+fn fetch(url: &str, to: &Path) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(300))).build().into();
+    let reply = agent
+        .get(url)
+        .header("User-Agent", concat!("tubetui/", env!("CARGO_PKG_VERSION")))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    std::io::copy(&mut reply.into_body().into_reader(), &mut file).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
+    let status = Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(into).status();
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("tar: {s}")),
+        Err(e) => Err(format!("tar: {e}")),
+    }
+}
+
+/// Swaps `exe` for `new`, only if `new` runs here and says it is `version`: a
+/// broken download never replaces a working program.
+fn replace(new: &Path, exe: &Path, version: &str) -> Result<(), String> {
+    let out = Command::new(new).arg("--version").output().map_err(|e| format!("the new version doesn't run: {e}"))?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() || said.split_whitespace().last() != Some(version) {
+        return Err(format!("the new version doesn't run here (--version: {} {})", out.status, said.trim()));
+    }
+    std::fs::copy(exe, previous(exe)).map_err(|e| format!("backup: {e}"))?;
+    std::fs::rename(new, exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    std::fs::write(trial(exe), "0").map_err(|e| e.to_string())
+}
+
+/// Puts the previous version back.
+pub fn rollback(exe: &Path) -> Result<(), String> {
+    // `tubetui.previous --rollback` works too, for when `tubetui` won't start.
+    let exe = match exe.to_str().and_then(|p| p.strip_suffix(".previous")) {
+        Some(path) => PathBuf::from(path),
+        None => exe.to_owned(),
+    };
+    let old = previous(&exe);
+    if !old.is_file() {
+        return Err("there is no previous version to go back to".into());
+    }
+    // Copy, then rename: the program being replaced may be the one running.
+    let copy = beside(&exe, "restore");
+    std::fs::copy(&old, &copy).and_then(|_| std::fs::rename(&copy, &exe)).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(trial(&exe));
+    Ok(())
+}
+
+/// Call first thing when the program starts. After an update that never got to
+/// run well in two tries, puts the previous version back: true then.
+pub fn failed_update_undone(exe: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(trial(exe)) else { return false };
+    let starts: u32 = text.trim().parse().unwrap_or(0);
+    if starts >= 2 {
+        return rollback(exe).is_ok();
+    }
+    let _ = std::fs::write(trial(exe), (starts + 1).to_string());
+    false
+}
+
+/// The program is running well: the update, if there was one, stays.
+pub fn started_well(exe: &Path) {
+    let _ = std::fs::remove_file(trial(exe));
 }
 
 /// The newer release for this machine, if any. `cache` keeps the last
@@ -114,7 +228,9 @@ pub fn update_for(current: &str, tag: &str, assets: &[String], exe: &str, os: &s
         )),
         _ => cargo,
     };
-    Some(Update { version: tag.trim_start_matches('v').to_owned(), how })
+    // The .deb needs root, and the Windows installer is run by hand.
+    let automatic = package(os, arch).is_some_and(|name| has(name)) && !exe.starts_with("/usr/");
+    Some(Update { version: tag.trim_start_matches('v').to_owned(), how, automatic })
 }
 
 #[cfg(test)]
@@ -186,6 +302,63 @@ mod tests {
         let only_tar = vec!["tubetui-x86_64-linux.tar.gz".to_string()];
         let update = update_for("0.5.1", "v0.6.0", &only_tar, "/usr/bin/tubetui", "linux", "x86_64").unwrap();
         assert!(matches!(update.how, Install::Command(c) if c.contains("tar xz")));
+    }
+
+    #[test]
+    fn only_some_installs_update_themselves() {
+        let automatic =
+            |exe, os, arch| update_for("0.5.1", "v0.6.0", &assets(), exe, os, arch).unwrap().automatic;
+        assert!(automatic("/home/u/.local/bin/tubetui", "linux", "x86_64"));
+        assert!(automatic("/home/u/.cargo/bin/tubetui", "linux", "x86_64"));
+        assert!(!automatic("/usr/bin/tubetui", "linux", "x86_64"), "the .deb needs root");
+        assert!(!automatic(r"C:\x\tubetui.exe", "windows", "x86_64"));
+        assert!(!automatic("/home/u/bin/tubetui", "linux", "aarch64"));
+    }
+
+    /// A stand-in program that prints a version, like `tubetui --version`.
+    #[cfg(unix)]
+    fn program(path: &Path, version: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, format!("#!/bin/sh\necho tubetui {version}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn updates_keep_the_old_version_and_can_go_back() {
+        let dir = crate::config::temp_dir("update");
+        let (exe, new) = (dir.join("tubetui"), dir.join("new"));
+        let runs = |path: &Path| std::fs::read_to_string(path).unwrap();
+        program(&exe, "1.0.0");
+        std::fs::write(&new, "not a program").unwrap();
+        assert!(replace(&new, &exe, "2.0.0").is_err());
+        assert!(runs(&exe).contains("1.0.0"), "a broken download changes nothing");
+        program(&new, "1.5.0");
+        assert!(replace(&new, &exe, "2.0.0").is_err(), "not the version asked for");
+        program(&new, "2.0.0");
+        replace(&new, &exe, "2.0.0").unwrap();
+        assert!(runs(&exe).contains("2.0.0") && runs(&previous(&exe)).contains("1.0.0"));
+        rollback(&previous(&exe)).unwrap();
+        assert!(runs(&exe).contains("1.0.0"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_that_keeps_failing_is_undone() {
+        let dir = crate::config::temp_dir("trial");
+        let (exe, new) = (dir.join("tubetui"), dir.join("new"));
+        program(&exe, "1.0.0");
+        assert!(!failed_update_undone(&exe), "nothing was updated");
+        program(&new, "2.0.0");
+        replace(&new, &exe, "2.0.0").unwrap();
+        assert!(!failed_update_undone(&exe));
+        assert!(!failed_update_undone(&exe));
+        assert!(failed_update_undone(&exe), "third start, never ran well");
+        assert!(std::fs::read_to_string(&exe).unwrap().contains("1.0.0"));
+        program(&new, "2.0.0");
+        replace(&new, &exe, "2.0.0").unwrap();
+        started_well(&exe);
+        assert!((0..5).all(|_| !failed_update_undone(&exe)), "it ran well: it stays");
     }
 
     #[test]

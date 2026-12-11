@@ -199,6 +199,8 @@ pub struct UiConfig {
     pub splash: bool,
     /// Ask GitHub once a day whether there is a newer version.
     pub check_updates: bool,
+    /// Install new versions by itself, where it can (see `update.rs`).
+    pub auto_update: bool,
     /// Inicio, Descubrir and Suscripciones leave out the videos I watched
     /// (`v` shows them for a while).
     pub hide_watched: bool,
@@ -424,6 +426,7 @@ impl Default for UiConfig {
             mouse: true,
             splash: true,
             check_updates: true,
+            auto_update: false,
             hide_watched: true,
             hide_shorts: true,
             hide_related: false,

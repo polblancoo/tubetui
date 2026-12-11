@@ -85,7 +85,7 @@ pub struct Icons {
     /// In `Section::ALL` order.
     pub sections: [&'static str; 17],
     /// In `Setting::ALL` order.
-    pub settings: [&'static str; 36],
+    pub settings: [&'static str; 39],
     pub logo: &'static str,
     pub tab: &'static str,
     pub live: &'static str,
@@ -118,7 +118,7 @@ const EMOJI: Icons = Icons {
     sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🔎", "📡", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎞", "✨",
-        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📝",
+        "🌊", "💥", "📼", "🎵", "📁", "🏷", "🧱", "🩺", "👁", "🩳", "🙈", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
     ],
     logo: "❯_",
     tab: "🎬",
@@ -160,7 +160,7 @@ const NERD: Icons = Icons {
         "\u{f007}", "\u{f15b}", "\u{f021}", "\u{f08b}", "\u{f1ab}", "\u{f075}", "\u{f1de}", "\u{f135}", "\u{f008}", "\u{f025}",
         "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f04b}", "\u{f0d0}",
         "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
-        "\u{f070}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f044}",
+        "\u{f070}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f019}", "\u{f021}", "\u{f048}", "\u{f044}",
     ],
     logo: "\u{f120}",
     tab: "\u{f144}",
@@ -182,7 +182,7 @@ const UNICODE: Icons = Icons {
     sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "⌕", "⌁", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "⚑", "☻", "◐", "□", "▨", "➚", "◆", "✦", "≈", "✸", "▷", "♫",
-        "▭", "#", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "✎",
+        "▭", "#", "⇅", "✚", "◉", "▯", "⊘", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
     ],
     logo: "❯_",
     tab: "▶",
@@ -2848,7 +2848,7 @@ mod tests {
     fn a_new_version_is_announced_with_how_to_get_it() {
         let mut s = state();
         let update =
-            crate::update::Update { version: "9.9.9".into(), how: Install::Command("cargo install tubetui".into()) };
+            crate::update::Update { version: "9.9.9".into(), how: Install::Command("cargo install tubetui".into()), automatic: false };
         s.update(Action::UpdateFound(update));
         assert!(s.status.contains("⬆ tubetui 9.9.9 disponible"), "{}", s.status);
         let screen = render(&s);

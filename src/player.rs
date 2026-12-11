@@ -1200,6 +1200,89 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires local mpv and ffmpeg executables"]
+    fn mpv_observes_valid_short_and_long_eof_and_rejects_truncation() {
+        use std::path::PathBuf;
+        use std::process::{ExitStatus, Stdio};
+
+        struct Fixtures(PathBuf);
+
+        impl Drop for Fixtures {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        fn wait_for(mut child: Child, timeout: Duration, ready: impl Fn() -> bool) -> std::io::Result<ExitStatus> {
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline {
+                match child.try_wait() {
+                    Ok(Some(status)) if !status.success() || ready() => return Ok(status),
+                    Ok(_) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(error) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(error);
+                    }
+                }
+            }
+            let _ = child.kill();
+            child.wait()?;
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "process or IPC observer timed out"))
+        }
+
+        let mpv = crate::doctor::find("mpv").expect("mpv is required for the real playback test");
+        let ffmpeg = crate::doctor::find("ffmpeg").expect("ffmpeg is required to generate the fixtures");
+        let fixtures = Fixtures(crate::config::temp_dir("mpv-eof"));
+        let short = fixtures.0.join("short.mkv");
+        let long = fixtures.0.join("long.mka");
+        for (duration, path) in [("2.5", &short), ("20", &long)] {
+            let mut fixture = Command::new(&ffmpeg);
+            fixture.args([
+                "-y",
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=16000",
+            ]);
+            if path == &short {
+                fixture.args(["-f", "lavfi", "-i", "color=size=64x64:rate=30", "-c:v", "mpeg4"]);
+            }
+            let child = fixture.args(["-t", duration, "-c:a", "pcm_s16le"]).arg(path).spawn().unwrap();
+            let status = wait_for(child, Duration::from_secs(15), || true)
+                .unwrap_or_else(|error| panic!("FFmpeg failed for {path:?}: {error}"));
+            assert!(status.success(), "FFmpeg exited with {status} for {path:?}");
+        }
+        let truncated = fixtures.0.join("truncated.mka");
+        // Keep the Matroska header and roughly one second of the 20-second PCM stream.
+        let audio = std::fs::read(&long).unwrap();
+        std::fs::write(&truncated, &audio[..32_000]).unwrap();
+
+        for (path, expected) in [(&short, true), (&long, true), (&truncated, false)] {
+            let ipc = fixtures.0.join(path.file_stem().unwrap()).with_extension("sock").display().to_string();
+            let child = Command::new(&mpv)
+                .args(["--no-config", "--no-ytdl", "--ao=null", "--vo=null"])
+                .arg(format!("--input-ipc-server={ipc}"))
+                .arg(path)
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let observed = Arc::new(Observed::default());
+            let started = Arc::new(AtomicBool::new(false));
+            watch_start(ipc, true, Arc::clone(&started), Arc::clone(&observed));
+            let status = wait_for(child, Duration::from_secs(30), || observed.done.load(Ordering::Acquire))
+                .unwrap_or_else(|error| panic!("MPV failed for {path:?}: {error}"));
+            assert!(status.success(), "MPV exited with {status} for {path:?}");
+            assert!(started.load(Ordering::Relaxed), "MPV reported no playback position for {path:?}");
+            assert_eq!(observed.eof.load(Ordering::Acquire), expected, "{path:?}");
+        }
+    }
+
     #[test]
     fn info_follows_property_changes() {
         let mut info = Info::default();

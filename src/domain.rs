@@ -36,6 +36,12 @@ pub struct Video {
     /// A YouTube Short (vertical, under three minutes).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub short: bool,
+    /// `published` is a real date, not "3 months ago" turned into a day.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact: bool,
+    /// How many times it has been watched, when the list says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views: Option<u64>,
 }
 
 impl Video {
@@ -313,6 +319,8 @@ pub(crate) fn video(id: &str) -> Video {
         published: None,
         live: Live::No,
         short: false,
+        exact: false,
+        views: None,
     }
 }
 

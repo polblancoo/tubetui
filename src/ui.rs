@@ -591,16 +591,19 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
         channel.push(Span::styled(format!("  {} {}", icons.subscribed, lang.pick("Suscripto", "Subscribed")), green()));
     }
     let mut numbers = Vec::new();
-    if let Some(views) = watch.and_then(|w| w.views) {
+    if let Some(views) = watch.and_then(|w| w.views).or(video.views) {
         numbers.push(format!("{} {}", compact(views), lang.pick("vistas", "views")));
     }
     if let Some(likes) = watch.and_then(|w| w.likes) {
         numbers.push(format!("👍 {}", compact(likes)));
     }
     let mut when = vec![length_label(state, video)];
-    if let Some(ts) = watch.and_then(|w| w.published).or(video.published) {
-        let (date, age) = date_labels(ts, view.now, lang);
-        when.push(format!("{age} ({date})"));
+    let published = match watch.and_then(|w| w.published.map(|ts| (ts, w.date_exact))) {
+        Some(known) => Some(known),
+        None => video.published.map(|ts| (ts, video.exact)),
+    };
+    if let Some((ts, exact)) = published {
+        when.push(when_label(ts, exact, view.now, lang));
     }
     let mut lines = vec![Line::from(video.title.as_str()).fg(fg()).bold(), Line::from(""), Line::from(channel)];
     if state.related_shown().is_some_and(|t| !t.on_related) {
@@ -1324,9 +1327,11 @@ fn draw_preview(frame: &mut Frame, state: &State, icons: &Icons, view: &View, vi
     let Some(v) = video else { return };
     let text_area = if view.thumbnails { under_picture(frame, thumbnail_cells(area), inner) } else { inner };
     let mut details = vec![length_label(state, v)];
+    if let Some(views) = v.views {
+        details.push(format!("{} {}", compact(views), lang.pick("vistas", "views")));
+    }
     if let Some(ts) = v.published {
-        let (date, age) = date_labels(ts, view.now, lang);
-        details.push(format!("{age} ({date})"));
+        details.push(when_label(ts, v.exact, view.now, lang));
     }
     let mut lines = vec![
         Line::from(v.title.as_str()).fg(fg()).bold(),
@@ -1431,6 +1436,13 @@ fn video_row<'a>(state: &State, icons: &Icons, view: &View, v: &'a Video) -> Lis
     video_row_dated(state, icons, view, v, false)
 }
 
+/// How old a video is: with its day when the day is known, else only the
+/// age, marked as an estimate (`~3mo`).
+fn when_label(ts: i64, exact: bool, now: i64, lang: Lang) -> String {
+    let (date, age) = date_labels(ts, now, lang);
+    if exact { format!("{age} ({date})") } else { format!("~{age}") }
+}
+
 /// `watched_date`: the date column says when I watched it (Historial).
 fn video_row_dated<'a>(state: &State, icons: &Icons, view: &View, v: &'a Video, watched_date: bool) -> ListItem<'a> {
     let lang = state.lang();
@@ -1447,7 +1459,13 @@ fn video_row_dated<'a>(state: &State, icons: &Icons, view: &View, v: &'a Video, 
         }
         (Live::No, Some(ts)) => {
             let (date, age) = date_labels(ts, view.now, lang);
-            vec![Span::styled(date, green()), Span::styled(format!(" {age:<5}"), muted())]
+            if v.exact || watched_at.is_some() {
+                vec![Span::styled(date, green()), Span::styled(format!(" {age:<5}"), muted())]
+            } else {
+                // "3 months ago" says nothing about the day: show only the age.
+                let age = format!("~{age}");
+                vec![Span::styled(format!("{age:>width$}", width = DATE_WIDTH - 6), muted()), Span::raw(" ".repeat(6))]
+            }
         }
         (Live::No, None) => vec![Span::raw(" ".repeat(DATE_WIDTH))],
     };
@@ -2485,7 +2503,7 @@ mod tests {
 
     #[test]
     fn video_rows_show_date_channel_title_duration_and_later_mark() {
-        let dated = Video { published: Some(VIEW.now - 3 * 86_400), ..video("a") };
+        let dated = Video { published: Some(VIEW.now - 3 * 86_400), exact: true, ..video("a") };
         let live = Video { live: Live::Now, ..video("b") };
         let mut s = with_items(Items::Videos(vec![dated, live]));
         s.later = vec![video("a")];
@@ -2496,6 +2514,16 @@ mod tests {
         assert!(screen.contains("◷ title a"));
         assert!(screen.contains("1:00"));
         assert!(screen.contains("Suscripciones · 2"));
+    }
+
+    #[test]
+    fn an_estimated_date_shows_only_the_age_and_views_go_in_the_preview() {
+        let guess = Video { published: Some(VIEW.now - 90 * 86_400), views: Some(1_200_000), ..video("a") };
+        let s = with_items(Items::Videos(vec![guess]));
+        let screen = render(&s);
+        assert!(screen.contains("~3m "), "{screen}");
+        assert!(!screen.contains("/26 3m"), "no invented day: {screen}");
+        assert!(screen.contains("1,2 M vistas"), "{screen}");
     }
 
     #[test]
@@ -2949,6 +2977,8 @@ mod tests {
             views: Some(5771),
             likes: Some(739),
             published: None,
+            date_exact: false,
+            channel: None,
             subscribers: Some("559K".into()),
             related: vec![video("r1"), video("r2")],
             rating: Some(Rating::Like),

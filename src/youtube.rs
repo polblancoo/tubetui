@@ -345,6 +345,8 @@ fn short_video(short: &Value) -> Option<Video> {
         published: None,
         live: Live::No,
         short: true,
+        exact: false,
+        views: None,
     })
 }
 
@@ -729,6 +731,8 @@ fn parse_invidious(reply: &Value) -> Option<Vec<Video>> {
             published: v["published"].as_i64().filter(|t| *t > 0),
             live,
             short: false,
+            exact: v["published"].as_i64().is_some_and(|t| t > 0),
+            views: None,
             id,
         })
     };
@@ -881,6 +885,8 @@ fn video_renderer(r: &Value, now: i64) -> Option<Video> {
         short: r["navigationEndpoint"]["commandMetadata"]["webCommandMetadata"]["url"]
             .as_str()
             .is_some_and(|url| url.starts_with("/shorts/")),
+        exact: false,
+        views: text(&r["viewCountText"]).or_else(|| text(&r["shortViewCountText"])).and_then(|t| parse_views(&t)),
     })
 }
 
@@ -892,6 +898,10 @@ pub struct Watch {
     pub likes: Option<u64>,
     /// When it was published, approximately (YouTube says "3 weeks ago").
     pub published: Option<i64>,
+    /// `published` is the real day, not an estimate from "3 weeks ago".
+    pub date_exact: bool,
+    /// Who uploaded it: id, name and address.
+    pub channel: Option<(String, String, String)>,
     /// The channel's subscribers, shortened by YouTube: `559K`.
     pub subscribers: Option<String>,
     /// "Up next".
@@ -1036,7 +1046,11 @@ pub fn parse_watch(reply: &Value, now: i64) -> Watch {
             watch.views = text(&views["viewCount"])
                 .and_then(|t| first_number(&t))
                 .or_else(|| views["originalViewCount"].as_str().and_then(|v| v.parse().ok()).filter(|n| *n > 0));
-            watch.published = text(&primary["relativeDateText"]).and_then(|t| parse_age(&t, now));
+            // The date text names the day ("Oct 8, 2024"); the relative one only guesses.
+            match text(&primary["dateText"]).and_then(|t| parse_date_text(&t)) {
+                Some(day) => (watch.published, watch.date_exact) = (Some(day), true),
+                None => watch.published = text(&primary["relativeDateText"]).and_then(|t| parse_age(&t, now)),
+            }
             let mut likes = None;
             walk(primary, &mut |o| {
                 // "like this video along with 733 other people"
@@ -1073,6 +1087,13 @@ pub fn parse_watch(reply: &Value, now: i64) -> Watch {
         if let Some(owner) = object.get("videoOwnerRenderer") {
             watch.subscribers =
                 text(&owner["subscriberCountText"]).and_then(|t| t.split_whitespace().next().map(str::to_owned));
+            let endpoint = &owner["navigationEndpoint"]["browseEndpoint"];
+            if let (Some(id), Some(name)) = (endpoint["browseId"].as_str(), text(&owner["title"])) {
+                let url = endpoint["canonicalBaseUrl"]
+                    .as_str()
+                    .map_or_else(|| format!("{ORIGIN}/channel/{id}"), |path| format!("{ORIGIN}{path}"));
+                watch.channel = Some((id.to_owned(), name, url));
+            }
         }
         if let Some(video) = object.get("lockupViewModel").and_then(|l| lockup_video(l, now))
             && seen.insert(video.id.clone())
@@ -1121,6 +1142,8 @@ fn lockup_video(lockup: &Value, now: i64) -> Option<Video> {
         published: rows.get(1).and_then(|r| r.iter().find_map(|part| parse_age(part, now))),
         live,
         short: false, // Shorts come as `shortsLockupViewModel`, not read here
+        exact: false,
+        views: rows.iter().flatten().find_map(|part| parse_views(part)),
     })
 }
 
@@ -1130,6 +1153,64 @@ fn first_number(text: &str) -> Option<u64> {
     let digits: String =
         text[start..].chars().take_while(|c| c.is_ascii_digit() || *c == ',').filter(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+/// `"1,234 views"`, `"1.2M views"`, `"1,2 M de vistas"`, `"No views"` → a count.
+/// Live counts ("1,234 watching") are not views.
+fn parse_views(text: &str) -> Option<u64> {
+    let lower = text.trim().to_lowercase();
+    if !["view", "vista", "visualiz"].iter().any(|word| lower.contains(word)) {
+        return None;
+    }
+    if lower.starts_with("no ") || lower.starts_with("sin ") {
+        return Some(0);
+    }
+    let start = lower.find(|c: char| c.is_ascii_digit())?;
+    let number: String = lower[start..].chars().take_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.')).collect();
+    let rest = lower[start + number.len()..].trim_start();
+    let scale = if rest.starts_with("mill") {
+        1e6
+    } else if rest.starts_with("mil") || rest.starts_with('k') {
+        1e3
+    } else if rest.starts_with('m') {
+        1e6
+    } else if rest.starts_with('b') {
+        1e9
+    } else {
+        return first_number(&number);
+    };
+    let value: f64 = number.replace(',', ".").parse().ok()?;
+    Some((value * scale).round() as u64)
+}
+
+/// `"Oct 8, 2024"`, `"Premiered Oct 8, 2024"`, `"8 oct 2024"`, `"8 de octubre de 2024"`
+/// → midday of that day. Without a month, a day and a year it is not a date.
+fn parse_date_text(text: &str) -> Option<i64> {
+    const NAMES: [[&str; 2]; 12] = [
+        ["jan", "ene"],
+        ["feb", "feb"],
+        ["mar", "mar"],
+        ["apr", "abr"],
+        ["may", "may"],
+        ["jun", "jun"],
+        ["jul", "jul"],
+        ["aug", "ago"],
+        ["sep", "sep"],
+        ["oct", "oct"],
+        ["nov", "nov"],
+        ["dec", "dic"],
+    ];
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let month = words.iter().find_map(|w| {
+        let w = w.get(..3).filter(|_| w.chars().all(|c| c.is_alphabetic()))?;
+        NAMES.iter().position(|names| names.contains(&w))
+    })? as u32
+        + 1;
+    let numbers: Vec<i64> = words.iter().filter_map(|w| w.parse().ok()).collect();
+    let year = *numbers.iter().find(|n| (1990..=2100).contains(*n))?;
+    let day = *numbers.iter().find(|n| (1..=31).contains(*n))?;
+    Some(crate::domain::days_from_civil(year, month, day as u32) * DAY + DAY / 2)
 }
 
 fn parse_clock(text: &str) -> Option<u32> {
@@ -1479,6 +1560,9 @@ fn video_from_entry(e: VideoEntry) -> Option<Video> {
             _ => Live::No,
         },
         short: e.url.as_deref().is_some_and(|url| url.contains("/shorts/")),
+        // A flat listing dates its entries from "3 weeks ago" too.
+        exact: false,
+        views: None,
         id: e.id,
     })
 }
@@ -2131,6 +2215,55 @@ mod tests {
         let ids: Vec<String> = take_turns(per_topic).into_iter().map(|v| v.id).collect();
         assert_eq!(ids, ["b", "d", "a", "c"], "rust, nba, rust, nba; b only once");
         assert!(!Source::Discover(vec!["rust".into()]).newest_first());
+    }
+
+    #[test]
+    fn views_are_read_in_both_languages() {
+        for (text, views) in [
+            ("1,234 views", Some(1234)),
+            ("1 view", Some(1)),
+            ("No views", Some(0)),
+            ("1.2M views", Some(1_200_000)),
+            ("52K views", Some(52_000)),
+            ("1,2 M de vistas", Some(1_200_000)),
+            ("15 mil visualizaciones", Some(15_000)),
+            ("2.5B views", Some(2_500_000_000)),
+            ("1,234 watching", None),
+            ("3 weeks ago", None),
+        ] {
+            assert_eq!(parse_views(text), views, "{text}");
+        }
+    }
+
+    #[test]
+    fn date_text_names_the_day() {
+        let day = |y, m, d| crate::domain::days_from_civil(y, m, d) * DAY + DAY / 2;
+        assert_eq!(parse_date_text("Oct 8, 2024"), Some(day(2024, 10, 8)));
+        assert_eq!(parse_date_text("Premiered Dec 1, 2023"), Some(day(2023, 12, 1)));
+        assert_eq!(parse_date_text("Streamed live on Jan 31, 2022"), Some(day(2022, 1, 31)));
+        assert_eq!(parse_date_text("8 oct 2024"), Some(day(2024, 10, 8)));
+        assert_eq!(parse_date_text("8 de octubre de 2024"), Some(day(2024, 10, 8)));
+        assert_eq!(parse_date_text("3 weeks ago"), None);
+    }
+
+    #[test]
+    fn a_watch_page_gives_the_exact_day_and_the_channel() {
+        let reply = json!({ "contents": [
+            { "videoPrimaryInfoRenderer": {
+                "dateText": { "simpleText": "Oct 8, 2024" },
+                "relativeDateText": { "simpleText": "3 months ago" } } },
+            { "videoOwnerRenderer": {
+                "title": { "runs": [{ "text": "Ana" }] },
+                "navigationEndpoint": { "browseEndpoint": { "browseId": "UCana", "canonicalBaseUrl": "/@ana" } } } },
+        ] });
+        let now = 1_800_000_000;
+        let watch = parse_watch(&reply, now);
+        assert!(watch.date_exact);
+        assert_eq!(watch.published, parse_date_text("Oct 8, 2024"));
+        assert_eq!(watch.channel, Some(("UCana".into(), "Ana".into(), "https://www.youtube.com/@ana".into())));
+        let guess = parse_watch(&json!({ "contents": [{ "videoPrimaryInfoRenderer": {
+            "relativeDateText": { "simpleText": "3 months ago" } } }] }), now);
+        assert!(!guess.date_exact && guess.published.is_some());
     }
 
     #[test]

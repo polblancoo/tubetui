@@ -3292,7 +3292,13 @@ impl State {
     /// `(id, name, url)` of the channel the user is pointing at.
     pub(crate) fn selected_channel(&self) -> Option<(String, String, Option<String>)> {
         if let Some(v) = self.selected_video() {
-            return v.channel_id.clone().map(|id| (id, v.channel.clone(), v.channel_url.clone()));
+            if let Some(id) = v.channel_id.clone() {
+                let url = v.channel_url.clone().unwrap_or_else(|| format!("https://www.youtube.com/channel/{id}"));
+                return Some((id, v.channel.clone(), Some(url)));
+            }
+            // A video opened from a link has no channel until its page is read.
+            let tab = self.active_tab().filter(|_| !self.on_related())?;
+            return tab.watch.as_ref()?.channel.clone().map(|(id, name, url)| (id, name, Some(url)));
         }
         match self.stack.last() {
             Some(Listing { items: Items::Channels(channels), selected, .. }) if self.focus == Focus::List => {
@@ -3937,7 +3943,12 @@ impl State {
                 self.active = 0;
                 self.open_channel_list(name, url)
             }
-            _ => Vec::new(),
+            _ => {
+                if self.selected_video().is_some() {
+                    self.status = self.tr("Este video no tiene canal", "This video has no channel").into();
+                }
+                Vec::new()
+            }
         }
     }
 
@@ -5425,6 +5436,25 @@ mod tests {
             [Effect::Load { source: Source::Channel(url), .. }] => assert!(url.ends_with("UCa")),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn c_goes_to_the_channel_while_playing_even_for_a_pasted_link() {
+        let mut s = with_videos(&["a"]);
+        s.stack[0].items = Items::Videos(vec![Video { channel_id: None, channel_url: None, ..video("a") }]);
+        let id = play(&mut s, 0);
+        s.update(Action::OpenChannel);
+        assert!(s.status.contains("no tiene canal"), "{}", s.status);
+        let watch = crate::youtube::Watch {
+            channel: Some(("UCz".into(), "Zoe".into(), "https://www.youtube.com/@zoe".into())),
+            ..Default::default()
+        };
+        s.update(Action::Watched(id, Ok(watch)));
+        match s.update(Action::OpenChannel).as_slice() {
+            [Effect::Load { source: Source::Channel(url), .. }] => assert!(url.ends_with("@zoe")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(s.active, 0, "the list of the channel is shown");
     }
 
     #[test]

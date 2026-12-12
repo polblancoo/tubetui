@@ -156,6 +156,8 @@ pub fn parse_ytv_later(text: &str) -> Vec<Video> {
                 published: None,
                 live: Default::default(),
                 short: false,
+                exact: false,
+                views: None,
             })
         })
         .collect();

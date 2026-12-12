@@ -400,6 +400,11 @@ widths are remembered. In **History**, `/` searches what you watched, by title
 or channel. **Settings → Lists** hides "Up next" and the comments on a video,
 each on its own.
 
+YouTube lists only say "3 months ago", so lists show those ages as estimates
+(`~3mo`) and never invent a day; the real date appears on the video's own
+screen. The preview shows the view count, and `c` goes to the channel of the
+video you are watching, as it does in lists.
+
 ## Updates
 
 When there is a new release, tubetui says so. **Settings → Update now** installs

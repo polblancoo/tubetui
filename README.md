@@ -405,6 +405,17 @@ YouTube lists only say "3 months ago", so lists show those ages as estimates
 screen. The preview shows the view count, and `c` goes to the channel of the
 video you are watching, as it does in lists.
 
+`o` orders a list of videos (live and newest, oldest, longest, most viewed,
+title, then YouTube's own order again). `q` lines a video up in the **Queue**
+(Library): the queue plays before what YouTube suggests, even with autoplay off.
+
+## New videos from a script
+
+`tubetui --new` prints the videos your channels uploaded since the last time
+it ran (channel, title and link, two lines each) and exits, so a cron job or a
+status bar can use it. The first run only learns what is there. It needs the
+login chosen in Settings.
+
 ## Updates
 
 When there is a new release, tubetui says so. **Settings → Update now** installs

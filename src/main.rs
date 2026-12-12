@@ -82,6 +82,56 @@ struct Cli {
     /// Go back to the version the last update replaced, and exit
     #[arg(long)]
     rollback: bool,
+    /// Print the videos your channels uploaded since the last time, and exit
+    /// (for a cron job or a status bar; the first run only learns what is there)
+    #[arg(long = "new")]
+    whats_new: bool,
+}
+
+/// `tubetui --new`: what my channels uploaded since the last check, one video
+/// per two lines. The ids already told are kept in the cache folder.
+fn whats_new(config: &Config, paths: &Paths) -> anyhow::Result<()> {
+    let session = &config.session;
+    let lang = config.ui.lang.unwrap_or_default();
+    let cookies = if !session.cookies_file.is_empty() {
+        PathBuf::from(&session.cookies_file)
+    } else if !session.browser.is_empty() {
+        let spec = session::with_keyring(&session.browser, &session::resolve_keyring(&session.keyring));
+        let path = session::cookies_path(&paths.cache, &spec);
+        session::refresh_cookies(&spec, &path, false, lang, &session::WriteEpoch::default()).map_err(anyhow::Error::msg)?;
+        path
+    } else {
+        anyhow::bail!("{}", lang.pick("Sin sesión: elegí un navegador en Configuración", "Not logged in: pick a browser in Settings"));
+    };
+    let Items::Videos(videos) = youtube::fetch(&youtube::Source::Subscriptions, 60, Some(&cookies))? else {
+        return Ok(());
+    };
+    let seen_path = paths.cache.join("new-seen.txt");
+    let seen: Option<HashSet<String>> =
+        std::fs::read_to_string(&seen_path).ok().map(|text| text.lines().map(str::to_owned).collect());
+    let watched = store::load_watched(&paths.watched);
+    let videos: Vec<Video> = videos
+        .into_iter()
+        .filter(|v| v.live != Live::Upcoming && !(config.ui.hide_shorts && v.short))
+        .collect();
+    let mut all = seen.clone().unwrap_or_default();
+    all.extend(videos.iter().map(|v| v.id.clone()));
+    let mut ids: Vec<&String> = all.iter().collect();
+    ids.sort();
+    std::fs::create_dir_all(&paths.cache)?;
+    std::fs::write(&seen_path, ids.iter().map(|id| format!("{id}\n")).collect::<String>())?;
+    let Some(seen) = seen else {
+        println!("{}", lang.pick("Primera vez: aprendí qué hay; la próxima te aviso lo nuevo.", "First run: learned what is there; next time it tells you what is new."));
+        return Ok(());
+    };
+    let new: Vec<&Video> = videos.iter().filter(|v| !seen.contains(&v.id) && !watched.contains(&v.id)).collect();
+    for video in &new {
+        println!("{} · {}\n  {}", video.channel, video.title, video.url());
+    }
+    if new.is_empty() {
+        println!("{}", lang.pick("Nada nuevo.", "Nothing new."));
+    }
+    Ok(())
 }
 
 fn main() -> anyhow::Result<()> {
@@ -114,6 +164,9 @@ fn main() -> anyhow::Result<()> {
     config.ui.lang.get_or_insert_with(system_lang);
     config.follow_language(config_path.as_deref());
     let paths = Paths::system().context("no se encontró la carpeta personal")?;
+    if cli.whats_new {
+        return whats_new(&config, &paths);
+    }
     let later = load_later(&paths)?;
     let crash_log = paths.cache.join("crash.log");
     log_panics(crash_log.clone());

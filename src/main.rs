@@ -464,6 +464,7 @@ impl Runtime {
         state.update(Action::LocalChannelsLoaded(store::load_channels(&paths.channels)));
         state.update(Action::HistoryLoaded(store::load_watched(&paths.watched)));
         state.history = store::load_history(&paths.history);
+        state.groups = store::load_groups(&paths.groups);
         state.clock = now();
         state.refresh_favorites();
         state.splash = state.config.ui.splash;
@@ -1202,6 +1203,11 @@ impl Runtime {
                 // Cache of YouTube's; a failure just means reading them again.
                 if self.state.logged_in() {
                     let _ = store::save_subs(&self.paths.subs, &subs);
+                }
+            }
+            Effect::SaveGroups(groups) => {
+                if let Err(e) = store::save_groups(&self.paths.groups, &groups) {
+                    self.send(Action::Status(format!("{}: {e}", self.paths.groups.display())));
                 }
             }
             Effect::SaveLocalChannels(channels) => {

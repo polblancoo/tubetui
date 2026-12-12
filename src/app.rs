@@ -459,6 +459,8 @@ pub enum Prompt {
     Filter,
     /// A word to look for in what the video says.
     Transcript,
+    /// The name of a new group of channels.
+    NewGroup,
     /// The folder these files go to.
     Move(Vec<PathBuf>),
     /// The new name of this file.
@@ -590,6 +592,8 @@ pub struct Listing {
     pub filter: String,
     /// Which page of a channel it is.
     pub channel_tab: ChannelTab,
+    /// The group of channels a feed is narrowed to (`U`), with its channel ids.
+    pub group: Option<(String, HashSet<String>)>,
     /// How its videos are ordered (`o`), and the ids in the order YouTube gave them.
     pub sort: VideoSort,
     rank: Vec<String>,
@@ -598,6 +602,7 @@ pub struct Listing {
 impl Listing {
     pub fn new(title: String, items: Items, kind: ListKind) -> Self {
         Self {
+            group: None,
             sort: VideoSort::Original,
             rank: Vec::new(),
             channel_tab: ChannelTab::default(),
@@ -952,6 +957,12 @@ pub enum Action {
     ClipPoint(TabId, Option<u32>),
     /// Copy the link of the video at this moment.
     CopyLink,
+    /// A menu of my groups, to put the channel in or take it out of one.
+    GroupMenu,
+    ToggleGroup(String),
+    NewGroup,
+    /// Narrow a feed to one of my groups, then the next, then all again.
+    CycleGroup,
     /// A summary of the video from its subtitles, written by the model in `[ai]`.
     Summarize,
     SummaryReady(TabId, Result<String, String>),
@@ -1127,6 +1138,7 @@ pub enum Effect {
     SaveHistory(Vec<HistoryEntry>),
     SaveSubs(HashSet<String>),
     SaveLocalChannels(Vec<Channel>),
+    SaveGroups(std::collections::BTreeMap<String, Vec<String>>),
     /// Read my channels again with the current login (no browser).
     LoadSubs,
     Subscribe {
@@ -1406,6 +1418,10 @@ pub struct State {
     pub subs: HashSet<String>,
     /// The channels followed on this computer, for use without a login.
     pub local_channels: Vec<Channel>,
+    /// My own groups of channels: name → channel ids.
+    pub groups: std::collections::BTreeMap<String, Vec<String>>,
+    /// The channel a new group is being named for.
+    group_for: Option<String>,
     /// The last "My recommendations", and when it arrived.
     home_cache: Option<(i64, Listing)>,
     /// How I rated the videos I opened or voted on.
@@ -1479,6 +1495,8 @@ impl State {
             clock: 0,
             subs: HashSet::new(),
             local_channels: Vec::new(),
+            groups: Default::default(),
+            group_for: None,
             home_cache: None,
             ratings: HashMap::new(),
             browsers_used: HashMap::new(),
@@ -2292,6 +2310,16 @@ impl State {
             Action::ClipPoint(id, point) => return self.clip_point(id, point),
             Action::TranscriptSearch => return self.transcript_search(),
             Action::Summarize => return self.summarize(),
+            Action::GroupMenu => self.open_group_menu(),
+            Action::ToggleGroup(name) => return self.toggle_group(&name),
+            Action::NewGroup => {
+                if let Some((id, ..)) = self.selected_channel() {
+                    self.group_for = Some(id);
+                    self.prompt = Some(Prompt::NewGroup);
+                    self.query.clear();
+                }
+            }
+            Action::CycleGroup => self.cycle_group(),
             Action::SummaryReady(id, result) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
                     tab.summarizing = false;
@@ -3125,6 +3153,12 @@ impl State {
                 self.transcript_matches(&query);
                 Vec::new()
             }
+            Prompt::NewGroup => {
+                let Some(channel) = self.group_for.take() else { return Vec::new() };
+                self.groups.entry(query.clone()).or_default().push(channel);
+                self.status = format!("👥 {}: {query}", self.tr("Grupo nuevo", "New group"));
+                vec![Effect::SaveGroups(self.groups.clone())]
+            }
             Prompt::Invidious => {
                 if !(query.is_empty() || query.starts_with("https://") || query.starts_with("http://")) {
                     self.prompt = Some(Prompt::Invidious);
@@ -3634,6 +3668,9 @@ impl State {
                 if listing.sortable() {
                     items.push(item("Ordenar la lista", "Sort the list", "o", Action::CycleSort));
                 }
+                if listing.kind == ListKind::Feed {
+                    items.push(item("Ver un grupo de canales", "Show a group of channels", "U", Action::CycleGroup));
+                }
                 if listing.home && self.config.ui.home_all {
                     items.push(item("Solo de mis canales", "Only my channels", "t", Action::ToggleHomeAll));
                 } else if listing.home {
@@ -3723,6 +3760,7 @@ impl State {
         if self.selected_channel().is_some_and(|(_, _, url)| url.is_some()) {
             items.push(item("Ir al canal", "Go to the channel", "c", Action::OpenChannel));
         }
+        items.push(item("Grupos de canales…", "Channel groups…", "u", Action::GroupMenu));
         items.extend(self.subscribe_item());
         items
     }
@@ -4776,6 +4814,83 @@ impl State {
 
     /// Every language to pick from, the current one marked; on a video, also
     /// whether to dub it, subtitle it or leave it alone.
+    /// `u`: my groups, marking those the selected channel is in.
+    fn open_group_menu(&mut self) {
+        let Some((id, ..)) = self.selected_channel() else {
+            self.status = self.tr("Elegí un video o un canal", "Pick a video or a channel").into();
+            return;
+        };
+        let mut items: Vec<MenuItem> = self
+            .groups
+            .iter()
+            .map(|(name, members)| MenuItem {
+                label: name.clone().into(),
+                key: if members.contains(&id) { "●" } else { "" },
+                action: Action::ToggleGroup(name.clone()),
+            })
+            .collect();
+        items.push(MenuItem { label: self.tr("Grupo nuevo…", "New group…").into(), key: "+", action: Action::NewGroup });
+        self.context = Some(ContextMenu { at: MENU_AT, items, selected: 0 });
+    }
+
+    fn toggle_group(&mut self, name: &str) -> Vec<Effect> {
+        let Some((id, channel, _)) = self.selected_channel() else { return Vec::new() };
+        let Some(members) = self.groups.get_mut(name) else { return Vec::new() };
+        let added = if let Some(i) = members.iter().position(|m| *m == id) {
+            members.remove(i);
+            false
+        } else {
+            members.push(id);
+            true
+        };
+        if members.is_empty() {
+            self.groups.remove(name);
+        }
+        let (es, en) = if added { ("agregado a", "added to") } else { ("sacado de", "removed from") };
+        self.status = format!("👥 {channel} {} {name}", self.tr(es, en));
+        // A feed narrowed to this group follows the change.
+        let ids: Option<HashSet<String>> = self.groups.get(name).map(|m| m.iter().cloned().collect());
+        for listing in &mut self.stack {
+            if listing.group.as_ref().is_some_and(|(n, _)| n == name) {
+                listing.group = ids.clone().map(|ids| (name.to_owned(), ids));
+            }
+        }
+        self.refilter_watched();
+        vec![Effect::SaveGroups(self.groups.clone())]
+    }
+
+    /// `U`: the feed shows one of my groups, the next on each press, then all again.
+    fn cycle_group(&mut self) {
+        if self.active != 0 || !self.listing().is_some_and(|l| l.kind == ListKind::Feed && l.all.is_some()) {
+            return;
+        }
+        if self.groups.is_empty() {
+            self.status = self
+                .tr("Sin grupos: con u metés un canal en uno", "No groups yet: press u to put a channel in one")
+                .into();
+            return;
+        }
+        let names: Vec<String> = self.groups.keys().cloned().collect();
+        let current = self.listing().and_then(|l| l.group.as_ref().map(|(n, _)| n.clone()));
+        let next = match current.and_then(|c| names.iter().position(|n| *n == c)) {
+            None if self.listing().is_some_and(|l| l.group.is_none()) => names.first().cloned(),
+            Some(i) => names.get(i + 1).cloned(),
+            None => names.first().cloned(),
+        };
+        let group = next.map(|name| {
+            let ids: HashSet<String> = self.groups.get(&name).map(|m| m.iter().cloned().collect()).unwrap_or_default();
+            (name, ids)
+        });
+        self.status = match &group {
+            Some((name, ids)) => format!("👥 {name} ({} {})", ids.len(), self.tr("canales", "channels")),
+            None => self.tr("👥 Todos los canales", "👥 All channels").into(),
+        };
+        if let Some(listing) = self.stack.last_mut() {
+            listing.group = group;
+        }
+        self.refilter_watched();
+    }
+
     /// `S`: a summary of the video from its subtitles, written by the model in `[ai]`.
     fn summarize(&mut self) -> Vec<Effect> {
         if self.config.ai.model.trim().is_empty() {
@@ -4966,8 +5081,13 @@ fn filter_watched(listing: &mut Listing, watched: &HashSet<String>, show: bool) 
         Items::Videos(videos) => videos.get(listing.selected).map(|v| v.id.clone()),
         _ => None,
     };
-    let videos: Vec<Video> = all.iter().filter(|v| show || !watched.contains(&v.id)).cloned().collect();
-    let hidden = all.len() - videos.len();
+    let in_group = |v: &Video| match &listing.group {
+        Some((_, members)) => v.channel_id.as_ref().is_some_and(|c| members.contains(c)),
+        None => true,
+    };
+    let videos: Vec<Video> =
+        all.iter().filter(|v| in_group(v) && (show || !watched.contains(&v.id))).cloned().collect();
+    let hidden = all.iter().filter(|v| in_group(v)).count() - videos.len();
     listing.selected = current
         .and_then(|id| videos.iter().position(|v| v.id == id))
         .unwrap_or(listing.selected.min(videos.len().saturating_sub(1)));
@@ -6181,6 +6301,43 @@ mod tests {
         assert_eq!(s.update(Action::Enter), [Effect::CheckSystem], "Enter checks again");
         assert_eq!(s.stack.len(), 1, "not opened twice");
         assert_eq!(s.setting_value(Setting::SystemCheck), "falta algo necesario");
+    }
+
+    #[test]
+    fn groups_of_channels_narrow_a_feed() {
+        let mut s = state();
+        let id = load_id(&open(&mut s, Section::Suscripciones));
+        s.update(Action::Loaded(id, Ok(Items::Videos(vec![video("a"), video("b"), video("c")]))));
+        let ids = |s: &State| match &s.listing().unwrap().items {
+            Items::Videos(v) => v.iter().map(|v| v.id.clone()).collect::<Vec<_>>(),
+            _ => panic!(),
+        };
+        s.update(Action::CycleGroup);
+        assert!(s.status.contains("Sin grupos"), "{}", s.status);
+        // a is in "Rust" (made on the spot); b joins it later; c stays out.
+        s.stack[0].selected = 0;
+        s.update(Action::GroupMenu);
+        assert!(s.context.is_some());
+        s.context = None;
+        s.update(Action::NewGroup);
+        assert_eq!(s.prompt, Some(Prompt::NewGroup));
+        s.query = "Rust".into();
+        assert_eq!(s.update(Action::Enter), [Effect::SaveGroups(s.groups.clone())]);
+        assert_eq!(s.groups["Rust"], ["UCa"]);
+        s.stack[0].selected = 1;
+        s.update(Action::ToggleGroup("Rust".into()));
+        assert_eq!(s.groups["Rust"], ["UCa", "UCb"]);
+        s.update(Action::CycleGroup);
+        assert_eq!(ids(&s), ["a", "b"], "only the group");
+        assert_eq!(s.listing().unwrap().group.as_ref().map(|g| g.0.as_str()), Some("Rust"));
+        s.stack[0].selected = 1;
+        s.update(Action::ToggleGroup("Rust".into()));
+        assert_eq!(ids(&s), ["a"], "b left the group: gone from the feed");
+        s.update(Action::CycleGroup);
+        assert_eq!(ids(&s), ["a", "b", "c"], "after the last group, everything again");
+        s.stack[0].selected = 0;
+        s.update(Action::ToggleGroup("Rust".into()));
+        assert!(s.groups.is_empty(), "an empty group disappears");
     }
 
     #[test]

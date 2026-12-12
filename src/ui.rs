@@ -1040,6 +1040,11 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                     icons.section(Section::BuscarVideos),
                     lang.pick("Buscar en lo que dice el video", "Search what the video says")
                 )),
+                Prompt::NewGroup => Line::from(format!(
+                    " {} {} ",
+                    icons.section(Section::Canales),
+                    lang.pick("Nombre del grupo nuevo", "Name of the new group")
+                )),
                 Prompt::Filter => Line::from(format!(
                     " {} {} ",
                     icons.section(Section::BuscarVideos),
@@ -1190,6 +1195,9 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
     };
     if !listing.filter.is_empty() {
         count.push_str(&format!(" · /{}", listing.filter));
+    }
+    if let Some((name, _)) = &listing.group {
+        count.push_str(&format!(" · 👥 {name}"));
     }
     if listing.sort != VideoSort::Original {
         count.push_str(&format!(" · ↕ {}", listing.sort.label(state.lang())));

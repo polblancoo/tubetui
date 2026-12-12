@@ -25,6 +25,8 @@ pub struct Paths {
     pub history: PathBuf,
     /// `downloads.json`: finished downloads, newest first.
     pub downloads: PathBuf,
+    /// `groups.json`: my own groups of channels, by name.
+    pub groups: PathBuf,
 }
 
 impl Paths {
@@ -44,6 +46,7 @@ impl Paths {
             watched: data.join("watched.txt"),
             history: data.join("history.json"),
             downloads: data.join("downloads.json"),
+            groups: data.join("groups.json"),
         }
     }
 }
@@ -72,6 +75,19 @@ pub fn load_channels(path: &Path) -> Vec<Channel> {
 
 pub fn save_channels(path: &Path, channels: &[Channel]) -> io::Result<()> {
     write_atomic(path, &serde_json::to_string_pretty(channels).map_err(io::Error::other)?)
+}
+
+/// My groups of channels: name → channel ids. A damaged file is set aside.
+pub fn load_groups(path: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Default::default() };
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        let _ = std::fs::rename(path, path.with_extension("json.bak"));
+        Default::default()
+    })
+}
+
+pub fn save_groups(path: &Path, groups: &std::collections::BTreeMap<String, Vec<String>>) -> io::Result<()> {
+    write_atomic(path, &serde_json::to_string_pretty(groups).map_err(io::Error::other)?)
 }
 
 /// The tabs left open; nothing if the file is missing or can't be read.

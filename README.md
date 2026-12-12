@@ -420,6 +420,13 @@ it ran (channel, title and link, two lines each) and exits, so a cron job or a
 status bar can use it. The first run only learns what is there. It needs the
 login chosen in Settings.
 
+## Groups of channels
+
+`u` on a video or a channel opens your groups ("Music", "Talks"…) to put it in
+one or take it out, or to make a new one. In a feed such as Subscriptions, `U`
+shows one group at a time and then everything again. Groups are kept in
+`groups.json` next to your other data and need no login.
+
 ## AI summary of a video
 
 `S` in a video tab writes a short summary with timestamps from the video's

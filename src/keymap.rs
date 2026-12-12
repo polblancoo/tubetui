@@ -54,7 +54,7 @@ pub const PREFIX: &[(char, Action, Text)] = &[
 /// Keys that act on the selected video, in lists and in video tabs.
 pub const ON_VIDEO: &[(&str, Text)] = &[
     ("l / w", Text::new("Ver después: de tubetui · de YouTube", "Watch later: tubetui's · YouTube's")),
-    ("q", Text::new("a la cola: suena después del video actual", "add to the queue: plays after this video")),
+    ("q  u  U", Text::new("a la cola · grupos de canales · U: ver uno", "queue · channel groups · U: show one")),
     ("s", Text::new("suscribirse / desuscribirse (pide confirmar)", "subscribe / unsubscribe (asks first)")),
     ("g", Text::new("me gusta (otra vez: lo quita)", "like (again: take it back)")),
     ("G", Text::new("no me gusta (otra vez: lo quita)", "dislike (again: take it back)")),
@@ -274,6 +274,8 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
     match key.code {
         KeyCode::Char('l') => return Some(Action::ToggleLater),
         KeyCode::Char('q') => return Some(Action::ToggleQueue),
+        KeyCode::Char('u') => return Some(Action::GroupMenu),
+        KeyCode::Char('U') => return Some(Action::CycleGroup),
         KeyCode::Char('w') => return Some(Action::YoutubeLater),
         KeyCode::Char('s') => return Some(Action::ToggleSubscription),
         KeyCode::Char('g') => return Some(Action::Rate(Rating::Like)),

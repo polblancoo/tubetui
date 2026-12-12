@@ -134,6 +134,21 @@ fn whats_new(config: &Config, paths: &Paths) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Puts `text` in the clipboard with whatever the system has; whether it worked.
+fn copy_to_clipboard(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for (program, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..]), ("xsel", &["-ib"][..]), ("pbcopy", &[][..])] {
+        let Ok(mut child) = Command::new(program).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
+            continue;
+        };
+        if child.stdin.take().is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok()) && child.wait().is_ok_and(|s| s.success()) {
+            return true;
+        }
+    }
+    false
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     // Where this program is, asked before an update moves things around.
@@ -1201,7 +1216,22 @@ impl Runtime {
                     Action::SubscriptionDone { channel_id, name, result }
                 });
             }
-            Effect::Download { id, video } => {
+            Effect::ClipPoint(tab) => {
+                let point = self.players.get(&tab).and_then(|p| p.info().position).filter(|p| p.is_finite() && *p >= 0.0);
+                self.send(Action::ClipPoint(tab, point.map(|p| p as u32)));
+            }
+            Effect::CopyLink(tab) => {
+                let video = self.state.tabs.iter().find(|t| t.id == tab).and_then(|t| t.playback.video.as_ref());
+                let position = self.players.get(&tab).and_then(|p| p.info().position).unwrap_or(0.0);
+                if let Some(video) = video {
+                    let link = youtube::link_at(&video.id, position.max(0.0) as u32);
+                    let copied = copy_to_clipboard(&link);
+                    let note = self.state.lang().pick("Link copiado", "Link copied");
+                    let note = if copied { format!("📋 {note}: {link}") } else { format!("🔗 {link}") };
+                    self.send(Action::Status(note));
+                }
+            }
+            Effect::Download { id, video, clip } => {
                 let dir = self.download_dir();
                 // Hidden, so Mis videos does not list it.
                 let temp = dir.join(format!(".tubetui-{}-{id}", std::process::id()));
@@ -1221,6 +1251,10 @@ impl Runtime {
                         &temp,
                         copy.as_ref().map(session::JarCopy::path),
                     );
+                    let args = match clip {
+                        Some((start, end)) => youtube::clip_args(args, start, end),
+                        None => args,
+                    };
                     let mut reported: Option<Instant> = None;
                     let result = youtube::download(&args, &slot, |permille, speed, eta| {
                         if reported.is_none_or(|t| t.elapsed() >= DOWNLOAD_REPORT) || permille == 1000 {

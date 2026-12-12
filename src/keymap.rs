@@ -114,7 +114,7 @@ pub const IN_TAB: &[(&str, Text)] = &[
         ),
     ),
     ("o", Text::new("menú de idioma y subtítulos ▾", "language and subtitles menu ▾")),
-    ("C  F", Text::new("capítulos ▾ · buscar lo que dice el video ▾", "chapters ▾ · search what the video says ▾")),
+    ("C F X Y", Text::new("capítulos · buscar · recortar · copiar link", "chapters · search · clip · copy link")),
     ("M", Text::new("menú con más opciones ▾", "menu with more options ▾")),
     (
         "T",
@@ -330,6 +330,8 @@ fn player(code: KeyCode) -> Option<Action> {
         KeyCode::Char('o') => Some(Action::LanguageMenu),
         KeyCode::Char('C') => Some(Action::ChaptersMenu),
         KeyCode::Char('F') => Some(Action::TranscriptSearch),
+        KeyCode::Char('X') => Some(Action::ClipMark),
+        KeyCode::Char('Y') => Some(Action::CopyLink),
         KeyCode::Char('M') => Some(Action::OptionsMenu),
         KeyCode::Char('T') => Some(Action::CycleVoice),
         KeyCode::Char('v') => Some(Action::CycleQuality),

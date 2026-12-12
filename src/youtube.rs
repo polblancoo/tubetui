@@ -1705,6 +1705,25 @@ pub fn download_args(
     args
 }
 
+/// `args` of a download, for only the part between two seconds.
+pub fn clip_args(mut args: Vec<String>, start: u32, end: u32) -> Vec<String> {
+    let url = args.pop();
+    for arg in &mut args {
+        if arg == "%(title)s.%(ext)s" {
+            *arg = "%(title)s [%(section_start)s-%(section_end)s].%(ext)s".into();
+        }
+    }
+    // Not `--force-keyframes-at-cuts`: re-encoding the cuts failed with some ffmpeg builds.
+    args.extend(["--download-sections".into(), format!("*{start}-{end}")]);
+    args.extend(url);
+    args
+}
+
+/// The link of a video at a second: `https://www.youtube.com/watch?v=ID&t=83s`.
+pub fn link_at(video: &str, second: u32) -> String {
+    format!("{ORIGIN}/watch?v={video}&t={second}s")
+}
+
 /// Downloads with subtitles, calling `progress` on every progress line;
 /// blocking. The yt-dlp process waits in `slot` meanwhile, so another thread
 /// can kill it (cancel). Returns the downloaded file.
@@ -2134,6 +2153,17 @@ mod tests {
         assert!(joined.contains("-P home:/v -P temp:/v/.tubetui-3 -o %(title)s.%(ext)s"), "pieces apart");
         assert!(joined.contains("--print after_move:filepath"), "the final file, to play it");
         assert!(joined.contains(&format!("--progress-template download:{PROGRESS_PREFIX}%(progress._percent_str)s|")));
+    }
+
+    #[test]
+    fn a_clip_asks_yt_dlp_for_only_that_part() {
+        let args = download_args("URL", "best", "es", Path::new("/v"), Path::new("/t"), None);
+        let clip = clip_args(args, 83, 125);
+        assert_eq!(clip.last().unwrap(), "URL", "the address stays last");
+        let joined = clip.join(" ");
+        assert!(joined.contains("--download-sections *83-125"), "{joined}");
+        assert!(joined.contains("%(title)s [%(section_start)s-%(section_end)s].%(ext)s"));
+        assert_eq!(link_at("abc", 83), "https://www.youtube.com/watch?v=abc&t=83s");
     }
 
     #[test]

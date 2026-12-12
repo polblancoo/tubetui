@@ -941,6 +941,12 @@ pub enum Action {
     LanguageMenu,
     /// The chapters the author listed in the description, to jump to one.
     ChaptersMenu,
+    /// Marks the start of a clip, then its end, and downloads that part.
+    ClipMark,
+    /// Where the player is, for the clip being marked.
+    ClipPoint(TabId, Option<u32>),
+    /// Copy the link of the video at this moment.
+    CopyLink,
     /// Search what is said in the video.
     TranscriptSearch,
     /// The subtitles of a tab's video, as lines with their second.
@@ -1131,7 +1137,13 @@ pub enum Effect {
     Download {
         id: u64,
         video: Video,
+        /// Only this part, from second to second.
+        clip: Option<(u32, u32)>,
     },
+    /// Ask the player where it is, for a clip (`Action::ClipPoint`).
+    ClipPoint(TabId),
+    /// Copy the link of the video at the second it is at.
+    CopyLink(TabId),
     /// Stop a running download.
     CancelDownload(u64),
     /// A desktop notification (best effort).
@@ -1259,6 +1271,8 @@ pub struct Tab {
     /// What is said in it, once asked for (`F`), and whether it is being fetched.
     pub transcript: Option<Vec<(u32, String)>>,
     pub transcribing: bool,
+    /// The second a clip starts at, once marked.
+    pub clip_start: Option<u32>,
     /// vot-cli is working on one.
     pub translating: bool,
     /// The automatic translation was already tried (or declined with `T`).
@@ -1283,6 +1297,7 @@ impl Tab {
             voice: None,
             transcript: None,
             transcribing: false,
+            clip_start: None,
             translating: false,
             voice_tried: false,
             restored: false,
@@ -2249,6 +2264,9 @@ impl State {
             Action::SetLanguage(language) => return self.set_language(language),
             Action::LanguageMenu => self.open_language_menu(),
             Action::ChaptersMenu => self.open_chapters_menu(),
+            Action::ClipMark => return self.active_tab().map(|t| Effect::ClipPoint(t.id)).into_iter().collect(),
+            Action::CopyLink => return self.active_tab().map(|t| Effect::CopyLink(t.id)).into_iter().collect(),
+            Action::ClipPoint(id, point) => return self.clip_point(id, point),
             Action::TranscriptSearch => return self.transcript_search(),
             Action::TranscriptLoaded(id, result) => {
                 let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Vec::new() };
@@ -3524,6 +3542,16 @@ impl State {
                 items.push(item("Subtítulos sí / no", "Subtitles on / off", "j", Action::CycleSubtitles));
                 items.push(item("Idioma y doblaje…", "Language and dubbing…", "o", Action::LanguageMenu));
                 items.push(item("Cambiar la calidad", "Change the quality", "v", Action::CycleQuality));
+                if tab.playback.video.is_some() {
+                    items.push(item("Capítulos…", "Chapters…", "C", Action::ChaptersMenu));
+                    items.push(item("Buscar lo que dice el video…", "Search what the video says…", "F", Action::TranscriptSearch));
+                    items.push(if tab.clip_start.is_some() {
+                        item("Recortar: marcar el final", "Clip: mark the end", "X", Action::ClipMark)
+                    } else {
+                        item("Recortar un tramo: marcar el inicio", "Clip a part: mark the start", "X", Action::ClipMark)
+                    });
+                    items.push(item("Copiar el link en este minuto", "Copy the link at this moment", "Y", Action::CopyLink));
+                }
             }
             if tab.playback.video.is_some() {
                 items.push(if tab.playback.audio_only {
@@ -3559,6 +3587,9 @@ impl State {
                 }
                 items.push(item("Solo audio", "Sound only", "a", Action::Listen));
                 items.extend(self.video_items());
+                if listing.sortable() {
+                    items.push(item("Ordenar la lista", "Sort the list", "o", Action::CycleSort));
+                }
                 if listing.home && self.config.ui.home_all {
                     items.push(item("Solo de mis canales", "Only my channels", "t", Action::ToggleHomeAll));
                 } else if listing.home {
@@ -3632,6 +3663,11 @@ impl State {
                 item("Quitar de Ver después", "Remove from Watch later", "l", Action::ToggleLater)
             } else {
                 item("Ver después", "Watch later", "l", Action::ToggleLater)
+            },
+            if self.queue.iter().any(|v| v.id == video.id) {
+                item("Quitar de la cola", "Remove from the queue", "q", Action::ToggleQueue)
+            } else {
+                item("A la cola", "Add to the queue", "q", Action::ToggleQueue)
             },
             item("Descargar", "Download", "d", Action::Download),
             if self.ratings.get(&video.id) == Some(&Rating::Like) {
@@ -4459,7 +4495,7 @@ impl State {
         self.sync_downloads();
         let see = self.tr("mirá Descargas", "see Downloads");
         self.status = format!("⬇ {}: {} · {see}", self.tr("Descargando", "Downloading"), video.title);
-        vec![Effect::Download { id, video }]
+        vec![Effect::Download { id, video, clip: None }]
     }
 
     fn downloaded(&mut self, id: u64, result: Result<PathBuf, String>) -> Vec<Effect> {
@@ -4736,6 +4772,41 @@ impl State {
         } else {
             self.context = Some(ContextMenu { at: MENU_AT, items, selected: 0 });
         }
+    }
+
+    /// The first mark starts a clip; the second ends it and downloads that part.
+    fn clip_point(&mut self, id: TabId, point: Option<u32>) -> Vec<Effect> {
+        let Some(point) = point else { return Vec::new() };
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Vec::new() };
+        let Some(video) = tab.playback.video.clone() else { return Vec::new() };
+        let Some(start) = tab.clip_start.take() else {
+            tab.clip_start = Some(point);
+            self.status = format!(
+                "✂ {} {} · {}",
+                self.tr("Desde", "From"),
+                clock(point),
+                self.tr("X otra vez marca el final", "press X again to mark the end")
+            );
+            return Vec::new();
+        };
+        if point <= start {
+            self.status = self.tr("✂ El final va después del inicio: marcá de nuevo", "✂ The end comes after the start: mark again").into();
+            return Vec::new();
+        }
+        let id = self.next_download;
+        self.next_download += 1;
+        let shown = Video { title: format!("{} ✂ {}–{}", video.title, clock(start), clock(point)), ..video };
+        let state = DownloadState::Running { permille: 0, speed: String::new(), eta: String::new() };
+        self.downloads.insert(0, Download { id, video: shown.clone(), state });
+        self.sync_downloads();
+        self.status = format!(
+            "✂ {} {}–{} · {}",
+            self.tr("Recortando", "Clipping"),
+            clock(start),
+            clock(point),
+            self.tr("mirá Descargas", "see Downloads")
+        );
+        vec![Effect::Download { id, video: shown, clip: Some((start, point)) }]
     }
 
     fn open_chapters_menu(&mut self) {
@@ -5222,10 +5293,10 @@ mod tests {
     #[test]
     fn downloads_show_progress_finish_and_can_be_cancelled() {
         let mut s = with_videos(&["a", "b"]);
-        assert_eq!(s.update(Action::Download), [Effect::Download { id: 0, video: video("a") }]);
+        assert_eq!(s.update(Action::Download), [Effect::Download { id: 0, video: video("a"), clip: None }]);
         assert!(s.update(Action::Download).is_empty(), "already downloading");
         s.stack.last_mut().unwrap().selected = 1;
-        assert_eq!(s.update(Action::Download), [Effect::Download { id: 1, video: video("b") }]);
+        assert_eq!(s.update(Action::Download), [Effect::Download { id: 1, video: video("b"), clip: None }]);
         assert_eq!(s.downloading(), 2);
         open(&mut s, Section::Descargas);
         assert_eq!(s.listing().unwrap().kind, ListKind::Downloads);
@@ -5801,6 +5872,39 @@ mod tests {
     }
 
     #[test]
+    fn x_marks_a_clip_and_the_second_mark_downloads_that_part() {
+        let mut s = with_videos(&["a"]);
+        s.video_window = true;
+        let id = play(&mut s, 0);
+        assert_eq!(s.update(Action::ClipMark), [Effect::ClipPoint(id)]);
+        assert!(s.update(Action::ClipPoint(id, Some(83))).is_empty());
+        assert_eq!(s.active_tab().unwrap().clip_start, Some(83));
+        assert!(s.update(Action::ClipPoint(id, Some(60))).is_empty(), "the end must come after the start");
+        assert_eq!(s.active_tab().unwrap().clip_start, None, "and marking starts over");
+        s.update(Action::ClipPoint(id, Some(83)));
+        match s.update(Action::ClipPoint(id, Some(125))).as_slice() {
+            [Effect::Download { video, clip: Some((83, 125)), .. }] => assert!(video.title.contains("✂"), "{}", video.title),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(s.downloads.len(), 1);
+        assert_eq!(s.update(Action::CopyLink), [Effect::CopyLink(id)]);
+    }
+
+    #[test]
+    fn the_right_click_menus_offer_the_new_features() {
+        let mut s = with_videos(&["a"]);
+        s.video_window = true;
+        let actions = |s: &State| s.context_items().into_iter().map(|i| i.action).collect::<Vec<_>>();
+        let in_list = actions(&s);
+        assert!(in_list.contains(&Action::ToggleQueue) && in_list.contains(&Action::CycleSort));
+        play(&mut s, 0);
+        let in_tab = actions(&s);
+        for wanted in [Action::ChaptersMenu, Action::TranscriptSearch, Action::ClipMark, Action::CopyLink, Action::ToggleQueue] {
+            assert!(in_tab.contains(&wanted), "{wanted:?}");
+        }
+    }
+
+    #[test]
     fn play_opens_a_tab_and_switches_to_it() {
         let mut s = with_videos(&["a", "b"]);
         let id = play(&mut s, 1);
@@ -6175,7 +6279,7 @@ mod tests {
     #[test]
     fn download_selected_video() {
         let mut s = with_videos(&["a"]);
-        assert_eq!(s.update(Action::Download), vec![Effect::Download { id: 0, video: video("a") }]);
+        assert_eq!(s.update(Action::Download), vec![Effect::Download { id: 0, video: video("a"), clip: None }]);
         s.focus = Focus::Menu;
         assert!(s.update(Action::Download).is_empty());
     }

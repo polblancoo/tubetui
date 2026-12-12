@@ -428,9 +428,44 @@ pub fn codec_name(codec: &str, lang: Lang) -> &str {
     }
 }
 
+/// What `/` starts searching for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchStart {
+    /// Videos, channels and playlists at once.
+    #[default]
+    All,
+    Videos,
+    Channels,
+    Playlists,
+}
+
+impl SearchStart {
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Videos,
+            Self::Videos => Self::Channels,
+            Self::Channels => Self::Playlists,
+            Self::Playlists => Self::All,
+        }
+    }
+
+    /// Value as written in `config.toml`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Videos => "videos",
+            Self::Channels => "channels",
+            Self::Playlists => "playlists",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SearchConfig {
+    /// What `/` searches for first (`Tab` still changes it while typing).
+    pub start: SearchStart,
     /// Videos fetched per list.
     pub results: u32,
     /// What "Descubrir" looks for, e.g. `["rust", "nba", "jazz"]`.
@@ -499,7 +534,7 @@ impl Default for UiConfig {
 
 impl Default for SearchConfig {
     fn default() -> Self {
-        Self { results: 60, topics: Vec::new(), invidious: String::new() }
+        Self { start: SearchStart::All, results: 60, topics: Vec::new(), invidious: String::new() }
     }
 }
 

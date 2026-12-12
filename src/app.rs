@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use crate::config::{
-    Config, EffectsConfig, LANGUAGES, Language, NetworkConfig, PlayerMode, codec_name, language_name, next_codec,
+    Config, EffectsConfig, LANGUAGES, Language, NetworkConfig, PlayerMode, SearchStart, codec_name, language_name, next_codec,
     next_quality,
 };
 use crate::doctor::{Check, Manager};
@@ -252,10 +252,12 @@ pub enum Setting {
     AutoUpdate,
     Rollback,
     EditFile,
+    PreferCodec,
+    SearchStart,
 }
 
 impl Setting {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 48] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -302,6 +304,8 @@ impl Setting {
         Self::Rollback,
         Self::EditFile,
         Self::KeepHistory,
+        Self::PreferCodec,
+        Self::SearchStart,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -352,6 +356,8 @@ impl Setting {
             Self::HideComments => ("Ocultar los comentarios en el video", "Hide comments on a video"),
             Self::NotifyNew => ("Avisar de videos nuevos de mis canales", "Tell me about new videos from my channels"),
             Self::FavoritesFirst => ("Primero mis canales más vistos", "My most watched channels first"),
+            Self::PreferCodec => ("Códec preferido", "Preferred codec"),
+            Self::SearchStart => ("Qué busca la tecla /", "What the / key searches"),
             Self::KeepHistory => ("Guardar mi historial en este equipo", "Keep my history on this computer"),
             Self::CheckUpdates => ("Buscar versiones nuevas (una vez por día)", "Look for new versions (once a day)"),
             Self::UpdateNow => ("Actualizar ahora", "Update now"),
@@ -396,9 +402,9 @@ impl SettingsGroup {
             Self::Account => &[Browser, ImportCookies, Refresh, Logout, SyncYoutubeHistory, KeepHistory],
             Self::Playback => &[
                 Language, SubLang, Quality, VideoMode, FastPlayback, OneVideo, RestoreTabs, Autoplay, BackgroundAudio,
-                SponsorBlock, Voice,
+                SponsorBlock, Voice, PreferCodec,
             ],
-            Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious],
+            Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious, SearchStart],
             Self::Look => &[AppLang, Theme, Icons, Border, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
             Self::Files => &[VideoDirs, MusicDirs, DownloadDir, Proxy],
             Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
@@ -1839,6 +1845,14 @@ impl State {
                 let (es, en) = on_off(self.config.ui.favorites_first);
                 self.tr(es, en).into()
             }
+            Setting::PreferCodec => codec_name(&player.prefer_codec, lang).into(),
+            Setting::SearchStart => match self.config.search.start {
+                SearchStart::All => self.tr("todo", "everything"),
+                SearchStart::Videos => self.tr("videos", "videos"),
+                SearchStart::Channels => self.tr("canales", "channels"),
+                SearchStart::Playlists => self.tr("listas", "playlists"),
+            }
+            .into(),
             Setting::KeepHistory => {
                 let (es, en) = on_off(self.config.ui.keep_history);
                 self.tr(es, en).into()
@@ -2825,6 +2839,15 @@ impl State {
                 self.open_language_menu();
                 Vec::new()
             }
+            Setting::PreferCodec => {
+                player.prefer_codec = next_codec(&player.prefer_codec).into();
+                self.status = self.tr("Se aplica a los próximos videos", "Applies to the next videos").into();
+                save("player", "prefer_codec", SettingValue::Text(self.config.player.prefer_codec.clone()))
+            }
+            Setting::SearchStart => {
+                self.config.search.start = self.config.search.start.next();
+                save("search", "start", SettingValue::Text(self.config.search.start.as_str().into()))
+            }
             Setting::Quality => {
                 player.max_height = next_quality(player.max_height);
                 save("player", "max_height", SettingValue::Number(player.max_height.into()))
@@ -3075,8 +3098,13 @@ impl State {
             self.active == 0 && matches!(self.stack.last(), Some(Listing { kind: ListKind::Channel(_), .. }));
         if in_channel || !self.config.search.invidious.is_empty() {
             self.search_videos();
-        } else {
-            self.start_prompt(Prompt::Everything, String::new());
+            return;
+        }
+        match self.config.search.start {
+            SearchStart::All => self.start_prompt(Prompt::Everything, String::new()),
+            SearchStart::Videos => self.search_videos(),
+            SearchStart::Channels => self.start_prompt(Prompt::Channels, String::new()),
+            SearchStart::Playlists => self.start_prompt(Prompt::Playlists, String::new()),
         }
     }
 
@@ -5428,6 +5456,34 @@ mod tests {
         assert_eq!(s.sub_tab(), Some(Section::MisListas), "round to the last one");
         assert_eq!(s.entry(Hub::Library), Section::MisListas);
         assert_eq!(s.entry(Hub::Local), Section::MisVideos);
+    }
+
+    #[test]
+    fn slash_starts_on_the_kind_of_search_i_chose() {
+        let mut s = state();
+        for (start, prompt) in [
+            (SearchStart::All, Prompt::Everything),
+            (SearchStart::Channels, Prompt::Channels),
+            (SearchStart::Playlists, Prompt::Playlists),
+        ] {
+            s.config.search.start = start;
+            s.prompt = None;
+            s.update(Action::FocusSearch);
+            assert_eq!(s.prompt, Some(prompt));
+        }
+        s.config.search.start = SearchStart::Videos;
+        s.prompt = None;
+        s.update(Action::FocusSearch);
+        assert!(matches!(s.prompt, Some(Prompt::Videos { .. })));
+        s.config.search.start = SearchStart::Playlists;
+        assert_eq!(
+            change(&mut s, Setting::SearchStart),
+            [saved("search", "start", SettingValue::Text("all".into()))]
+        );
+        assert_eq!(
+            change(&mut s, Setting::PreferCodec)[0],
+            saved("player", "prefer_codec", SettingValue::Text("vp".into()))
+        );
     }
 
     #[test]

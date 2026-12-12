@@ -194,14 +194,24 @@ pub fn resume_point(position: f64, duration: Option<f64>) -> Option<u32> {
     }
 }
 
-/// Spanish `"09/10/26"` and `"hoy" | "ayer" | "5d" | "3m" | "2a"`;
-/// English `"10/09/26"` and `"today" | "1d" | "5d" | "3mo" | "2y"`.
+/// Spanish `"09/10/26"` and `"5min" | "3h" | "ayer" | "5d" | "3m" | "2a"`;
+/// English `"10/09/26"` and `"5m" | "3h" | "1d" | "5d" | "3mo" | "2y"`.
+/// Under a day it counts minutes and hours; a date that is exactly midnight
+/// carries no time of day (a day-only date), so it says `hoy` / `today`.
 pub fn date_labels(timestamp: i64, now: i64, lang: Lang) -> (String, String) {
     let (y, m, d) = civil_from_days(timestamp.div_euclid(DAY));
     let y = y.rem_euclid(100);
     let days = (now - timestamp).max(0) / DAY;
     let age = match days {
-        0 => lang.pick("hoy", "today").into(),
+        0 if timestamp.rem_euclid(DAY) == 0 => lang.pick("hoy", "today").into(),
+        0 => {
+            let minutes = (now - timestamp).max(0) / 60;
+            if minutes < 60 {
+                format!("{minutes}{}", lang.pick("min", "m"))
+            } else {
+                format!("{}h", minutes / 60)
+            }
+        }
         1 => lang.pick("ayer", "1d").into(),
         2..30 => format!("{days}d"),
         30..365 => format!("{}{}", days / 30, lang.pick("m", "mo")),
@@ -437,6 +447,15 @@ mod tests {
         assert_eq!(es(951_782_400, 0).0, "29/02/00"); // leap day
         let en = |ts, now| date_labels(ts, now, Lang::En);
         assert_eq!(en(951_782_400, 951_782_400), ("02/29/00".into(), "today".into()));
+        // A time of day under 24 hours counts minutes and hours.
+        let noon = ts + 12 * 3600;
+        assert_eq!(en(noon, noon).1, "0m");
+        assert_eq!(en(noon, noon + 59).1, "0m");
+        assert_eq!(en(noon, noon + 5 * 60).1, "5m");
+        assert_eq!(en(noon, noon + 3 * 3600 + 120).1, "3h");
+        assert_eq!(es(noon, noon + 5 * 60).1, "5min");
+        assert_eq!(es(noon, noon + 23 * 3600 + 3599).1, "23h");
+        assert_eq!(es(noon, noon + DAY).1, "ayer");
         assert_eq!(en(ts, ts + 95 * DAY).1, "3mo");
         assert_eq!(en(ts, ts + 800 * DAY).1, "2y");
     }

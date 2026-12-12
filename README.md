@@ -307,10 +307,13 @@ optional; everything can also be changed from the app (⚙ Settings).
 browser = "brave+GNOMEKEYRING:Default"  # yt-dlp --cookies-from-browser syntax
 cookies_file = ""                       # imported cookies.txt, wins over browser
 
+[search]
+start = "all"            # what `/` searches first: all | videos | channels | playlists
+
 [player]
 mode = "window"          # window (default) | auto | embedded | overlay
 max_height = 720
-prefer_codec = "avc1"    # H.264 decodes in hardware almost everywhere
+prefer_codec = "avc1"    # avc1 (H.264, hardware almost everywhere) | vp (VP9) | av01 (AV1) | "" any; also in Settings, `b` while playing
 language = "subtitles"   # subtitles | original | dubbed
 sub_lang = "es"          # subtitles and dubbing language
 background_audio = true  # keep listening while browsing

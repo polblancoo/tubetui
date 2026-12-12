@@ -500,6 +500,22 @@ redraw and action is logged with its timing.
 If tubetui is useful to you, the **About** page lists donation
 addresses. They live in [`donate.toml`](donate.toml).
 
+Other ways to help, all free: **[star the repository](https://github.com/polblancoo/tubetui)**,
+tell a friend, [open an issue](https://github.com/polblancoo/tubetui/issues)
+with a bug or an idea, or send a pull request.
+
+### Versions
+
+The same list is on the **About** page. Full notes for each one are on the
+[releases page](https://github.com/polblancoo/tubetui/releases).
+
+| Version | What it brought |
+|---|---|
+| 0.13 | queue (`q`), sort (`o`), chapters (`C`), word search in subtitles (`F`), clips (`X`), groups of channels (`u`/`U`), AI summary (`S`) saved as Markdown, `--new`, more themes |
+| 0.12 | history search, pictures for channels and playlists, resizable columns, hide Up next / comments |
+| 0.11 | thumbnails in any terminal, YouTube's Watch later |
+| 0.10 | general search, channel pages, local subscriptions, fast playback, in-app updates |
+
 ## Disclaimer
 
 tubetui talks to YouTube's unofficial internal API and uses your browser

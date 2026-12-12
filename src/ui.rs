@@ -2057,6 +2057,24 @@ fn draw_help(frame: &mut Frame, lang: Lang) {
             draw_help_section(frame, title, rows, *cell);
         }
     }
+    // Under the panel, when the screen has room: the latest improvements and where to help.
+    let below = Rect { x: area.x, y: area.bottom(), width: area.width, height: 1 };
+    if below.bottom() <= frame.area().bottom() {
+        let line = Line::from(vec![
+            Span::styled(" ★ 0.13 ", Style::new().fg(green()).bold()),
+            Span::styled(
+                lang.pick(
+                    "cola · orden · capítulos · clips · grupos · resumen IA",
+                    "queue · sort · chapters · clips · groups · AI summary",
+                ),
+                fg(),
+            ),
+            Span::styled("   ⭐ ", Style::new().fg(yellow()).bold()),
+            Span::styled(env!("CARGO_PKG_REPOSITORY"), cyan()),
+            Span::styled(lang.pick("  · más en Acerca de", "  · more in About"), muted()),
+        ]);
+        frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), below);
+    }
 }
 
 /// One section of the help in its own box: keys aligned, then what they do.
@@ -2395,6 +2413,30 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
             ]));
         }
     }
+    // Under the donation addresses: what changed, newest first, and how to help.
+    lines.push(Line::from(""));
+    lines.push(Line::from(lang.pick("── Novedades ──", "── What's new ──")).fg(yellow()).bold());
+    let versions = [
+        ("0.13", lang.pick("cola, orden, capítulos, clips, grupos, resumen con IA", "queue, sort, chapters, clips, groups, AI summary")),
+        ("0.12", lang.pick("buscar en el historial, fotos de canales, columnas ajustables", "history search, channel pictures, resizable columns")),
+        ("0.11", lang.pick("miniaturas en cualquier terminal, Ver más tarde de YouTube", "thumbnails anywhere, YouTube's Watch later")),
+        ("0.10", lang.pick("búsqueda general, páginas de canal, actualizar desde la app", "general search, channel pages, in-app updates")),
+    ];
+    for (n, (version, what)) in versions.into_iter().enumerate() {
+        let (tag, text) = if n == 0 { (Style::new().fg(green()).bold(), Style::new().fg(green())) } else { (Style::new().fg(magenta()), Style::new().fg(fg())) };
+        lines.push(Line::from(vec![Span::styled(format!("{version:>12}  "), tag), Span::styled(what, text)]));
+    }
+    lines.push(Line::from(vec![label(lang.pick("Versiones", "Releases")), Span::styled(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases"), cyan())]));
+    lines.push(Line::from(""));
+    lines.push(
+        Line::from(lang.pick(
+            "⭐ ¿Querés ayudar? Dale una estrella, contá tu idea o reportá un error:",
+            "⭐ Want to help? Star it, share an idea or report a bug:",
+        ))
+        .fg(yellow())
+        .bold(),
+    );
+    lines.push(Line::from(Span::styled(env!("CARGO_PKG_REPOSITORY"), cyan())));
     let title = format!(" {} {} ", icons.section(Section::AcercaDe), Section::AcercaDe.label(lang));
     // Wrapped: the update command can be longer than the panel.
     let about = Paragraph::new(lines).alignment(Alignment::Center).wrap(ratatui::widgets::Wrap { trim: false });

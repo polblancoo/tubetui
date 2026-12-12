@@ -1790,7 +1790,10 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
         key("s", "suscribirse", "subscribe")
     };
     let mut hints = if let Some(Confirm::Summary { .. }) = &state.confirm {
-        vec![key(lang.pick("cualquier tecla", "any key"), "cerrar el resumen", "close the summary")]
+        vec![
+            key(lang.pick("s", "y"), "guardar como .md", "save as .md"),
+            key(lang.pick("otra tecla", "other key"), "cerrar", "close"),
+        ]
     } else if let Some(confirm) = &state.confirm {
         let yes = match confirm {
             Confirm::Summary { .. } => unreachable!("handled above"),
@@ -2083,7 +2086,7 @@ fn draw_summary(frame: &mut Frame, title: &str, text: &str, lang: Lang) {
     let mut lines: Vec<Line> = text.lines().map(|l| Line::from(l.to_owned())).collect();
     let wrapped: usize = text.lines().map(|l| l.chars().count().max(1).div_ceil(inner)).sum();
     lines.push(Line::from(""));
-    lines.push(Line::from(lang.pick("cualquier tecla cierra", "any key closes")).fg(muted()));
+    lines.push(Line::from(lang.pick("s guarda como .md · otra tecla cierra", "y saves as .md · other key closes")).fg(muted()));
     let height = (wrapped as u16 + 4).min(screen.height);
     let area = centered(screen, width, height);
     let block = panel(format!(" ✨ {} ", truncate(title, usize::from(width).saturating_sub(10))), magenta());

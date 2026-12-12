@@ -430,7 +430,9 @@ shows one group at a time and then everything again. Groups are kept in
 ## AI summary of a video
 
 `S` in a video tab writes a short summary with timestamps from the video's
-subtitles. It is **off** until you choose a model in `config.toml`:
+subtitles. With the summary open, `s` saves it as `<video title>.md` in your
+download folder (a heading, the minutes in bold; it never overwrites a file).
+It is **off** until you choose a model in `config.toml`:
 
 ```toml
 [ai]

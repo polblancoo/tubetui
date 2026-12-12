@@ -1081,6 +1081,11 @@ pub enum Effect {
         token: String,
     },
     /// Ask the language model for a summary of a tab's video.
+    /// Write an AI summary to `<video title>.md` in the download folder.
+    SaveSummary {
+        title: String,
+        text: String,
+    },
     Summarize {
         tab: TabId,
         title: String,
@@ -2072,7 +2077,10 @@ impl State {
                     return vec![Effect::Trash(paths)];
                 }
                 Some(Confirm::Quit(_)) => self.quit = true,
-                Some(Confirm::Summary { .. }) => {}
+                Some(Confirm::Summary { title, text }) => {
+                    self.status = self.tr("Guardando el resumen…", "Saving the summary…").into();
+                    return vec![Effect::SaveSummary { title, text }];
+                }
                 Some(Confirm::RemoveFromPlaylist { playlist, video, title }) => {
                     self.status = format!("🗑 {} {title}…", self.tr("Quitando de la lista:", "Removing from the list:"));
                     return vec![Effect::EditPlaylist { playlist, video, title, add: false }];

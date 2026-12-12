@@ -1049,6 +1049,16 @@ impl Runtime {
                     dbg(|| format!("watched.txt: {e}"));
                 }
             }
+            Effect::SaveSummary { title, text } => {
+                let dir = self.download_dir();
+                let lang = self.state.lang();
+                self.background(move || {
+                    Action::Status(match tubetui::ai::save_markdown(&dir, &title, &text) {
+                        Ok(path) => format!("✨ {} {}", lang.pick("Resumen guardado en", "Summary saved to"), path.display()),
+                        Err(e) => format!("✨ {}: {e}", lang.pick("No se pudo guardar", "Could not save")),
+                    })
+                });
+            }
             Effect::Trash(paths) => {
                 self.background(move || {
                     Action::Trashed(trash::delete_all(&paths).map(|()| paths).map_err(|e| e.to_string()))

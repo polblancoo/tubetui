@@ -12,7 +12,7 @@ use ratatui::widgets::{
 };
 
 use crate::app::SettingsGroup;
-use crate::app::{PREVIEW_WIDTHS, 
+use crate::app::{PREVIEW_WIDTHS, VideoSort,
     Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
 use crate::config::{IconSet, Language, donations};
@@ -1183,6 +1183,9 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
     };
     if !listing.filter.is_empty() {
         count.push_str(&format!(" · /{}", listing.filter));
+    }
+    if listing.sort != VideoSort::Original {
+        count.push_str(&format!(" · ↕ {}", listing.sort.label(state.lang())));
     }
     let title = match &state.loading {
         Some(loading) => format!(" {} ", loading_text(loading, view.loading.unwrap_or_default(), state.lang())),

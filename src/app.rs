@@ -513,6 +513,55 @@ impl FileSort {
     }
 }
 
+/// How a list of videos is ordered; `Original` is what YouTube answered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VideoSort {
+    #[default]
+    Original,
+    /// Live streams first, then the newest.
+    Newest,
+    Oldest,
+    Longest,
+    Views,
+    Title,
+}
+
+impl VideoSort {
+    fn next(self) -> Self {
+        match self {
+            Self::Original => Self::Newest,
+            Self::Newest => Self::Oldest,
+            Self::Oldest => Self::Longest,
+            Self::Longest => Self::Views,
+            Self::Views => Self::Title,
+            Self::Title => Self::Original,
+        }
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Original => lang.pick("original", "original"),
+            Self::Newest => lang.pick("en vivo y nuevos", "live and newest"),
+            Self::Oldest => lang.pick("más viejos", "oldest"),
+            Self::Longest => lang.pick("más largos", "longest"),
+            Self::Views => lang.pick("más vistos", "most viewed"),
+            Self::Title => lang.pick("título", "title"),
+        }
+    }
+
+    /// Stable, so ties keep the order they had. `rank` is the original order.
+    fn apply(self, videos: &mut [Video], rank: &[String]) {
+        match self {
+            Self::Original => videos.sort_by_key(|v| rank.iter().position(|id| *id == v.id).unwrap_or(usize::MAX)),
+            Self::Newest => videos.sort_by_key(|v| std::cmp::Reverse(v.recency())),
+            Self::Oldest => videos.sort_by_key(|v| v.published.unwrap_or(i64::MAX)),
+            Self::Longest => videos.sort_by_key(|v| std::cmp::Reverse(v.duration.unwrap_or(0))),
+            Self::Views => videos.sort_by_key(|v| std::cmp::Reverse(v.views.unwrap_or(0))),
+            Self::Title => videos.sort_by_cached_key(|v| v.title.to_lowercase()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
     pub title: String,
@@ -533,11 +582,16 @@ pub struct Listing {
     pub filter: String,
     /// Which page of a channel it is.
     pub channel_tab: ChannelTab,
+    /// How its videos are ordered (`o`), and the ids in the order YouTube gave them.
+    pub sort: VideoSort,
+    rank: Vec<String>,
 }
 
 impl Listing {
     pub fn new(title: String, items: Items, kind: ListKind) -> Self {
         Self {
+            sort: VideoSort::Original,
+            rank: Vec::new(),
             channel_tab: ChannelTab::default(),
             title,
             items,
@@ -550,6 +604,43 @@ impl Listing {
             source: None,
             filter: String::new(),
         }
+    }
+
+    /// Whether `o` can order it: a list of videos that is not the history.
+    fn sortable(&self) -> bool {
+        matches!(self.items, Items::Videos(_)) && self.kind != ListKind::History
+    }
+
+    /// Orders the videos by `self.sort`, keeping the one selected selected.
+    fn resort(&mut self) {
+        if self.sort == VideoSort::Original && self.rank.is_empty() {
+            return;
+        }
+        let current = match &self.items {
+            Items::Videos(videos) => videos.get(self.selected).map(|v| v.id.clone()),
+            _ => None,
+        };
+        let (sort, rank) = (self.sort, &self.rank);
+        if let Items::Videos(videos) = &mut self.items {
+            sort.apply(videos, rank);
+        }
+        if let Some(all) = &mut self.all {
+            sort.apply(all, rank);
+        }
+        if let (Some(id), Items::Videos(videos)) = (current, &self.items) {
+            self.selected = videos.iter().position(|v| v.id == id).unwrap_or(0);
+        }
+    }
+
+    /// The next order of the cycle.
+    fn cycle_sort(&mut self) {
+        if self.rank.is_empty()
+            && let Items::Videos(videos) = &self.items
+        {
+            self.rank = self.all.as_ref().unwrap_or(videos).iter().map(|v| v.id.clone()).collect();
+        }
+        self.sort = self.sort.next();
+        self.resort();
     }
 
     /// Shows only what matches `query` (any case) of a files or downloads list; an empty one shows all.
@@ -1924,7 +2015,13 @@ impl State {
             }
             Action::ToggleHomeAll => {}
             Action::CycleSort => {
-                if let Some(Listing { items: Items::Files(files, _), selected, .. }) = self.stack.last_mut()
+                if self.active == 0
+                    && let Some(listing) = self.stack.last_mut().filter(|l| l.sortable())
+                {
+                    listing.cycle_sort();
+                    let sort = listing.sort;
+                    self.status = format!("{}: {}", self.tr("Orden", "Sorted by"), sort.label(self.lang()));
+                } else if let Some(Listing { items: Items::Files(files, _), selected, .. }) = self.stack.last_mut()
                     && self.active == 0
                 {
                     let current = files.get(*selected).map(|f| f.path.clone());
@@ -2992,6 +3089,7 @@ impl State {
                     let unwanted = |v: &Video| seen.contains(&v.id) || (hide_shorts && v.short);
                     videos.extend(page.videos.into_iter().filter(|v| !unwanted(v)));
                 }
+                listing.resort();
                 listing.next = page.next;
                 self.status = format!("{} · {}", listing.title, listing.items.len());
             }
@@ -5455,6 +5553,39 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(s.active, 0, "the list of the channel is shown");
+    }
+
+    #[test]
+    fn o_orders_a_list_of_videos_and_goes_back_to_youtubes_order() {
+        let mut s = with_videos(&["a", "b", "c"]);
+        let with = |id: &str, duration, published, views| Video {
+            duration: Some(duration),
+            published: Some(published),
+            views: Some(views),
+            ..video(id)
+        };
+        s.stack[0].items = Items::Videos(vec![with("a", 60, 20, 5), with("b", 600, 30, 1), with("c", 300, 10, 9)]);
+        let ids = |s: &State| match &s.stack[0].items {
+            Items::Videos(v) => v.iter().map(|v| v.id.clone()).collect::<Vec<_>>().join(""),
+            _ => String::new(),
+        };
+        s.stack[0].selected = 2; // c
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            s.update(Action::CycleSort);
+            seen.push(ids(&s));
+        }
+        // newest, oldest, longest, most viewed, title
+        assert_eq!(seen, ["bac", "cab", "bca", "cab", "abc"]);
+        assert_eq!(s.stack[0].items.len(), 3);
+        s.update(Action::CycleSort);
+        assert_eq!(ids(&s), "abc", "back to the order YouTube gave");
+        assert_eq!(s.stack[0].sort, VideoSort::Original);
+        let selected = match &s.stack[0].items {
+            Items::Videos(v) => v[s.stack[0].selected].id.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(selected, "c", "the video under the cursor stays under it");
     }
 
     #[test]

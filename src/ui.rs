@@ -83,7 +83,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 19],
+    pub sections: [&'static str; 20],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -115,7 +115,7 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝",
@@ -143,6 +143,7 @@ const NERD: Icons = Icons {
         "\u{f14e}",
         "\u{f05c6}",
         "\u{f017}",
+        "\u{f03a}",
         "\u{f1da}",
         "\u{f0cb}",
         "\u{f005}",
@@ -181,7 +182,7 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎",
@@ -828,6 +829,7 @@ fn badge(state: &State, section: Section) -> String {
     let lang = state.lang();
     match section {
         Section::VerDespues if !state.later.is_empty() => format!(" ({})", state.later.len()),
+        Section::Cola if !state.queue.is_empty() => format!(" ({})", state.queue.len()),
         Section::Suscripciones if !state.fresh.is_empty() => {
             format!(" ({} {})", state.fresh.len(), lang.pick("nuevos", "new"))
         }

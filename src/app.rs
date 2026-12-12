@@ -51,6 +51,8 @@ pub enum Section {
     Descubrir,
     Suscripciones,
     VerDespues,
+    /// Videos lined up to play one after another.
+    Cola,
     /// What I opened in tubetui, newest first; resumes where I left.
     Historial,
     /// My YouTube playlists.
@@ -91,12 +93,13 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
         Self::Suscripciones,
         Self::VerDespues,
+        Self::Cola,
         Self::Historial,
         Self::MisListas,
         Self::Canales,
@@ -138,6 +141,7 @@ impl Section {
             Self::Descubrir => ("Descubrir", "Discover"),
             Self::Suscripciones => ("Suscripciones", "Subscriptions"),
             Self::VerDespues => ("Ver después", "Watch later"),
+            Self::Cola => ("Cola", "Queue"),
             Self::Historial => ("Historial", "History"),
             Self::MisListas => ("Mis listas", "My playlists"),
             Self::Canales => ("Mis canales", "My channels"),
@@ -180,7 +184,7 @@ impl Hub {
             Self::Home => &[Inicio, ParaVos, Descubrir],
             Self::Channels => &[Suscripciones, Canales, DescubrirCanales],
             Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
-            Self::Library => &[VerDespues, Historial, MisListas],
+            Self::Library => &[VerDespues, Cola, Historial, MisListas],
             Self::Local => &[MisVideos, MiMusica, Descargas],
             Self::Settings => &[Configuracion, AcercaDe],
         }
@@ -464,6 +468,8 @@ pub enum ListKind {
     Plain,
     /// "Ver después", kept in sync with `State::later`.
     Later,
+    /// "Cola", kept in sync with `State::queue`.
+    Queue,
     /// "Historial", kept in sync with `State::history`.
     History,
     /// "Descargas", kept in sync with `State::downloads`.
@@ -829,6 +835,8 @@ pub enum Action {
     /// `config.toml` was edited outside the app.
     ConfigReloaded(Result<Config, String>),
     ToggleLater,
+    /// Adds the video to the queue, or takes it out.
+    ToggleQueue,
     /// Save the video to YouTube's own Watch later.
     YoutubeLater,
     PlaylistEdited { playlist: String, video: String, title: String, added: bool, result: Result<(), String> },
@@ -1316,6 +1324,8 @@ pub struct State {
     pub loading: Option<String>,
     /// "Ver después", newest first.
     pub later: Vec<Video>,
+    /// What plays next, in order; it lasts until tubetui is closed.
+    pub queue: Vec<Video>,
     /// "Historial", newest first.
     pub history: Vec<HistoryEntry>,
     /// What I watched elsewhere (YouTube's history), newest first: shown in
@@ -1400,6 +1410,7 @@ impl State {
             stack: Vec::new(),
             loading: None,
             later,
+            queue: Vec::new(),
             history: Vec::new(),
             youtube_history: Vec::new(),
             downloads: Vec::new(),
@@ -1968,6 +1979,7 @@ impl State {
                 }
             }
             Action::ToggleLater => return self.toggle_later(),
+            Action::ToggleQueue => self.toggle_queue(),
             Action::YoutubeLater => return self.youtube_later(),
             Action::PlaylistEdited { playlist, video, title, added, result } => {
                 self.playlist_edited(playlist, video, title, added, result);
@@ -2144,7 +2156,7 @@ impl State {
                 return vec![Effect::OpenFast(id, playback, direct)];
             }
             Action::PlayerClosed(id, error, finished) => {
-                if error.is_none() && finished && self.config.player.autoplay {
+                if error.is_none() && finished && (self.config.player.autoplay || !self.queue.is_empty()) {
                     if let Some(effects) = self.autoplay(id) {
                         return effects;
                     }
@@ -2549,6 +2561,11 @@ impl State {
             Section::VerDespues => {
                 let items = Items::Videos(self.later.clone());
                 self.show(Listing::new(title, items, ListKind::Later));
+                Vec::new()
+            }
+            Section::Cola => {
+                let items = Items::Videos(self.queue.clone());
+                self.show(Listing::new(title, items, ListKind::Queue));
                 Vec::new()
             }
             Section::Historial => {
@@ -3614,6 +3631,30 @@ impl State {
         vec![Effect::SaveLater(self.later.clone())]
     }
 
+    fn toggle_queue(&mut self) {
+        let Some(video) = self.selected_video().cloned() else { return };
+        if let Some(i) = self.queue.iter().position(|v| v.id == video.id) {
+            self.queue.remove(i);
+            self.status = format!("🗑 {}: {}", self.tr("Quitado de la cola", "Removed from the queue"), video.title);
+        } else {
+            self.status = format!(
+                "➕ {} ({}): {}",
+                self.tr("En la cola", "Queued"),
+                self.queue.len() + 1,
+                video.title
+            );
+            self.queue.push(video);
+        }
+        self.sync_queue();
+    }
+
+    fn sync_queue(&mut self) {
+        for listing in self.stack.iter_mut().filter(|l| l.kind == ListKind::Queue) {
+            listing.items = Items::Videos(self.queue.clone());
+            listing.selected = listing.selected.min(self.queue.len().saturating_sub(1));
+        }
+    }
+
     fn toggle_subscription(&mut self) -> Vec<Effect> {
         let Some((channel_id, name, _)) = self.selected_channel() else {
             if self.selected_video().is_some() {
@@ -4152,14 +4193,20 @@ impl State {
         let current = self.tabs[index].playback.video.as_ref().map(|v| v.id.clone());
         let open: Vec<String> =
             self.tabs.iter().filter_map(|t| t.playback.video.as_ref().map(|v| v.id.clone())).collect();
-        let next = self.tabs[index]
-            .related_videos()
-            .iter()
-            .filter(|v| Some(&v.id) != current.as_ref())
-            .filter(|v| !open.contains(&v.id))
-            .find(|v| !self.watched.contains(&v.id))
-            .or_else(|| self.tabs[index].related_videos().first())
-            .cloned()?;
+        // What I lined up goes before what YouTube suggests.
+        let queued = self.queue.iter().find(|v| Some(&v.id) != current.as_ref() && !open.contains(&v.id)).cloned();
+        let next = match queued {
+            Some(video) => video,
+            None if !self.config.player.autoplay => return None,
+            None => self.tabs[index]
+                .related_videos()
+                .iter()
+                .filter(|v| Some(&v.id) != current.as_ref())
+                .filter(|v| !open.contains(&v.id))
+                .find(|v| !self.watched.contains(&v.id))
+                .or_else(|| self.tabs[index].related_videos().first())
+                .cloned()?,
+        };
         let start = self.resume_at(&next.id);
         let status = format!("▶ {}: {}", self.tr("A continuación", "Up next"), next.title);
         let history = self.remember(next.clone(), start);
@@ -4215,6 +4262,11 @@ impl State {
 
     /// Puts `video` first in the history.
     fn remember(&mut self, video: Video, position: Option<u32>) -> Vec<Effect> {
+        // Playing a queued video takes it off the queue.
+        if self.queue.iter().any(|v| v.id == video.id) {
+            self.queue.retain(|v| v.id != video.id);
+            self.sync_queue();
+        }
         self.history.retain(|e| e.video.id != video.id);
         self.history.insert(0, HistoryEntry { video, at: self.clock, position });
         self.history.truncate(HISTORY_MAX);
@@ -4932,9 +4984,12 @@ mod tests {
         s.update(Action::OpenSection(Section::VerDespues.index()));
         assert_eq!(s.sub_tab(), Some(Section::VerDespues));
         s.update(Action::SubTab(1));
+        assert_eq!(s.sub_tab(), Some(Section::Cola));
+        s.update(Action::SubTab(1));
         assert_eq!(s.sub_tab(), Some(Section::Historial));
-        s.update(Action::SubTab(-1));
-        s.update(Action::SubTab(-1));
+        for _ in 0..3 {
+            s.update(Action::SubTab(-1));
+        }
         assert_eq!(s.sub_tab(), Some(Section::MisListas), "round to the last one");
         assert_eq!(s.entry(Hub::Library), Section::MisListas);
         assert_eq!(s.entry(Hub::Local), Section::MisVideos);
@@ -5586,6 +5641,28 @@ mod tests {
             _ => String::new(),
         };
         assert_eq!(selected, "c", "the video under the cursor stays under it");
+    }
+
+    #[test]
+    fn the_queue_plays_before_what_youtube_suggests_even_without_autoplay() {
+        let mut s = with_videos(&["a", "b", "c"]);
+        s.video_window = true;
+        s.stack[0].selected = 1;
+        s.update(Action::ToggleQueue);
+        s.stack[0].selected = 2;
+        s.update(Action::ToggleQueue);
+        assert_eq!(s.queue.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+        let a = play(&mut s, 0);
+        s.update(Action::Watched(a, Ok(Watch { related: vec![video("r1")], ..Watch::default() })));
+        s.config.player.autoplay = false;
+        match s.update(Action::PlayerClosed(a, None, true)).as_slice() {
+            [Effect::Open(_, p), ..] => assert_eq!(p.video.as_ref().unwrap().id, "b"),
+            other => panic!("expected b, got {other:?}"),
+        }
+        assert_eq!(s.queue.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["c"], "b left the queue");
+        s.update(Action::OpenSection(Section::Cola.index()));
+        assert_eq!(s.listing().unwrap().kind, ListKind::Queue);
+        assert_eq!(s.listing().unwrap().items.len(), 1);
     }
 
     #[test]

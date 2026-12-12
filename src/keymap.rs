@@ -54,6 +54,7 @@ pub const PREFIX: &[(char, Action, Text)] = &[
 /// Keys that act on the selected video, in lists and in video tabs.
 pub const ON_VIDEO: &[(&str, Text)] = &[
     ("l / w", Text::new("Ver después: de tubetui · de YouTube", "Watch later: tubetui's · YouTube's")),
+    ("q", Text::new("a la cola: suena después del video actual", "add to the queue: plays after this video")),
     ("s", Text::new("suscribirse / desuscribirse (pide confirmar)", "subscribe / unsubscribe (asks first)")),
     ("g", Text::new("me gusta (otra vez: lo quita)", "like (again: take it back)")),
     ("G", Text::new("no me gusta (otra vez: lo quita)", "dislike (again: take it back)")),
@@ -271,6 +272,7 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
     }
     match key.code {
         KeyCode::Char('l') => return Some(Action::ToggleLater),
+        KeyCode::Char('q') => return Some(Action::ToggleQueue),
         KeyCode::Char('w') => return Some(Action::YoutubeLater),
         KeyCode::Char('s') => return Some(Action::ToggleSubscription),
         KeyCode::Char('g') => return Some(Action::Rate(Rating::Like)),
@@ -588,7 +590,7 @@ mod tests {
 
     #[test]
     fn plain_q_does_not_quit_but_ctrl_c_always_does() {
-        assert_eq!(map(char('q'), LISTS), None);
+        assert_eq!(map(char('q'), LISTS), Some(Action::ToggleQueue), "q lines a video up, it does not quit");
         for ctx in [LISTS, TYPING, TAB, PREFIXED, HELP, CONFIRM] {
             assert_eq!(map(ctrl('c'), ctx), Some(Action::Quit), "{ctx:?}");
         }

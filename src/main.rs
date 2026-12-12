@@ -1067,6 +1067,11 @@ impl Runtime {
                     Action::CommentsLoaded(tab, youtube::comments(&token, hl).map_err(|e| e.to_string()))
                 });
             }
+            Effect::Summarize { tab, title, transcript, ai, language } => {
+                self.background(move || {
+                    Action::SummaryReady(tab, tubetui::ai::summarize(&ai, &title, &transcript, language))
+                });
+            }
             Effect::Transcript { tab, video, langs } => {
                 self.background(move || {
                     let langs: Vec<&str> = langs.iter().map(String::as_str).collect();

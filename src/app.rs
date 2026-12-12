@@ -746,6 +746,11 @@ pub enum Confirm {
         id: String,
         title: String,
     },
+    /// A summary of a video, to read; any key closes it.
+    Summary {
+        title: String,
+        text: String,
+    },
     /// Take a video out of one of my playlists.
     RemoveFromPlaylist {
         playlist: String,
@@ -947,6 +952,9 @@ pub enum Action {
     ClipPoint(TabId, Option<u32>),
     /// Copy the link of the video at this moment.
     CopyLink,
+    /// A summary of the video from its subtitles, written by the model in `[ai]`.
+    Summarize,
+    SummaryReady(TabId, Result<String, String>),
     /// Search what is said in the video.
     TranscriptSearch,
     /// The subtitles of a tab's video, as lines with their second.
@@ -1060,6 +1068,14 @@ pub enum Effect {
     Comments {
         tab: TabId,
         token: String,
+    },
+    /// Ask the language model for a summary of a tab's video.
+    Summarize {
+        tab: TabId,
+        title: String,
+        transcript: String,
+        ai: crate::config::AiConfig,
+        language: &'static str,
     },
     /// Fetch what is said in a tab's video, from its subtitles.
     Transcript {
@@ -1271,6 +1287,10 @@ pub struct Tab {
     /// What is said in it, once asked for (`F`), and whether it is being fetched.
     pub transcript: Option<Vec<(u32, String)>>,
     pub transcribing: bool,
+    /// A summary is wanted as soon as the subtitles arrive.
+    pub summarize_after: bool,
+    /// The model is writing one.
+    pub summarizing: bool,
     /// The second a clip starts at, once marked.
     pub clip_start: Option<u32>,
     /// vot-cli is working on one.
@@ -1297,6 +1317,8 @@ impl Tab {
             voice: None,
             transcript: None,
             transcribing: false,
+            summarize_after: false,
+            summarizing: false,
             clip_start: None,
             translating: false,
             voice_tried: false,
@@ -2032,6 +2054,7 @@ impl State {
                     return vec![Effect::Trash(paths)];
                 }
                 Some(Confirm::Quit(_)) => self.quit = true,
+                Some(Confirm::Summary { .. }) => {}
                 Some(Confirm::RemoveFromPlaylist { playlist, video, title }) => {
                     self.status = format!("🗑 {} {title}…", self.tr("Quitando de la lista:", "Removing from the list:"));
                     return vec![Effect::EditPlaylist { playlist, video, title, add: false }];
@@ -2268,10 +2291,29 @@ impl State {
             Action::CopyLink => return self.active_tab().map(|t| Effect::CopyLink(t.id)).into_iter().collect(),
             Action::ClipPoint(id, point) => return self.clip_point(id, point),
             Action::TranscriptSearch => return self.transcript_search(),
+            Action::Summarize => return self.summarize(),
+            Action::SummaryReady(id, result) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    tab.summarizing = false;
+                    match result {
+                        Ok(text) => {
+                            let title = tab.playback.video.as_ref().map(|v| v.title.clone()).unwrap_or_default();
+                            self.status.clear();
+                            self.confirm = Some(Confirm::Summary { title, text });
+                        }
+                        Err(error) => self.status = format!("✨ {}: {error}", self.tr("No se pudo resumir", "Could not summarize")),
+                    }
+                }
+            }
             Action::TranscriptLoaded(id, result) => {
                 let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Vec::new() };
                 tab.transcribing = false;
                 match result {
+                    Ok(lines) if tab.summarize_after => {
+                        tab.summarize_after = false;
+                        tab.transcript = Some(lines);
+                        return self.summarize();
+                    }
                     Ok(lines) => {
                         tab.transcript = Some(lines);
                         if self.active_tab().is_some_and(|t| t.id == id) {
@@ -2281,6 +2323,7 @@ impl State {
                         }
                     }
                     Err(_) => {
+                        tab.summarize_after = false;
                         self.status = self
                             .tr("Este video no tiene subtítulos para buscar", "This video has no subtitles to search")
                             .into();
@@ -3545,6 +3588,7 @@ impl State {
                 if tab.playback.video.is_some() {
                     items.push(item("Capítulos…", "Chapters…", "C", Action::ChaptersMenu));
                     items.push(item("Buscar lo que dice el video…", "Search what the video says…", "F", Action::TranscriptSearch));
+                items.push(item("Resumen con IA", "AI summary", "S", Action::Summarize));
                     items.push(if tab.clip_start.is_some() {
                         item("Recortar: marcar el final", "Clip: mark the end", "X", Action::ClipMark)
                     } else {
@@ -4732,6 +4776,50 @@ impl State {
 
     /// Every language to pick from, the current one marked; on a video, also
     /// whether to dub it, subtitle it or leave it alone.
+    /// `S`: a summary of the video from its subtitles, written by the model in `[ai]`.
+    fn summarize(&mut self) -> Vec<Effect> {
+        if self.config.ai.model.trim().is_empty() {
+            self.status = self
+                .tr(
+                    "Resumen con IA apagado: poné [ai] model = \"…\" en config.toml (ver el README)",
+                    "AI summary is off: set [ai] model = \"…\" in config.toml (see the README)",
+                )
+                .into();
+            return Vec::new();
+        }
+        let language = if self.lang() == Lang::Es { "Spanish" } else { "English" };
+        let ai = self.config.ai.clone();
+        let languages = [self.config.player.sub_lang.clone(), "en".to_owned()];
+        let Some(tab) = self.active_tab_mut() else { return Vec::new() };
+        let Some(video) = tab.playback.video.clone() else { return Vec::new() };
+        if tab.summarizing {
+            return Vec::new();
+        }
+        let Some(lines) = tab.transcript.clone() else {
+            if tab.transcribing {
+                tab.summarize_after = true;
+                return Vec::new();
+            }
+            tab.transcribing = true;
+            tab.summarize_after = true;
+            let id = tab.id;
+            let mut langs = languages.to_vec();
+            langs.dedup();
+            self.status = self.tr("✨ Leyendo los subtítulos…", "✨ Reading the subtitles…").into();
+            return vec![Effect::Transcript { tab: id, video: video.id, langs }];
+        };
+        tab.summarizing = true;
+        let id = tab.id;
+        self.status = self.tr("✨ Escribiendo el resumen…", "✨ Writing the summary…").into();
+        vec![Effect::Summarize {
+            tab: id,
+            title: video.title,
+            transcript: crate::ai::prepare(&lines),
+            ai,
+            language,
+        }]
+    }
+
     /// `F`: asks for what the video says the first time, then asks what to look for.
     fn transcript_search(&mut self) -> Vec<Effect> {
         let languages = [self.config.player.sub_lang.clone(), "en".to_owned()];
@@ -5902,6 +5990,32 @@ mod tests {
         for wanted in [Action::ChaptersMenu, Action::TranscriptSearch, Action::ClipMark, Action::CopyLink, Action::ToggleQueue] {
             assert!(in_tab.contains(&wanted), "{wanted:?}");
         }
+    }
+
+    #[test]
+    fn s_summarizes_with_the_model_from_the_config_and_shows_the_text() {
+        let mut s = with_videos(&["a"]);
+        s.video_window = true;
+        let id = play(&mut s, 0);
+        assert!(s.update(Action::Summarize).is_empty());
+        assert!(s.status.contains("[ai]"), "tells how to turn it on: {}", s.status);
+        s.config.ai.model = "llama3".into();
+        assert!(matches!(s.update(Action::Summarize).as_slice(), [Effect::Transcript { .. }]), "subtitles first");
+        let lines = vec![(5, "hello".to_owned()), (65, "world".to_owned())];
+        match s.update(Action::TranscriptLoaded(id, Ok(lines))).as_slice() {
+            [Effect::Summarize { transcript, ai, .. }] => {
+                assert_eq!(transcript, "[0:05] hello\n[1:05] world");
+                assert_eq!(ai.model, "llama3");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(s.prompt.is_none(), "the word search does not open by itself");
+        s.update(Action::SummaryReady(id, Ok("The gist.".into())));
+        assert!(matches!(&s.confirm, Some(Confirm::Summary { text, .. }) if text == "The gist."));
+        s.update(Action::Confirm(false));
+        assert!(s.confirm.is_none());
+        s.update(Action::SummaryReady(id, Err("model not found".into())));
+        assert!(s.status.contains("model not found"));
     }
 
     #[test]

@@ -23,9 +23,29 @@ pub struct Config {
     pub media: MediaConfig,
     pub effects: EffectsConfig,
     pub network: NetworkConfig,
+    pub ai: AiConfig,
     /// My own shortcuts: `action = "key"`, e.g. `close_tab = "x"` (see
     /// `keymap::NAMED`).
     pub keys: std::collections::BTreeMap<String, String>,
+}
+
+/// The language model that writes video summaries (`S`). Nothing is sent
+/// anywhere until `model` is set; then the subtitles of the video go to `url`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AiConfig {
+    /// A chat-completions address in the OpenAI format; the default is Ollama on this computer.
+    pub url: String,
+    /// The model's name, e.g. `llama3.1`. Empty keeps the summary off.
+    pub model: String,
+    /// Name of the environment variable that holds the API key, if the service wants one.
+    pub key_env: String,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self { url: "http://localhost:11434/v1/chat/completions".into(), model: String::new(), key_env: String::new() }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]

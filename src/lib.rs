@@ -5,6 +5,7 @@
 //! performs the effects (spawning mpv, running searches). Everything that
 //! touches processes or the terminal stays at the edges.
 
+pub mod ai;
 pub mod anim;
 pub mod app;
 pub mod config;

@@ -1781,8 +1781,11 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
     } else {
         key("s", "suscribirse", "subscribe")
     };
-    let mut hints = if let Some(confirm) = &state.confirm {
+    let mut hints = if let Some(Confirm::Summary { .. }) = &state.confirm {
+        vec![key(lang.pick("cualquier tecla", "any key"), "cerrar el resumen", "close the summary")]
+    } else if let Some(confirm) = &state.confirm {
         let yes = match confirm {
+            Confirm::Summary { .. } => unreachable!("handled above"),
             Confirm::Unsubscribe { .. } => key(lang.pick("s", "y"), "sí, desuscribirme", "yes, unsubscribe"),
             Confirm::Trash(_) => key(lang.pick("s", "y"), "sí, a la papelera", "yes, to the trash"),
             Confirm::Quit(_) => key(lang.pick("s", "y"), "sí, salir y cortarlas", "yes, quit and stop them"),
@@ -2064,9 +2067,29 @@ fn draw_help_section(frame: &mut Frame, title: &str, rows: &[(String, &'static s
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
+/// The summary of a video: wrapped text on a wide panel.
+fn draw_summary(frame: &mut Frame, title: &str, text: &str, lang: Lang) {
+    let screen = frame.area();
+    let width = screen.width.min(100);
+    let inner = usize::from(width.saturating_sub(4)).max(1);
+    let mut lines: Vec<Line> = text.lines().map(|l| Line::from(l.to_owned())).collect();
+    let wrapped: usize = text.lines().map(|l| l.chars().count().max(1).div_ceil(inner)).sum();
+    lines.push(Line::from(""));
+    lines.push(Line::from(lang.pick("cualquier tecla cierra", "any key closes")).fg(muted()));
+    let height = (wrapped as u16 + 4).min(screen.height);
+    let area = centered(screen, width, height);
+    let block = panel(format!(" ✨ {} ", truncate(title, usize::from(width).saturating_sub(10))), magenta());
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }).block(block), area);
+}
+
 fn draw_confirm(frame: &mut Frame, confirm: &Confirm, lang: Lang) {
+    if let Confirm::Summary { title, text } = confirm {
+        return draw_summary(frame, title, text, lang);
+    }
     let area = centered(frame.area(), 56, 5);
     let question = match confirm {
+        Confirm::Summary { .. } => unreachable!("drawn above"),
         Confirm::Unsubscribe { name, .. } => Line::from(vec![
             Span::raw(lang.pick("¿Desuscribirte de ", "Unsubscribe from ")),
             Span::styled(name.as_str(), Style::new().fg(magenta()).bold()),

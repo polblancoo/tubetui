@@ -420,6 +420,22 @@ it ran (channel, title and link, two lines each) and exits, so a cron job or a
 status bar can use it. The first run only learns what is there. It needs the
 login chosen in Settings.
 
+## AI summary of a video
+
+`S` in a video tab writes a short summary with timestamps from the video's
+subtitles. It is **off** until you choose a model in `config.toml`:
+
+```toml
+[ai]
+model = "llama3.1"                                  # empty keeps it off
+url = "http://localhost:11434/v1/chat/completions"  # Ollama on this computer (default)
+key_env = ""                                        # e.g. "OPENAI_API_KEY" for a hosted service
+```
+
+Anything that speaks the OpenAI chat format works (Ollama, llama.cpp, LM Studio,
+or a hosted service). With a hosted `url`, the subtitles of the video you ask
+about are sent to that service; with the default, nothing leaves your computer.
+
 ## Updates
 
 When there is a new release, tubetui says so. **Settings → Update now** installs

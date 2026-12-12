@@ -420,7 +420,7 @@ fn under_context_menu(state: &State, screen: Rect, cells: Rect) -> Option<Rect> 
 
 /// Where the right-click menu is drawn: at the pointer, inside the screen.
 pub fn context_area(menu: &ContextMenu, screen: Rect) -> Rect {
-    let widest = menu.items.iter().map(|i| Span::raw(i.label).width() + Span::raw(i.key).width()).max();
+    let widest = menu.items.iter().map(|i| Span::raw(i.label.as_ref()).width() + Span::raw(i.key).width()).max();
     let width = (widest.unwrap_or(0) as u16 + 7).min(screen.width);
     let height = (menu.items.len() as u16 + 2).min(screen.height);
     // One row below the pointer, so what was clicked stays in sight.
@@ -2205,7 +2205,7 @@ fn draw_context_menu(frame: &mut Frame, menu: &ContextMenu, lang: Lang) {
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let gap = width.saturating_sub(Span::raw(item.label).width() + Span::raw(item.key).width() + 2);
+            let gap = width.saturating_sub(Span::raw(item.label.as_ref()).width() + Span::raw(item.key).width() + 2);
             let line = Line::from(vec![
                 Span::raw(format!(" {}{}", item.label, " ".repeat(gap))),
                 Span::styled(format!("{} ", item.key), Style::new().fg(muted())),
@@ -2213,8 +2213,11 @@ fn draw_context_menu(frame: &mut Frame, menu: &ContextMenu, lang: Lang) {
             if i == menu.selected { line.style(Style::new().bg(highlight()).fg(blue()).bold()) } else { line }
         })
         .collect();
+    // A long menu (chapters, matches) scrolls to keep the selected line in sight.
+    let rows = usize::from(block.inner(area).height).max(1);
+    let offset = (menu.selected + 1).saturating_sub(rows) as u16;
     frame.render_widget(Clear, area);
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    frame.render_widget(Paragraph::new(lines).block(block).scroll((offset, 0)), area);
 }
 
 /// What the system has and lacks, with the command that installs it.

@@ -764,7 +764,7 @@ pub struct ContextMenu {
 /// One line of the right-click menu: what it says, its key, what it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
-    pub label: &'static str,
+    pub label: std::borrow::Cow<'static, str>,
     pub key: &'static str,
     pub action: Action,
 }
@@ -937,6 +937,8 @@ pub enum Action {
     /// Next subtitle / dubbing language (es → en → pt …) for this and later videos.
     /// `o`: the list of subtitle / dubbing languages (and, on a video, the modes).
     LanguageMenu,
+    /// The chapters the author listed in the description, to jump to one.
+    ChaptersMenu,
     /// `M`: what the right-click menu offers, from the keyboard.
     OptionsMenu,
     SetSubLang(&'static str),
@@ -2229,6 +2231,7 @@ impl State {
             Action::CycleLanguage => return self.set_language(self.config.player.language.next()),
             Action::SetLanguage(language) => return self.set_language(language),
             Action::LanguageMenu => self.open_language_menu(),
+            Action::ChaptersMenu => self.open_chapters_menu(),
             Action::ToggleRelated => return self.toggle_related(),
             Action::ToggleComments => return self.toggle_comments(),
             Action::ResizeMenu(delta) => {
@@ -3460,7 +3463,7 @@ impl State {
 
     /// What the right-click menu offers for the selection (or the tab's video).
     fn context_items(&self) -> Vec<MenuItem> {
-        let item = |es, en, key, action| MenuItem { label: self.tr(es, en), key, action };
+        let item = |es, en, key, action| MenuItem { label: self.tr(es, en).into(), key, action };
         let mut items = Vec::new();
         if let Some(tab) = self.active_tab() {
             if self.on_related() {
@@ -3581,7 +3584,7 @@ impl State {
 
     /// What can be done with the selected YouTube video.
     fn video_items(&self) -> Vec<MenuItem> {
-        let item = |es, en, key, action| MenuItem { label: self.tr(es, en), key, action };
+        let item = |es, en, key, action| MenuItem { label: self.tr(es, en).into(), key, action };
         let Some(video) = self.selected_video() else { return Vec::new() };
         let mut items = vec![
             if self.later.iter().any(|v| v.id == video.id) {
@@ -3611,7 +3614,7 @@ impl State {
         } else {
             ("Suscribirse", "Subscribe")
         };
-        Some(MenuItem { label: self.tr(es, en), key: "s", action: Action::ToggleSubscription })
+        Some(MenuItem { label: self.tr(es, en).into(), key: "s", action: Action::ToggleSubscription })
     }
 
     fn toggle_later(&mut self) -> Vec<Effect> {
@@ -4652,6 +4655,28 @@ impl State {
 
     /// Every language to pick from, the current one marked; on a video, also
     /// whether to dub it, subtitle it or leave it alone.
+    fn open_chapters_menu(&mut self) {
+        let chapters = self
+            .active_tab()
+            .and_then(|t| t.watch.as_ref()?.description.as_deref())
+            .map(crate::domain::chapters_in)
+            .unwrap_or_default();
+        if chapters.is_empty() {
+            self.status = self.tr("Este video no trae capítulos en la descripción", "This video lists no chapters in its description").into();
+            return;
+        }
+        let width = chapters.last().map_or(0, |(second, _)| clock(*second).len());
+        let items = chapters
+            .into_iter()
+            .map(|(second, title)| MenuItem {
+                label: format!("{:>width$}  {title}", clock(second)).into(),
+                key: "",
+                action: Action::SeekTo(second),
+            })
+            .collect();
+        self.context = Some(ContextMenu { at: MENU_AT, items, selected: 0 });
+    }
+
     fn open_language_menu(&mut self) {
         let lang = self.lang();
         let player = &self.config.player;
@@ -4664,7 +4689,7 @@ impl State {
                 (Language::Dubbed, "Audio doblado", "Dubbed audio"),
             ] {
                 let label = lang.pick(es, en);
-                items.push(MenuItem { label, key: mark(player.language == mode), action: Action::SetLanguage(mode) });
+                items.push(MenuItem { label: label.into(), key: mark(player.language == mode), action: Action::SetLanguage(mode) });
             }
         }
         let first_language = items.len();
@@ -4673,7 +4698,7 @@ impl State {
             if player.sub_lang == code {
                 selected = items.len() - first_language;
             }
-            items.push(MenuItem { label: name.get(lang), key: mark(player.sub_lang == code), action: Action::SetSubLang(code) });
+            items.push(MenuItem { label: name.get(lang).into(), key: mark(player.sub_lang == code), action: Action::SetSubLang(code) });
         }
         self.context = Some(ContextMenu { at: MENU_AT, items, selected: first_language + selected });
     }

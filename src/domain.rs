@@ -238,6 +238,29 @@ pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// The chapters an author lists in the description: lines that start with a
+/// time (`0:00 Intro`, `12:30 - Q&A`, `1:02:03 Outro`), at least two and in order.
+pub fn chapters_in(description: &str) -> Vec<(u32, String)> {
+    let mut found: Vec<(u32, String)> = Vec::new();
+    for line in description.lines() {
+        let line = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let time_end = line.find(|c: char| !(c.is_ascii_digit() || c == ':')).unwrap_or(line.len());
+        let (time, title) = line.split_at(time_end);
+        let parts: Vec<&str> = time.split(':').collect();
+        if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| p.is_empty() || p.len() > 2) {
+            continue;
+        }
+        let seconds = parts.iter().try_fold(0u32, |total, p| Some(total * 60 + p.parse::<u32>().ok()?));
+        let title = title.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '|' | ')' | ']'));
+        let Some(seconds) = seconds.filter(|_| !title.is_empty()) else { continue };
+        if found.last().is_some_and(|(last, _)| seconds <= *last) {
+            continue;
+        }
+        found.push((seconds, title.to_owned()));
+    }
+    if found.len() < 2 { Vec::new() } else { found }
+}
+
 /// `0:05`, `10:35`, `1:02:03`.
 pub fn clock(s: u32) -> String {
     if s >= 3600 {
@@ -388,6 +411,17 @@ mod tests {
             let (y, m, d) = civil_from_days(days);
             assert_eq!(days_from_civil(y, m, d), days);
         }
+    }
+
+    #[test]
+    fn chapters_are_read_from_the_description() {
+        let text = "Great video\n\n0:00 Intro\n▶ 2:15 - Setup\n(10:05) Deep dive\n1:02:03 | Outro\nwatch at 5:00 pm\nlink: https://x.y/1:30";
+        assert_eq!(
+            chapters_in(text),
+            [(0, "Intro".to_owned()), (135, "Setup".to_owned()), (605, "Deep dive".to_owned()), (3723, "Outro".to_owned())]
+        );
+        assert!(chapters_in("only one\n0:00 Intro").is_empty(), "one line is not a list");
+        assert!(chapters_in("3:00 a\n1:00 b").is_empty(), "out of order is not a list");
     }
 
     #[test]

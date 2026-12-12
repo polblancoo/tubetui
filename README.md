@@ -326,7 +326,7 @@ video_dirs = ["~/Videos"]
 music_dirs = ["~/Music", "/mnt/drive/music"]
 
 [ui]
-icons = "emoji"          # emoji | nerd | unicode
+icons = "emoji"          # emoji | nerd | unicode | off (no icons)
 lang = "en"              # en | es (unset: the system language)
 thumbnails = true        # thumbnail in the preview panel (kitty, iTerm2, Sixel)
 mouse = true             # clicks and wheel; hold Shift to select text

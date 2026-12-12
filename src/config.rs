@@ -290,6 +290,8 @@ pub enum IconSet {
     Nerd,
     /// Plain Unicode, works with any font.
     Unicode,
+    /// No decorative icons; only plain text marks.
+    Off,
 }
 
 impl IconSet {
@@ -297,7 +299,8 @@ impl IconSet {
         match self {
             Self::Emoji => Self::Nerd,
             Self::Nerd => Self::Unicode,
-            Self::Unicode => Self::Emoji,
+            Self::Unicode => Self::Off,
+            Self::Off => Self::Emoji,
         }
     }
 
@@ -307,6 +310,7 @@ impl IconSet {
             Self::Emoji => "emoji",
             Self::Nerd => "nerd",
             Self::Unicode => "unicode",
+            Self::Off => "off",
         }
     }
 }
@@ -690,7 +694,8 @@ mod tests {
         assert_eq!(PlayerMode::Window.next().as_str(), "overlay");
         assert_eq!(PlayerMode::Embedded.as_str(), "embedded");
         assert_eq!(IconSet::Emoji.next(), IconSet::Nerd);
-        assert_eq!(IconSet::Unicode.next(), IconSet::Emoji);
+        assert_eq!(IconSet::Unicode.next(), IconSet::Off);
+        assert_eq!(IconSet::Off.next(), IconSet::Emoji);
         assert_eq!(IconSet::Nerd.as_str(), "nerd");
         assert_eq!(next_quality(480), 720);
         assert_eq!(next_quality(1440), 360);

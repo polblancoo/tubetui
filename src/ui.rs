@@ -203,11 +203,32 @@ const UNICODE: Icons = Icons {
     watched: "◉",
 };
 
+/// `icons = "off"`: no pictures at all; the few marks that carry meaning are plain ASCII.
+const OFF: Icons = Icons {
+    sections: [""; 20],
+    settings: [""; Setting::ALL.len()],
+    logo: "",
+    tab: "",
+    live: "LIVE",
+    upcoming: "soon",
+    later: "",
+    favorite: "*",
+    subscribed: "+",
+    liked: "+",
+    disliked: "-",
+    user: "",
+    language: "",
+    volume: "vol",
+    muted: "mute",
+    watched: "v",
+};
+
 pub fn icons(set: IconSet) -> &'static Icons {
     match set {
         IconSet::Emoji => &EMOJI,
         IconSet::Nerd => &NERD,
         IconSet::Unicode => &UNICODE,
+        IconSet::Off => &OFF,
     }
 }
 

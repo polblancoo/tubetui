@@ -249,6 +249,9 @@ pub struct UiConfig {
     pub notify_new: bool,
     /// The channels I watch most go first in Suscripciones and Mis canales.
     pub favorites_first: bool,
+    /// Write what I watch (history, resume points, the watched mark) to disk.
+    /// Off: nothing new is saved; what is already there stays.
+    pub keep_history: bool,
     /// "Mis recomendados" shows YouTube's whole home feed, not only my channels (`t`).
     pub home_all: bool,
 }
@@ -485,6 +488,7 @@ impl Default for UiConfig {
             notify_new: true,
             home_all: false,
             favorites_first: true,
+            keep_history: true,
         }
     }
 }

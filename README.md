@@ -337,6 +337,7 @@ hide_related = false     # a video's page without Up next
 hide_comments = false    # without comments (with both hidden: the description)
 notify_new = true        # check my subscriptions every 15 minutes and tell me about new videos
 favorites_first = true   # my most watched channels first in Subscriptions and My channels
+keep_history = true      # false: tubetui writes no history, resume points or watched marks (what is saved stays)
 home_all = false         # My recommendations: only my channels, or all YouTube recommends (t switches)
 
 [network]

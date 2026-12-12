@@ -246,6 +246,7 @@ pub enum Setting {
     HideComments,
     NotifyNew,
     FavoritesFirst,
+    KeepHistory,
     CheckUpdates,
     UpdateNow,
     AutoUpdate,
@@ -254,7 +255,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -300,6 +301,7 @@ impl Setting {
         Self::AutoUpdate,
         Self::Rollback,
         Self::EditFile,
+        Self::KeepHistory,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -350,6 +352,7 @@ impl Setting {
             Self::HideComments => ("Ocultar los comentarios en el video", "Hide comments on a video"),
             Self::NotifyNew => ("Avisar de videos nuevos de mis canales", "Tell me about new videos from my channels"),
             Self::FavoritesFirst => ("Primero mis canales más vistos", "My most watched channels first"),
+            Self::KeepHistory => ("Guardar mi historial en este equipo", "Keep my history on this computer"),
             Self::CheckUpdates => ("Buscar versiones nuevas (una vez por día)", "Look for new versions (once a day)"),
             Self::UpdateNow => ("Actualizar ahora", "Update now"),
             Self::AutoUpdate => ("Actualizar sola cuando haya una nueva", "Install new versions automatically"),
@@ -390,7 +393,7 @@ impl SettingsGroup {
     pub fn settings(self) -> &'static [Setting] {
         use Setting::*;
         match self {
-            Self::Account => &[Browser, ImportCookies, Refresh, Logout, SyncYoutubeHistory],
+            Self::Account => &[Browser, ImportCookies, Refresh, Logout, SyncYoutubeHistory, KeepHistory],
             Self::Playback => &[
                 Language, SubLang, Quality, VideoMode, FastPlayback, OneVideo, RestoreTabs, Autoplay, BackgroundAudio,
                 SponsorBlock, Voice,
@@ -1836,6 +1839,10 @@ impl State {
                 let (es, en) = on_off(self.config.ui.favorites_first);
                 self.tr(es, en).into()
             }
+            Setting::KeepHistory => {
+                let (es, en) = on_off(self.config.ui.keep_history);
+                self.tr(es, en).into()
+            }
             Setting::FxStartup | Setting::FxPages | Setting::FxDialogs => {
                 let mut effects = self.config.effects.clone();
                 let on = effect_flag(&mut effects, setting).is_some_and(|(_, on)| *on);
@@ -2928,6 +2935,18 @@ impl State {
             Setting::NotifyNew => {
                 self.config.ui.notify_new = !self.config.ui.notify_new;
                 save("ui", "notify_new", SettingValue::Bool(self.config.ui.notify_new))
+            }
+            Setting::KeepHistory => {
+                self.config.ui.keep_history = !self.config.ui.keep_history;
+                if !self.config.ui.keep_history {
+                    self.status = self
+                        .tr(
+                            "No se guarda más historial. Lo ya guardado sigue (se borra con Quitar del historial)",
+                            "No more history is kept. What is already saved stays (remove it with Remove from history)",
+                        )
+                        .into();
+                }
+                save("ui", "keep_history", SettingValue::Bool(self.config.ui.keep_history))
             }
             Setting::FavoritesFirst => {
                 self.config.ui.favorites_first = !self.config.ui.favorites_first;
@@ -4309,7 +4328,9 @@ impl State {
             if prefetched.as_ref().is_none_or(|p| p.watch.is_none()) {
                 effects.push(Effect::Watch { tab: id, video: video.id.clone() });
             }
-            effects.push(Effect::SaveWatched(video.id.clone()));
+            if self.config.ui.keep_history {
+                effects.push(Effect::SaveWatched(video.id.clone()));
+            }
         }
         if let Some(p) = prefetched {
             if let Some(watch) = p.watch {
@@ -4417,7 +4438,9 @@ impl State {
         } else {
             effects.push(Effect::Watch { tab: id, video: next.id.clone() });
         }
-        effects.push(Effect::SaveWatched(next.id.clone()));
+        if self.config.ui.keep_history {
+            effects.push(Effect::SaveWatched(next.id.clone()));
+        }
         effects.extend(history);
         if !has_prefetch && sponsorblock {
             effects.push(Effect::Segments { tab: id, video: next.id });
@@ -4436,6 +4459,9 @@ impl State {
         if self.queue.iter().any(|v| v.id == video.id) {
             self.queue.retain(|v| v.id != video.id);
             self.sync_queue();
+        }
+        if !self.config.ui.keep_history {
+            return Vec::new();
         }
         self.history.retain(|e| e.video.id != video.id);
         self.history.insert(0, HistoryEntry { video, at: self.clock, position });
@@ -5237,6 +5263,20 @@ mod tests {
             change(&mut s, setting),
             [Effect::SaveSetting { table: "player", key: "sync_youtube_history", value: SettingValue::Bool(true) }]
         );
+    }
+
+    #[test]
+    fn with_history_off_nothing_new_is_saved() {
+        let mut s = with_videos(&["a"]);
+        s.config.ui.keep_history = false;
+        let effects = s.update(Action::Enter);
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::SaveWatched(_) | Effect::SaveHistory(_))),
+            "{effects:?}"
+        );
+        assert!(s.history.is_empty());
+        assert!(!change(&mut s, Setting::KeepHistory).is_empty());
+        assert!(s.config.ui.keep_history);
     }
 
     #[test]

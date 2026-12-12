@@ -16,15 +16,37 @@ pub enum Theme {
     Catppuccin,
     Gruvbox,
     Light,
+    Nord,
+    Dracula,
+    RosePine,
+    Everforest,
+    Kanagawa,
 }
 
 impl Theme {
+    pub const ALL: [Self; 9] = [
+        Self::Tokyo,
+        Self::Catppuccin,
+        Self::Gruvbox,
+        Self::Light,
+        Self::Nord,
+        Self::Dracula,
+        Self::RosePine,
+        Self::Everforest,
+        Self::Kanagawa,
+    ];
+
     pub fn next(self) -> Self {
         match self {
             Self::Tokyo => Self::Catppuccin,
             Self::Catppuccin => Self::Gruvbox,
             Self::Gruvbox => Self::Light,
-            Self::Light => Self::Tokyo,
+            Self::Light => Self::Nord,
+            Self::Nord => Self::Dracula,
+            Self::Dracula => Self::RosePine,
+            Self::RosePine => Self::Everforest,
+            Self::Everforest => Self::Kanagawa,
+            Self::Kanagawa => Self::Tokyo,
         }
     }
 
@@ -35,6 +57,11 @@ impl Theme {
             Self::Catppuccin => "catppuccin",
             Self::Gruvbox => "gruvbox",
             Self::Light => "light",
+            Self::Nord => "nord",
+            Self::Dracula => "dracula",
+            Self::RosePine => "rosepine",
+            Self::Everforest => "everforest",
+            Self::Kanagawa => "kanagawa",
         }
     }
 
@@ -45,6 +72,11 @@ impl Theme {
             Self::Catppuccin => "Catppuccin",
             Self::Gruvbox => "Gruvbox",
             Self::Light => "Light",
+            Self::Nord => "Nord",
+            Self::Dracula => "Dracula",
+            Self::RosePine => "Rosé Pine",
+            Self::Everforest => "Everforest",
+            Self::Kanagawa => "Kanagawa",
         }
     }
 
@@ -54,6 +86,11 @@ impl Theme {
             Self::Catppuccin => &CATPPUCCIN,
             Self::Gruvbox => &GRUVBOX,
             Self::Light => &LIGHT,
+            Self::Nord => &NORD,
+            Self::Dracula => &DRACULA,
+            Self::RosePine => &ROSE_PINE,
+            Self::Everforest => &EVERFOREST,
+            Self::Kanagawa => &KANAGAWA,
         }
     }
 
@@ -62,7 +99,7 @@ impl Theme {
     }
 
     fn from_index(index: u8) -> Self {
-        [Self::Tokyo, Self::Catppuccin, Self::Gruvbox, Self::Light].get(usize::from(index)).copied().unwrap_or_default()
+        Self::ALL.get(usize::from(index)).copied().unwrap_or_default()
     }
 }
 
@@ -207,6 +244,91 @@ static LIGHT: Palette = Palette {
     purple: rgb(120, 71, 189),
 };
 
+static NORD: Palette = Palette {
+    background: None,
+    fg: rgb(216, 222, 233),
+    muted: rgb(97, 110, 136),
+    highlight: rgb(59, 66, 82),
+    rule: rgb(67, 76, 94),
+    blue: rgb(129, 161, 193),
+    cyan: rgb(136, 192, 208),
+    magenta: rgb(180, 142, 173),
+    green: rgb(163, 190, 140),
+    orange: rgb(208, 135, 112),
+    yellow: rgb(235, 203, 139),
+    red: rgb(191, 97, 106),
+    teal: rgb(143, 188, 187),
+    purple: rgb(94, 129, 172),
+};
+
+static DRACULA: Palette = Palette {
+    background: None,
+    fg: rgb(248, 248, 242),
+    muted: rgb(98, 114, 164),
+    highlight: rgb(68, 71, 90),
+    rule: rgb(75, 78, 100),
+    blue: rgb(189, 147, 249),
+    cyan: rgb(139, 233, 253),
+    magenta: rgb(255, 121, 198),
+    green: rgb(80, 250, 123),
+    orange: rgb(255, 184, 108),
+    yellow: rgb(241, 250, 140),
+    red: rgb(255, 85, 85),
+    teal: rgb(139, 233, 253),
+    purple: rgb(189, 147, 249),
+};
+
+static ROSE_PINE: Palette = Palette {
+    background: None,
+    fg: rgb(224, 222, 244),
+    muted: rgb(144, 140, 170),
+    highlight: rgb(38, 35, 58),
+    rule: rgb(64, 61, 82),
+    blue: rgb(140, 180, 215),
+    cyan: rgb(156, 207, 216),
+    magenta: rgb(196, 167, 231),
+    green: rgb(156, 207, 216),
+    orange: rgb(235, 188, 186),
+    yellow: rgb(246, 193, 119),
+    red: rgb(235, 111, 146),
+    teal: rgb(129, 190, 181),
+    purple: rgb(196, 167, 231),
+};
+
+static EVERFOREST: Palette = Palette {
+    background: None,
+    fg: rgb(211, 198, 170),
+    muted: rgb(133, 146, 137),
+    highlight: rgb(61, 72, 77),
+    rule: rgb(71, 82, 88),
+    blue: rgb(127, 187, 179),
+    cyan: rgb(131, 192, 146),
+    magenta: rgb(214, 153, 182),
+    green: rgb(167, 192, 128),
+    orange: rgb(230, 152, 117),
+    yellow: rgb(219, 188, 127),
+    red: rgb(230, 126, 128),
+    teal: rgb(131, 192, 146),
+    purple: rgb(214, 153, 182),
+};
+
+static KANAGAWA: Palette = Palette {
+    background: None,
+    fg: rgb(220, 215, 186),
+    muted: rgb(114, 113, 105),
+    highlight: rgb(42, 42, 55),
+    rule: rgb(54, 54, 70),
+    blue: rgb(126, 156, 216),
+    cyan: rgb(127, 180, 202),
+    magenta: rgb(149, 127, 184),
+    green: rgb(152, 187, 108),
+    orange: rgb(255, 160, 102),
+    yellow: rgb(230, 195, 132),
+    red: rgb(195, 64, 67),
+    teal: rgb(122, 168, 159),
+    purple: rgb(147, 138, 169),
+};
+
 static THEME: AtomicU8 = AtomicU8::new(0);
 static BORDER: AtomicU8 = AtomicU8::new(0);
 
@@ -235,8 +357,10 @@ mod tests {
     #[test]
     fn every_theme_and_border_comes_round() {
         let (mut theme, mut border) = (Theme::Tokyo, Border::Rounded);
-        for _ in 0..4 {
+        for _ in 0..Theme::ALL.len() {
             theme = theme.next();
+        }
+        for _ in 0..4 {
             border = border.next();
         }
         assert_eq!((theme, border), (Theme::Tokyo, Border::Rounded));
@@ -244,7 +368,7 @@ mod tests {
 
     #[test]
     fn indexes_round_trip() {
-        for theme in [Theme::Tokyo, Theme::Catppuccin, Theme::Gruvbox, Theme::Light] {
+        for theme in Theme::ALL {
             assert_eq!(Theme::from_index(theme.index()), theme);
         }
         for border in [Border::Rounded, Border::Plain, Border::Double, Border::Thick] {

@@ -1155,6 +1155,76 @@ fn first_number(text: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
+/// What is said in a video, with the second each line starts at: the
+/// subtitles yt-dlp finds in `langs` (manual ones before automatic ones).
+pub fn transcript(video: &str, langs: &[&str]) -> Result<Vec<(u32, String)>, YoutubeError> {
+    if !is_video_id(video) {
+        return Err(YoutubeError::Failed("not a video".into()));
+    }
+    let dir = std::env::temp_dir().join(format!("tubetui-transcript-{}-{video}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let result = (|| {
+        let output = Command::new(crate::doctor::program("yt-dlp"))
+            .args(["--ignore-config", "--skip-download", "--write-subs", "--write-auto-subs", "--no-playlist"])
+            .args(["--sub-format", "vtt", "--sub-langs", &langs.join(",")])
+            .arg("-o")
+            .arg(dir.join("%(id)s.%(ext)s"))
+            .arg("--")
+            .arg(format!("{ORIGIN}/watch?v={video}"))
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if !output.status.success() {
+            return Err(YoutubeError::Failed(String::from_utf8_lossy(&output.stderr).trim().to_owned()));
+        }
+        for lang in langs {
+            if let Ok(text) = std::fs::read_to_string(dir.join(format!("{video}.{lang}.vtt"))) {
+                return Ok(parse_vtt(&text));
+            }
+        }
+        Err(YoutubeError::Failed("no subtitles".into()))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// WebVTT → `(second, line)`. YouTube's automatic captions repeat the
+/// previous line in every cue, so only the last line of a cue counts.
+pub fn parse_vtt(text: &str) -> Vec<(u32, String)> {
+    let mut lines: Vec<(u32, String)> = Vec::new();
+    for cue in text.replace("\r\n", "\n").split("\n\n") {
+        let mut rows = cue.lines().skip_while(|l| !l.contains("-->"));
+        let Some(timing) = rows.next() else { continue };
+        let Some(start) = timing.split("-->").next().and_then(|t| parse_vtt_time(t.trim())) else { continue };
+        let said = rows.filter_map(|row| {
+            let mut plain = String::new();
+            let mut tag = false;
+            for c in row.chars() {
+                match c {
+                    '<' => tag = true,
+                    '>' => tag = false,
+                    c if !tag => plain.push(c),
+                    _ => {}
+                }
+            }
+            let plain = plain.replace("&amp;", "&").replace("&gt;", ">").replace("&lt;", "<").replace("&nbsp;", " ");
+            let plain = plain.trim().to_owned();
+            (!plain.is_empty()).then_some(plain)
+        });
+        let Some(said) = said.last() else { continue };
+        if lines.last().is_some_and(|(_, last)| *last == said) {
+            continue;
+        }
+        lines.push((start, said));
+    }
+    lines
+}
+
+/// `00:01:02.500` or `01:02.500` → seconds.
+fn parse_vtt_time(text: &str) -> Option<u32> {
+    let seconds = text.split('.').next()?;
+    parse_clock(seconds)
+}
+
 /// `"1,234 views"`, `"1.2M views"`, `"1,2 M de vistas"`, `"No views"` → a count.
 /// Live counts ("1,234 watching") are not views.
 fn parse_views(text: &str) -> Option<u64> {
@@ -2215,6 +2285,18 @@ mod tests {
         let ids: Vec<String> = take_turns(per_topic).into_iter().map(|v| v.id).collect();
         assert_eq!(ids, ["b", "d", "a", "c"], "rust, nba, rust, nba; b only once");
         assert!(!Source::Discover(vec!["rust".into()]).newest_first());
+    }
+
+    #[test]
+    fn captions_become_lines_with_their_second() {
+        let vtt = "WEBVTT\nKind: captions\n\n00:00:01.000 --> 00:00:03.000 align:start\nhello <00:00:01.500><c>world</c>\n\n\
+                   00:00:03.000 --> 00:00:03.010\nhello world\n\n\
+                   00:00:03.010 --> 00:00:05.000\nhello world\nthis &amp; that\n\n\
+                   01:02:03.000 --> 01:02:04.000\nthe end\n";
+        assert_eq!(
+            parse_vtt(vtt),
+            [(1, "hello world".into()), (3, "this & that".into()), (3723, "the end".into())]
+        );
     }
 
     #[test]

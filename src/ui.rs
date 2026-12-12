@@ -1035,6 +1035,11 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                     );
                     Line::from(format!(" {icon} {what}, {how} "))
                 }
+                Prompt::Transcript => Line::from(format!(
+                    " {} {} ",
+                    icons.section(Section::BuscarVideos),
+                    lang.pick("Buscar en lo que dice el video", "Search what the video says")
+                )),
                 Prompt::Filter => Line::from(format!(
                     " {} {} ",
                     icons.section(Section::BuscarVideos),

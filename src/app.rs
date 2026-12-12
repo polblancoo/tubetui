@@ -457,6 +457,8 @@ pub enum Prompt {
     Invidious,
     /// Narrows a list of local files or downloads as I type.
     Filter,
+    /// A word to look for in what the video says.
+    Transcript,
     /// The folder these files go to.
     Move(Vec<PathBuf>),
     /// The new name of this file.
@@ -939,6 +941,10 @@ pub enum Action {
     LanguageMenu,
     /// The chapters the author listed in the description, to jump to one.
     ChaptersMenu,
+    /// Search what is said in the video.
+    TranscriptSearch,
+    /// The subtitles of a tab's video, as lines with their second.
+    TranscriptLoaded(TabId, Result<Vec<(u32, String)>, String>),
     /// `M`: what the right-click menu offers, from the keyboard.
     OptionsMenu,
     SetSubLang(&'static str),
@@ -1048,6 +1054,12 @@ pub enum Effect {
     Comments {
         tab: TabId,
         token: String,
+    },
+    /// Fetch what is said in a tab's video, from its subtitles.
+    Transcript {
+        tab: TabId,
+        video: String,
+        langs: Vec<String>,
     },
     /// Fetch the SponsorBlock segments of a tab's video.
     Segments {
@@ -1244,6 +1256,9 @@ pub struct Tab {
     pub ended: bool,
     /// Language of the translated voice playing over it.
     pub voice: Option<&'static str>,
+    /// What is said in it, once asked for (`F`), and whether it is being fetched.
+    pub transcript: Option<Vec<(u32, String)>>,
+    pub transcribing: bool,
     /// vot-cli is working on one.
     pub translating: bool,
     /// The automatic translation was already tried (or declined with `T`).
@@ -1266,6 +1281,8 @@ impl Tab {
             comments_from: 0,
             ended: false,
             voice: None,
+            transcript: None,
+            transcribing: false,
             translating: false,
             voice_tried: false,
             restored: false,
@@ -2232,6 +2249,26 @@ impl State {
             Action::SetLanguage(language) => return self.set_language(language),
             Action::LanguageMenu => self.open_language_menu(),
             Action::ChaptersMenu => self.open_chapters_menu(),
+            Action::TranscriptSearch => return self.transcript_search(),
+            Action::TranscriptLoaded(id, result) => {
+                let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Vec::new() };
+                tab.transcribing = false;
+                match result {
+                    Ok(lines) => {
+                        tab.transcript = Some(lines);
+                        if self.active_tab().is_some_and(|t| t.id == id) {
+                            self.prompt = Some(Prompt::Transcript);
+                            self.query.clear();
+                            self.status.clear();
+                        }
+                    }
+                    Err(_) => {
+                        self.status = self
+                            .tr("Este video no tiene subtítulos para buscar", "This video has no subtitles to search")
+                            .into();
+                    }
+                }
+            }
             Action::ToggleRelated => return self.toggle_related(),
             Action::ToggleComments => return self.toggle_comments(),
             Action::ResizeMenu(delta) => {
@@ -3023,6 +3060,10 @@ impl State {
                 vec![Effect::SaveSetting { table: "media", key, value: SettingValue::List(dirs) }]
             }
             Prompt::Filter => Vec::new(),
+            Prompt::Transcript => {
+                self.transcript_matches(&query);
+                Vec::new()
+            }
             Prompt::Invidious => {
                 if !(query.is_empty() || query.starts_with("https://") || query.starts_with("http://")) {
                     self.prompt = Some(Prompt::Invidious);
@@ -4655,6 +4696,48 @@ impl State {
 
     /// Every language to pick from, the current one marked; on a video, also
     /// whether to dub it, subtitle it or leave it alone.
+    /// `F`: asks for what the video says the first time, then asks what to look for.
+    fn transcript_search(&mut self) -> Vec<Effect> {
+        let languages = [self.config.player.sub_lang.clone(), "en".to_owned()];
+        let Some(tab) = self.active_tab_mut() else { return Vec::new() };
+        let Some(video) = tab.playback.video.as_ref().map(|v| v.id.clone()) else { return Vec::new() };
+        if tab.transcript.is_some() {
+            self.prompt = Some(Prompt::Transcript);
+            self.query.clear();
+            return Vec::new();
+        }
+        if tab.transcribing {
+            return Vec::new();
+        }
+        tab.transcribing = true;
+        let id = tab.id;
+        self.status = self.tr("Leyendo lo que dice el video…", "Reading what the video says…").into();
+        let mut langs = languages.to_vec();
+        langs.dedup();
+        vec![Effect::Transcript { tab: id, video, langs }]
+    }
+
+    /// The lines of the video that have `query`, as a menu that jumps to each.
+    fn transcript_matches(&mut self, query: &str) {
+        let query = query.to_lowercase();
+        let Some(lines) = self.active_tab().and_then(|t| t.transcript.as_ref()) else { return };
+        let items: Vec<MenuItem> = lines
+            .iter()
+            .filter(|(_, line)| line.to_lowercase().contains(&query))
+            .take(60)
+            .map(|(second, line)| MenuItem {
+                label: format!("{}  {line}", clock(*second)).into(),
+                key: "",
+                action: Action::SeekTo(*second),
+            })
+            .collect();
+        if items.is_empty() {
+            self.status = self.tr("No lo dice en ningún momento", "Nobody says it in this video").into();
+        } else {
+            self.context = Some(ContextMenu { at: MENU_AT, items, selected: 0 });
+        }
+    }
+
     fn open_chapters_menu(&mut self) {
         let chapters = self
             .active_tab()
@@ -5688,6 +5771,33 @@ mod tests {
         s.update(Action::OpenSection(Section::Cola.index()));
         assert_eq!(s.listing().unwrap().kind, ListKind::Queue);
         assert_eq!(s.listing().unwrap().items.len(), 1);
+    }
+
+    #[test]
+    fn f_reads_what_the_video_says_then_finds_words_in_it() {
+        let mut s = with_videos(&["a"]);
+        s.video_window = true;
+        let id = play(&mut s, 0);
+        match s.update(Action::TranscriptSearch).as_slice() {
+            [Effect::Transcript { tab, video, langs }] => {
+                assert_eq!((*tab, video.as_str()), (id, "a"));
+                assert!(langs.contains(&"en".to_owned()));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(s.update(Action::TranscriptSearch).is_empty(), "asked once while waiting");
+        let lines = vec![(5, "Welcome to Rust".to_owned()), (65, "now closures".to_owned()), (125, "more rust".to_owned())];
+        s.update(Action::TranscriptLoaded(id, Ok(lines)));
+        assert_eq!(s.prompt, Some(Prompt::Transcript));
+        s.query = "RUST".into();
+        s.update(Action::Enter);
+        let menu = s.context.as_ref().expect("a menu of matches");
+        assert_eq!(menu.items.iter().map(|i| i.action.clone()).collect::<Vec<_>>(), [Action::SeekTo(5), Action::SeekTo(125)]);
+        s.context = None;
+        s.update(Action::TranscriptSearch);
+        s.query = "nothing".into();
+        s.update(Action::Enter);
+        assert!(s.context.is_none() && s.status.contains("Nadie") || s.status.contains("ningún"), "{}", s.status);
     }
 
     #[test]

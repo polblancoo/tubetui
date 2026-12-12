@@ -409,6 +409,10 @@ video you are watching, as it does in lists.
 title, then YouTube's own order again). `q` lines a video up in the **Queue**
 (Library): the queue plays before what YouTube suggests, even with autoplay off.
 
+In a video tab, `C` lists the chapters the author wrote in the description and
+jumps to the one you pick; `F` reads the video's subtitles (yt-dlp) and finds
+the moments where a word is said.
+
 ## New videos from a script
 
 `tubetui --new` prints the videos your channels uploaded since the last time

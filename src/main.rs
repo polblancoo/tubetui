@@ -740,13 +740,15 @@ impl Runtime {
                 if !reached_eof && self.retry_with_cookies(id, screen) {
                     continue;
                 }
+                let could_not = self.tr("No se pudo reproducir", "Could not play");
                 let player = self.players.get_mut(&id).expect("polled player");
                 let info = player.info();
+                let error = player.failure().map(|why| format!("{could_not}: {why}"));
                 let finished = Self::is_finished(info.position, info.duration);
                 let video = self.videos.get(&id);
                 let completion = video.and_then(|video| video.completion(reached_eof));
                 self.stop(id);
-                pending.push(Action::PlayerClosed(id, None, finished));
+                pending.push(Action::PlayerClosed(id, error, finished));
                 pending.extend(completion);
             }
             for action in pending {

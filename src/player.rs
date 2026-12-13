@@ -633,6 +633,8 @@ pub struct Player {
     /// We paused it because another video took over; a user pause is left alone.
     paused_by_us: bool,
     opened_at: Instant,
+    /// mpv's log: where the reason a video would not load is found.
+    log: std::path::PathBuf,
     exited_at: Option<Instant>,
     /// mpv reports a playback position: the video is loaded.
     started: Arc<AtomicBool>,
@@ -656,7 +658,9 @@ impl Player {
         if let Some(yt_dlp) = crate::doctor::find("yt-dlp") {
             command.arg(format!("--script-opts=ytdl_hook-ytdl_path={}", yt_dlp.display()));
         }
+        let log = log_path(&ipc_path);
         let child = command
+            .arg(format!("--log-file={}", log.display()))
             .args(mpv_args(launch, geometry, &ipc_path))
             .stdin(Stdio::null())
             .stdout(stdout)
@@ -684,6 +688,7 @@ impl Player {
             shown_at,
             paused_by_us: false,
             opened_at,
+            log,
             exited_at: None,
             started,
             observed,
@@ -693,6 +698,15 @@ impl Player {
     /// How long it has been loading, until it starts playing.
     pub fn opening(&self) -> Option<Duration> {
         (!self.started.load(Ordering::Relaxed)).then(|| self.opened_at.elapsed())
+    }
+
+    /// Why the video never loaded ("video unavailable", age restricted...),
+    /// if mpv gave up before playing anything.
+    pub fn failure(&self) -> Option<String> {
+        if self.started.load(Ordering::Relaxed) {
+            return None;
+        }
+        failure_in(&std::fs::read_to_string(&self.log).ok()?)
     }
 
     /// Volume, quality and codec as mpv reports them.
@@ -885,7 +899,26 @@ impl Drop for Player {
         let _ = self.child.wait();
         #[cfg(unix)]
         let _ = std::fs::remove_file(&self.ipc_path);
+        let _ = std::fs::remove_file(&self.log);
     }
+}
+
+/// Where mpv writes its log, next to the IPC socket (a pipe name on Windows has no folder).
+fn log_path(ipc: &str) -> std::path::PathBuf {
+    let name = ipc.rsplit(['/', '\\']).next().unwrap_or("tubetui");
+    std::env::temp_dir().join(format!("{name}.log"))
+}
+
+/// The last error yt-dlp reported to mpv, without its `ERROR: [site] id:` prefix.
+fn failure_in(log: &str) -> Option<String> {
+    let line = log.lines().rev().find(|l| l.contains("[e][ytdl_hook] ERROR:"))?;
+    let text = line.split("ERROR:").nth(1)?.trim();
+    // "[youtube] abc123: Sign in to confirm your age" -> "Sign in to confirm your age"
+    let text = match text.strip_prefix('[') {
+        Some(rest) => rest.split_once("]").and_then(|(_, r)| r.split_once(": ")).map_or(text, |(_, m)| m),
+        None => text,
+    };
+    Some(text.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 /// Reads a property on a separate connection; `None` if mpv does not answer quickly.
@@ -1571,6 +1604,13 @@ mod tests {
         let subs = PlayerConfig { language: Language::Subtitles, ..config };
         let lines = command_lines(&subs, Mode::Embedded, false, None, PlayerCommand::Language(Language::Subtitles));
         assert_eq!(lines[3], r#"{"command":["set_property","sid","auto"]}"#);
+    }
+
+    #[test]
+    fn the_reason_a_video_failed_is_read_from_mpvs_log() {
+        let log = "[  1.9][v][ytdl_hook] stderr: ERROR: x\n[  1.9][e][ytdl_hook] ERROR: [youtube] abc: Sign in to confirm your age\n[  2.0][d][cplayer] bye\n";
+        assert_eq!(failure_in(log).as_deref(), Some("Sign in to confirm your age"));
+        assert_eq!(failure_in("[  1.9][v][cplayer] fine\n"), None);
     }
 
     #[test]

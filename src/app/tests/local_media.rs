@@ -1,0 +1,192 @@
+use super::*;
+
+#[test]
+fn marked_files_go_to_the_trash_after_asking() {
+    let mut s = state();
+    let id = load_id(&open(&mut s, Section::MiMusica));
+    s.update(Action::Loaded(id, Ok(Items::Files(files(&["a", "b", "c"]), MediaKind::Music))));
+    s.update(Action::ToggleMark); // a, and moves to b
+    s.update(Action::Down); // c
+    s.update(Action::ToggleMark);
+    assert_eq!(s.marked.len(), 2);
+    assert!(s.status.starts_with("2 marcados"), "{}", s.status);
+    s.update(Action::Trash);
+    let marked = vec![PathBuf::from("/m/a.mp3"), PathBuf::from("/m/c.mp3")];
+    assert_eq!(s.confirm, Some(Confirm::Trash(marked.clone())));
+    assert!(s.key_context().confirm);
+    assert_eq!(s.update(Action::Confirm(true)), [Effect::Trash(marked.clone())]);
+    s.update(Action::Trashed(Ok(marked)));
+    assert_eq!(s.listing().unwrap().items, Items::Files(files(&["b"]), MediaKind::Music));
+    assert!(s.marked.is_empty());
+    assert!(s.status.contains("2 a la papelera"), "{}", s.status);
+    // Nothing marked: the selected file; saying no keeps it.
+    s.update(Action::Trash);
+    assert_eq!(s.confirm, Some(Confirm::Trash(vec![PathBuf::from("/m/b.mp3")])));
+    assert!(s.update(Action::Confirm(false)).is_empty());
+    s.update(Action::Trashed(Err("permiso denegado".into())));
+    assert!(s.status.contains("permiso denegado"));
+    assert_eq!(s.listing().unwrap().items.len(), 1);
+}
+
+fn music_list(names: &[&str]) -> State {
+    let mut s = state();
+    let id = load_id(&open(&mut s, Section::MiMusica));
+    s.update(Action::Loaded(id, Ok(Items::Files(files(names), MediaKind::Music))));
+    s
+}
+
+#[test]
+fn slash_filters_a_file_list_as_i_type_and_esc_brings_it_back() {
+    let mut s = music_list(&["Tema uno", "Otro", "tema dos"]);
+    s.update(Action::FocusSearch);
+    assert_eq!(s.prompt, Some(Prompt::Filter));
+    for c in "TEMA".chars() {
+        s.update(Action::Input(c));
+    }
+    assert_eq!(s.listing().unwrap().items.len(), 2, "any case, live");
+    s.update(Action::Backspace);
+    s.update(Action::Backspace);
+    assert_eq!(s.listing().unwrap().items.len(), 2, "'te' still matches both");
+    s.update(Action::Input('x'));
+    assert_eq!(s.listing().unwrap().items.len(), 0);
+    s.update(Action::Backspace);
+    s.update(Action::Enter);
+    assert_eq!(s.prompt, None);
+    assert_eq!(s.listing().unwrap().filter, "te", "Enter keeps it");
+    s.update(Action::Back);
+    assert_eq!(s.listing().unwrap().items.len(), 3, "the first Esc only lifts the filter");
+    assert_eq!(s.stack.len(), 1);
+    s.update(Action::FocusSearch);
+    s.update(Action::Input('o'));
+    s.update(Action::Back);
+    assert_eq!(s.listing().unwrap().items.len(), 3, "Esc in the box clears it too");
+}
+
+#[test]
+fn slash_still_searches_youtube_outside_file_lists() {
+    let mut s = with_videos(&["a"]);
+    s.update(Action::FocusSearch);
+    assert_eq!(s.prompt, Some(Prompt::Everything));
+}
+
+#[test]
+fn moving_asks_for_a_folder_and_the_list_follows() {
+    let mut s = music_list(&["a", "b", "c"]);
+    s.update(Action::ToggleMark);
+    s.update(Action::Down);
+    s.update(Action::ToggleMark);
+    s.update(Action::MoveFiles);
+    let marked = vec![PathBuf::from("/m/a.mp3"), PathBuf::from("/m/c.mp3")];
+    assert_eq!(s.prompt, Some(Prompt::Move(marked.clone())));
+    assert_eq!(s.query, "/m", "starts at the folder they are in");
+    s.query = "/otra".into();
+    assert_eq!(s.update(Action::Enter), [Effect::MoveFiles { files: marked.clone(), dir: "/otra".into() }]);
+    let moved = vec![(marked[0].clone(), PathBuf::from("/otra/a.mp3"))];
+    s.update(Action::Relocated(Outcome { moved, error: Some("ya existe".into()) }));
+    assert!(s.status.contains("ya existe"), "{}", s.status);
+    let Items::Files(files, _) = &s.listing().unwrap().items else { panic!() };
+    assert!(files.iter().any(|f| f.path == Path::new("/otra/a.mp3")));
+    assert!(s.marked.contains(&PathBuf::from("/m/c.mp3")) && !s.marked.contains(&marked[0]));
+}
+
+#[test]
+fn renaming_starts_from_the_current_name() {
+    let mut s = music_list(&["a", "b"]);
+    s.update(Action::Down);
+    s.update(Action::Rename);
+    assert_eq!(s.prompt, Some(Prompt::Rename(PathBuf::from("/m/b.mp3"))));
+    assert_eq!(s.query, "b");
+    s.update(Action::Input('2'));
+    assert_eq!(
+        s.update(Action::Enter),
+        [Effect::RenameFile { from: PathBuf::from("/m/b.mp3"), name: "b2".into() }]
+    );
+    let moved = vec![(PathBuf::from("/m/b.mp3"), PathBuf::from("/m/b2.mp3"))];
+    s.update(Action::Relocated(Outcome { moved, error: None }));
+    let Items::Files(files, _) = &s.listing().unwrap().items else { panic!() };
+    assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["a", "b2"]);
+    assert_eq!(s.listing().unwrap().selected, 1, "the selection stays on the renamed file");
+}
+
+#[test]
+fn moving_and_renaming_need_a_file() {
+    let mut s = with_videos(&["a"]);
+    s.update(Action::MoveFiles);
+    s.update(Action::Rename);
+    assert_eq!(s.prompt, None);
+}
+
+#[test]
+fn marking_does_nothing_outside_file_lists() {
+    let mut s = with_videos(&["a"]);
+    assert!(s.update(Action::ToggleMark).is_empty());
+    s.update(Action::Trash);
+    assert_eq!(s.confirm, None);
+}
+
+fn files(names: &[&str]) -> Vec<LocalFile> {
+    names
+        .iter()
+        .map(|n| LocalFile {
+            path: format!("/m/{n}.mp3").into(),
+            name: n.to_string(),
+            folder: "Disco".into(),
+            size: 0,
+        })
+        .collect()
+}
+
+#[test]
+fn local_sections_scan_their_kind() {
+    let mut s = state();
+    assert!(matches!(
+        open(&mut s, Section::MisVideos).as_slice(),
+        [Effect::ScanMedia { kind: MediaKind::Video, .. }]
+    ));
+    assert!(matches!(
+        open(&mut s, Section::MiMusica).as_slice(),
+        [Effect::ScanMedia { kind: MediaKind::Music, .. }]
+    ));
+}
+
+#[test]
+fn music_plays_from_the_chosen_song_to_the_end() {
+    let mut s = state();
+    let id = match open(&mut s, Section::MiMusica).as_slice() {
+        [Effect::ScanMedia { id, .. }] => *id,
+        other => panic!("{other:?}"),
+    };
+    s.update(Action::Loaded(id, Ok(Items::Files(files(&["a", "b", "c"]), MediaKind::Music))));
+    s.update(Action::Down);
+    let playback = match s.update(Action::Enter).as_slice() {
+        [Effect::Open(_, playback)] => playback.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(playback.queue, ["/m/b.mp3", "/m/c.mp3"]);
+    assert!(playback.audio_only);
+    assert_eq!((playback.title.as_str(), playback.video), ("b", None));
+    let tab = s.active_tab().unwrap().id;
+    assert_eq!(s.update(Action::NextTrack), [Effect::Command(tab, PlayerCommand::NextTrack)]);
+    // No YouTube video: watch later / subscribe do nothing.
+    assert!(s.update(Action::ToggleLater).is_empty());
+}
+
+#[test]
+fn a_local_video_plays_alone() {
+    let playback = Playback::local(&files(&["a", "b"]), 0, MediaKind::Video).unwrap();
+    assert_eq!(playback.queue, ["/m/a.mp3"]);
+    assert!(!playback.audio_only);
+    assert!(Playback::local(&files(&["a"]), 5, MediaKind::Video).is_none());
+}
+
+#[test]
+fn media_folders_are_edited_as_a_list() {
+    let mut s = state();
+    assert_eq!(s.setting_value(Setting::MusicDirs), "~/Música (del sistema)");
+    assert!(change(&mut s, Setting::MusicDirs).is_empty());
+    assert_eq!(s.prompt, Some(Prompt::MediaDirs(MediaKind::Music)));
+    type_text(&mut s, "~/Música, /mnt/discos");
+    let list = SettingValue::List(vec!["~/Música".into(), "/mnt/discos".into()]);
+    assert_eq!(s.update(Action::Enter), [saved("media", "music_dirs", list)]);
+    assert_eq!(s.setting_value(Setting::MusicDirs), "~/Música, /mnt/discos");
+}

@@ -254,10 +254,11 @@ pub enum Setting {
     EditFile,
     PreferCodec,
     SearchStart,
+    Results,
 }
 
 impl Setting {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -306,6 +307,7 @@ impl Setting {
         Self::KeepHistory,
         Self::PreferCodec,
         Self::SearchStart,
+        Self::Results,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -357,6 +359,7 @@ impl Setting {
             Self::NotifyNew => ("Avisar de videos nuevos de mis canales", "Tell me about new videos from my channels"),
             Self::FavoritesFirst => ("Primero mis canales más vistos", "My most watched channels first"),
             Self::PreferCodec => ("Códec preferido", "Preferred codec"),
+            Self::Results => ("Resultados por lista", "Results per list"),
             Self::SearchStart => ("Qué busca la tecla /", "What the / key searches"),
             Self::KeepHistory => ("Guardar mi historial en este equipo", "Keep my history on this computer"),
             Self::CheckUpdates => ("Buscar versiones nuevas (una vez por día)", "Look for new versions (once a day)"),
@@ -404,7 +407,7 @@ impl SettingsGroup {
                 Language, SubLang, Quality, VideoMode, FastPlayback, OneVideo, RestoreTabs, Autoplay, BackgroundAudio,
                 SponsorBlock, Voice, PreferCodec,
             ],
-            Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious, SearchStart],
+            Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious, SearchStart, Results],
             Self::Look => &[AppLang, Theme, Icons, Border, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
             Self::Files => &[VideoDirs, MusicDirs, DownloadDir, Proxy],
             Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
@@ -580,6 +583,9 @@ impl VideoSort {
         }
     }
 }
+
+/// Sizes offered for "Results per list" (channel pages, playlists…).
+const RESULTS: [u32; 4] = [30, 60, 100, 200];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
@@ -1845,6 +1851,7 @@ impl State {
                 let (es, en) = on_off(self.config.ui.favorites_first);
                 self.tr(es, en).into()
             }
+            Setting::Results => self.config.search.results.to_string(),
             Setting::PreferCodec => codec_name(&player.prefer_codec, lang).into(),
             Setting::SearchStart => match self.search_start() {
                 SearchStart::All => self.tr("todo", "everything"),
@@ -2843,6 +2850,13 @@ impl State {
                 player.prefer_codec = next_codec(&player.prefer_codec).into();
                 self.status = self.tr("Se aplica a los próximos videos", "Applies to the next videos").into();
                 save("player", "prefer_codec", SettingValue::Text(self.config.player.prefer_codec.clone()))
+            }
+            Setting::Results => {
+                let at = RESULTS.iter().position(|n| *n == self.config.search.results);
+                let next = RESULTS[at.map_or(0, |i| (i + 1) % RESULTS.len())];
+                self.config.search.results = next;
+                self.status = self.tr("Se aplica a las próximas listas", "Applies to the next lists").into();
+                save("search", "results", SettingValue::Number(next.into()))
             }
             Setting::SearchStart => {
                 let next = self.search_start().next();
@@ -5507,6 +5521,15 @@ mod tests {
         s.prompt = None;
         s.update(Action::FocusSearch);
         assert_eq!(s.prompt, Some(Prompt::Everything), "my choice wins over Invidious");
+    }
+
+    #[test]
+    fn results_per_list_cycles_through_the_sizes() {
+        let mut s = state();
+        assert_eq!(s.setting_value(Setting::Results), "60");
+        assert_eq!(change(&mut s, Setting::Results), [saved("search", "results", SettingValue::Number(100))]);
+        change(&mut s, Setting::Results);
+        assert_eq!(change(&mut s, Setting::Results), [saved("search", "results", SettingValue::Number(30))]);
     }
 
     #[test]

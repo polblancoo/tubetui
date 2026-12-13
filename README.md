@@ -308,6 +308,7 @@ browser = "brave+GNOMEKEYRING:Default"  # yt-dlp --cookies-from-browser syntax
 cookies_file = ""                       # imported cookies.txt, wins over browser
 
 [search]
+# results = 60          # videos/channels per list (30, 60, 100, 200 in Settings); a video search also loads more as you scroll down
 # start = "all"          # what `/` searches first: all | videos | channels | playlists (unset: all, or videos with Invidious)
 
 [player]

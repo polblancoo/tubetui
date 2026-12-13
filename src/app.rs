@@ -2302,6 +2302,9 @@ impl State {
                 }
             }
             Action::Stopped { video, position, duration } => {
+                if !self.config.ui.keep_history {
+                    return Vec::new();
+                }
                 let Some(entry) = self.history.iter_mut().find(|e| e.video.id == video) else { return Vec::new() };
                 let point = position.and_then(|p| resume_point(p.into(), duration.map(f64::from)));
                 if entry.position == point {
@@ -5327,9 +5330,57 @@ mod tests {
             !effects.iter().any(|e| matches!(e, Effect::SaveWatched(_) | Effect::SaveHistory(_))),
             "{effects:?}"
         );
+        assert!(s.update(Action::Stopped { video: "a".into(), position: Some(125), duration: Some(600) }).is_empty());
         assert!(s.history.is_empty());
         assert!(!change(&mut s, Setting::KeepHistory).is_empty());
         assert!(s.config.ui.keep_history);
+    }
+
+    #[test]
+    fn history_off_preserves_saved_resume_points_on_stop_and_completion() {
+        let dir = crate::config::temp_dir("history-off");
+        let path = dir.join("history.json");
+        let mut clip = video("a");
+        clip.duration = Some(600);
+        let saved = vec![HistoryEntry { video: clip, at: 5, position: Some(70) }];
+        crate::store::save_history(&path, &saved).unwrap();
+
+        for position in [125, 600] {
+            let mut s = with_videos(&["a"]);
+            s.config.ui.keep_history = false;
+            s.config.player.sync_youtube_history = true;
+            s.history = crate::store::load_history(&path);
+            let effects = s.update(Action::Enter);
+            assert!(matches!(effects.first(), Some(Effect::Open(_, playback)) if playback.start == Some(70)));
+            let stop = Action::Stopped { video: "a".into(), position: Some(position), duration: Some(600) };
+            let stopped = s.update(stop);
+            for effect in effects.iter().chain(&stopped) {
+                if let Effect::SaveHistory(history) = effect {
+                    crate::store::save_history(&path, history).unwrap();
+                }
+            }
+            assert_eq!(crate::store::load_history(&path), saved);
+            assert_eq!(s.history, saved);
+            assert!(stopped.is_empty());
+            if position == 600 {
+                let completed = Action::PlaybackCompleted { video: "a".into(), generation: 1 };
+                assert_eq!(s.update(completed), [Effect::SyncYoutubeHistory { video: "a".into(), generation: 1 }]);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stopping_uses_the_current_history_setting() {
+        let mut s = with_videos(&["a"]);
+        play(&mut s, 0);
+        let stop = Action::Stopped { video: "a".into(), position: Some(125), duration: Some(600) };
+        change(&mut s, Setting::KeepHistory);
+        assert!(s.update(stop.clone()).is_empty());
+        assert_eq!(s.resume_at("a"), None);
+        change(&mut s, Setting::KeepHistory);
+        assert!(matches!(s.update(stop).as_slice(), [Effect::SaveHistory(_)]));
+        assert_eq!(s.resume_at("a"), Some(125));
     }
 
     #[test]

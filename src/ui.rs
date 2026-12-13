@@ -12,7 +12,7 @@ use ratatui::widgets::{
 };
 
 use crate::app::SettingsGroup;
-use crate::app::{PREVIEW_WIDTHS, VideoSort,
+use crate::app::{DownloadQuality, PREVIEW_WIDTHS, VideoSort,
     Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
 use crate::config::{IconSet, Language, donations};
@@ -1278,20 +1278,20 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         Items::Channels(channels) => {
             // The description goes in the panel when there is one, other details in the row.
             let panel = split_preview(state, area).1.is_some();
-            channels.iter().map(|c| channel_row(state, icons, c, panel)).collect()
+            channels.iter().map(|c| channel_row(state, icons, c, panel, false)).collect()
         }
         Items::Results(hits) => {
             let panel = split_preview(state, area).1.is_some();
             hits.iter()
                 .map(|hit| match hit {
                     Hit::Video(v) => video_row(state, icons, view, v),
-                    Hit::Channel(c) => channel_row(state, icons, c, panel),
-                    Hit::Playlist(p) => playlist_row(icons, p, state.lang()),
+                    Hit::Channel(c) => channel_row(state, icons, c, panel, true),
+                    Hit::Playlist(p) => playlist_row(icons, p, state.lang(), true),
                 })
                 .collect()
         }
         Items::Profiles(profiles) => profiles.iter().map(|p| profile_row(state, icons, p)).collect(),
-        Items::Playlists(playlists) => playlists.iter().map(|p| playlist_row(icons, p, state.lang())).collect(),
+        Items::Playlists(playlists) => playlists.iter().map(|p| playlist_row(icons, p, state.lang(), false)).collect(),
         Items::Settings => SettingsGroup::ALL.iter().map(|g| group_row(state, icons, *g)).collect(),
         Items::SettingsGroup(group) => {
             group.settings().iter().map(|s| setting_row(state, icons.setting(*s), *s)).collect()
@@ -1574,15 +1574,24 @@ fn resume_bar(at: u32, duration: Option<u32>) -> Vec<Span<'static>> {
 }
 
 /// Name, subscribers and @handle in columns; the description too unless
-/// the side panel shows it.
-fn channel_row<'a>(state: &State, icons: &Icons, c: &'a Channel, panel: bool) -> ListItem<'a> {
+/// the side panel shows it. `among_videos`: the name lines up with the
+/// channel column of the videos listed with it.
+fn channel_row<'a>(state: &State, icons: &Icons, c: &'a Channel, panel: bool, among_videos: bool) -> ListItem<'a> {
     let mark = if state.subs.contains(&c.id) { icons.subscribed } else { " " };
     let column = |text: &str, width: usize| pad_cells(&truncate(text, width - 2), width);
-    let mut spans = vec![
-        Span::styled(format!(" {mark} "), green()),
-        Span::styled(column(&c.name, CHANNEL_NAME_WIDTH), magenta()),
-        Span::styled(column(c.followers.as_deref().unwrap_or(""), FOLLOWERS_WIDTH), muted()),
-    ];
+    let mut spans = if among_videos {
+        vec![
+            Span::styled(pad_cells(&format!(" {mark} "), DATE_WIDTH), green()),
+            Span::styled(format!(" {} ", pad_cells(&truncate(&c.name, CHANNEL_WIDTH), CHANNEL_WIDTH)), magenta()),
+            Span::styled(column(c.followers.as_deref().unwrap_or(""), FOLLOWERS_WIDTH), muted()),
+        ]
+    } else {
+        vec![
+            Span::styled(format!(" {mark} "), green()),
+            Span::styled(column(&c.name, CHANNEL_NAME_WIDTH), magenta()),
+            Span::styled(column(c.followers.as_deref().unwrap_or(""), FOLLOWERS_WIDTH), muted()),
+        ]
+    };
     if let Some(n) = state.channel_views.get(&c.id).filter(|_| state.config.ui.favorites_first) {
         let star = if state.favorites.contains(&c.id) { icons.favorite } else { " " };
         let word = if *n == 1 { state.lang().pick("visto", "watched") } else { state.lang().pick("vistos", "watched") };
@@ -1601,11 +1610,15 @@ fn channel_row<'a>(state: &State, icons: &Icons, c: &'a Channel, panel: bool) ->
     ListItem::new(Line::from(spans))
 }
 
-fn playlist_row<'a>(icons: &Icons, playlist: &'a Playlist, lang: Lang) -> ListItem<'a> {
-    let mut spans = vec![
-        Span::raw(format!(" {} ", icons.section(Section::MisListas))),
-        Span::styled(pad_cells(&truncate(playlist.name(lang), 48), 50), fg()),
-    ];
+/// `among_videos`: the title lines up with the video titles listed with it.
+fn playlist_row<'a>(icons: &Icons, playlist: &'a Playlist, lang: Lang, among_videos: bool) -> ListItem<'a> {
+    let icon = format!(" {} ", icons.section(Section::MisListas));
+    let mut spans = if among_videos {
+        vec![Span::raw(pad_cells(&icon, DATE_WIDTH + CHANNEL_WIDTH + 2))]
+    } else {
+        vec![Span::raw(icon)]
+    };
+    spans.push(Span::styled(pad_cells(&truncate(playlist.name(lang), 48), 50), fg()));
     if let Some(count) = &playlist.count {
         spans.push(Span::styled(count.as_str(), muted()));
     }
@@ -1813,14 +1826,19 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
     } else {
         key("s", "suscribirse", "subscribe")
     };
-    let mut hints = if let Some(Confirm::Summary { .. }) = &state.confirm {
+    let mut hints = if let Some(Confirm::DownloadAs(_)) = &state.confirm {
+        vec![
+            key("1-8", "elegir la calidad", "pick the quality"),
+            key(lang.pick("otra tecla", "other key"), "cancelar", "cancel"),
+        ]
+    } else if let Some(Confirm::Summary { .. }) = &state.confirm {
         vec![
             key(lang.pick("s", "y"), "guardar como .md", "save as .md"),
             key(lang.pick("otra tecla", "other key"), "cerrar", "close"),
         ]
     } else if let Some(confirm) = &state.confirm {
         let yes = match confirm {
-            Confirm::Summary { .. } => unreachable!("handled above"),
+            Confirm::Summary { .. } | Confirm::DownloadAs(_) => unreachable!("handled above"),
             Confirm::Unsubscribe { .. } => key(lang.pick("s", "y"), "sí, desuscribirme", "yes, unsubscribe"),
             Confirm::Trash(_) => key(lang.pick("s", "y"), "sí, a la papelera", "yes, to the trash"),
             Confirm::Quit(_) => key(lang.pick("s", "y"), "sí, salir y cortarlas", "yes, quit and stop them"),
@@ -2136,13 +2154,30 @@ fn draw_summary(frame: &mut Frame, title: &str, text: &str, lang: Lang) {
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }).block(block), area);
 }
 
+/// `D`: the qualities a video can be downloaded in, one number key each.
+fn draw_download_menu(frame: &mut Frame, video: &Video, lang: Lang) {
+    let mut lines = vec![Line::from(truncate(&video.title, 50)).fg(magenta()), Line::from("")];
+    lines.extend(DownloadQuality::ALL.iter().enumerate().map(|(i, q)| {
+        Line::from(vec![Span::styled(format!(" {} ", i + 1), Style::new().fg(yellow()).bold()), Span::raw(q.label(lang))])
+    }));
+    lines.push(Line::from(""));
+    lines.push(Line::from(lang.pick("número elige · otra tecla cancela", "number picks · other key cancels")).fg(muted()));
+    let area = centered(frame.area(), 56, lines.len() as u16 + 2);
+    let title = format!(" ⬇ {} ", lang.pick("Descargar como", "Download as"));
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(panel(title, blue())), area);
+}
+
 fn draw_confirm(frame: &mut Frame, confirm: &Confirm, lang: Lang) {
     if let Confirm::Summary { title, text } = confirm {
         return draw_summary(frame, title, text, lang);
     }
+    if let Confirm::DownloadAs(video) = confirm {
+        return draw_download_menu(frame, video, lang);
+    }
     let area = centered(frame.area(), 56, 5);
     let question = match confirm {
-        Confirm::Summary { .. } => unreachable!("drawn above"),
+        Confirm::Summary { .. } | Confirm::DownloadAs(_) => unreachable!("drawn above"),
         Confirm::Unsubscribe { name, .. } => Line::from(vec![
             Span::raw(lang.pick("¿Desuscribirte de ", "Unsubscribe from ")),
             Span::styled(name.as_str(), Style::new().fg(magenta()).bold()),
@@ -2637,6 +2672,25 @@ mod tests {
         assert!(screen.contains("~3m "), "{screen}");
         assert!(!screen.contains("/26 3m"), "no invented day: {screen}");
         assert!(screen.contains("1,2 M vistas"), "{screen}");
+    }
+
+    #[test]
+    fn mixed_results_line_up_channels_and_playlists_with_the_videos() {
+        let mut v = video("a");
+        v.title = "VTITLE".into();
+        v.channel = "VCHAN".into();
+        let hits = vec![
+            Hit::Video(v),
+            Hit::Channel(channel("CCHAN")),
+            Hit::Playlist(Playlist { id: "PL1".into(), title: "PTITLE".into(), count: None, thumbnail: None }),
+        ];
+        let screen = render(&with_items(Items::Results(hits)));
+        let col = |needle: &str| {
+            let line = screen.lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle}\n{screen}"));
+            line[..line.find(needle).unwrap()].chars().count()
+        };
+        assert_eq!(col("name CCHAN"), col("VCHAN"), "{screen}");
+        assert_eq!(col("PTITLE"), col("VTITLE"), "{screen}");
     }
 
     #[test]

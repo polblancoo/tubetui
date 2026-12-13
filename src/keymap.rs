@@ -58,7 +58,7 @@ pub const ON_VIDEO: &[(&str, Text)] = &[
     ("s", Text::new("suscribirse / desuscribirse (pide confirmar)", "subscribe / unsubscribe (asks first)")),
     ("g", Text::new("me gusta (otra vez: lo quita)", "like (again: take it back)")),
     ("G", Text::new("no me gusta (otra vez: lo quita)", "dislike (again: take it back)")),
-    ("d", Text::new("descargar (con subtítulos)", "download (with subtitles)")),
+    ("d  D", Text::new("descargar · D elige la calidad", "download · D picks the quality")),
     ("a", Text::new("escuchar solo el audio / volver al video", "sound only / back to the video")),
     ("c", Text::new("ver los videos del canal", "the channel's videos")),
 ];
@@ -183,6 +183,7 @@ pub const NAMED: &[(&str, Action)] = &[
     ("menu_wider", Action::ResizeMenu(RESIZE_STEP)),
     ("subscribe", Action::ToggleSubscription),
     ("download", Action::Download),
+    ("download_as", Action::DownloadAs),
     ("sound_only", Action::Listen),
     ("channel", Action::OpenChannel),
 ];
@@ -250,6 +251,9 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
         return Some(Action::ToggleHelp);
     }
     if ctx.confirm {
+        if let KeyCode::Char(c @ '1'..='9') = key.code {
+            return Some(Action::Choose(c as u8 - b'0'));
+        }
         return Some(Action::Confirm(!ctrl && matches!(key.code, KeyCode::Char('s' | 'S' | 'y' | 'Y'))));
     }
     if ctx.context_menu {
@@ -281,6 +285,7 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
         KeyCode::Char('g') => return Some(Action::Rate(Rating::Like)),
         KeyCode::Char('G') => return Some(Action::Rate(Rating::Dislike)),
         KeyCode::Char('d') => return Some(Action::Download),
+        KeyCode::Char('D') => return Some(Action::DownloadAs),
         KeyCode::Char('a') => return Some(Action::Listen),
         KeyCode::Char('c') => return Some(Action::OpenChannel),
         KeyCode::Char('<') => return Some(Action::ResizePreview(-RESIZE_STEP)),

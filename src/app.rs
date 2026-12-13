@@ -750,6 +750,37 @@ fn filter_items(items: &Items, query: &str) -> Items {
 pub const MENU_WIDTHS: std::ops::RangeInclusive<u16> = 16..=50;
 pub const PREVIEW_WIDTHS: std::ops::RangeInclusive<u16> = 30..=100;
 
+/// What the download menu (`D`) offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadQuality {
+    /// The best picture up to this height (9999: the best there is).
+    Up(u32),
+    /// Sound only.
+    Audio,
+}
+
+impl DownloadQuality {
+    /// The choices of the menu, in the order of the keys `1`, `2`…
+    pub const ALL: [DownloadQuality; 8] = [
+        Self::Up(9999),
+        Self::Up(2160),
+        Self::Up(1440),
+        Self::Up(1080),
+        Self::Up(720),
+        Self::Up(480),
+        Self::Up(360),
+        Self::Audio,
+    ];
+
+    pub fn label(self, lang: Lang) -> String {
+        match self {
+            Self::Up(9999) => lang.pick("Lo mejor disponible", "Best available").into(),
+            Self::Up(height) => format!("{height}p"),
+            Self::Audio => lang.pick("Solo audio", "Audio only").into(),
+        }
+    }
+}
+
 /// A yes/no question before something hard to undo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirm {
@@ -771,6 +802,8 @@ pub enum Confirm {
         title: String,
         text: String,
     },
+    /// Pick how to download this video (number keys).
+    DownloadAs(Video),
     /// Take a video out of one of my playlists.
     RemoveFromPlaylist {
         playlist: String,
@@ -890,6 +923,10 @@ pub enum Action {
         result: Result<(), String>,
     },
     Download,
+    /// `D`: choose the quality of the download first.
+    DownloadAs,
+    /// A number key in the download menu.
+    Choose(u8),
     /// How a download is going.
     DownloadProgress {
         id: u64,
@@ -1187,6 +1224,8 @@ pub enum Effect {
         video: Video,
         /// Only this part, from second to second.
         clip: Option<(u32, u32)>,
+        /// What was chosen in the download menu; `None`: the playback quality.
+        quality: Option<DownloadQuality>,
     },
     /// Ask the player where it is, for a clip (`Action::ClipPoint`).
     ClipPoint(TabId),
@@ -2105,6 +2144,7 @@ impl State {
                     return vec![Effect::Trash(paths)];
                 }
                 Some(Confirm::Quit(_)) => self.quit = true,
+                Some(Confirm::DownloadAs(_)) => {}
                 Some(Confirm::Summary { title, text }) => {
                     self.status = self.tr("Guardando el resumen…", "Saving the summary…").into();
                     return vec![Effect::SaveSummary { title, text }];
@@ -2219,7 +2259,21 @@ impl State {
             }
             Action::Rate(rating) => return self.rate(rating),
             Action::Rated { video, title, rating, result } => self.rated(video, title, rating, result),
-            Action::Download => return self.start_download(),
+            Action::Download => return self.start_download(None),
+            Action::DownloadAs => {
+                if let Some(video) = self.selected_video().cloned() {
+                    self.confirm = Some(Confirm::DownloadAs(video));
+                }
+            }
+            Action::Choose(n) => {
+                // Any other question takes a number as a "no".
+                let asked = self.confirm.take();
+                if matches!(asked, Some(Confirm::DownloadAs(_)))
+                    && let Some(quality) = usize::from(n).checked_sub(1).and_then(|i| DownloadQuality::ALL.get(i))
+                {
+                    return self.start_download(Some(*quality));
+                }
+            }
             Action::DownloadProgress { id, permille, speed, eta } => {
                 if let Some(d) = self.downloads.iter_mut().find(|d| d.id == id)
                     && matches!(d.state, DownloadState::Running { .. })
@@ -4650,7 +4704,7 @@ impl State {
         vec![Effect::Notify(message)]
     }
 
-    fn start_download(&mut self) -> Vec<Effect> {
+    fn start_download(&mut self, quality: Option<DownloadQuality>) -> Vec<Effect> {
         let Some(video) = self.selected_video().cloned() else { return Vec::new() };
         let running = |d: &Download| d.video.id == video.id && matches!(d.state, DownloadState::Running { .. });
         if self.downloads.iter().any(running) {
@@ -4664,7 +4718,7 @@ impl State {
         self.sync_downloads();
         let see = self.tr("mirá Descargas", "see Downloads");
         self.status = format!("⬇ {}: {} · {see}", self.tr("Descargando", "Downloading"), video.title);
-        vec![Effect::Download { id, video, clip: None }]
+        vec![Effect::Download { id, video, clip: None, quality }]
     }
 
     fn downloaded(&mut self, id: u64, result: Result<PathBuf, String>) -> Vec<Effect> {
@@ -5096,7 +5150,7 @@ impl State {
             clock(point),
             self.tr("mirá Descargas", "see Downloads")
         );
-        vec![Effect::Download { id, video: shown, clip: Some((start, point)) }]
+        vec![Effect::Download { id, video: shown, clip: Some((start, point)), quality: None }]
     }
 
     fn open_chapters_menu(&mut self) {
@@ -5649,12 +5703,34 @@ mod tests {
     }
 
     #[test]
+    fn the_download_menu_picks_the_quality() {
+        let mut s = with_videos(&["a"]);
+        s.update(Action::DownloadAs);
+        assert!(matches!(s.confirm, Some(Confirm::DownloadAs(_))));
+        let effects = s.update(Action::Choose(5));
+        assert_eq!(effects, [Effect::Download { id: 0, video: video("a"), clip: None, quality: Some(DownloadQuality::Up(720)) }]);
+        assert!(s.confirm.is_none());
+        s.update(Action::DownloadAs);
+        assert!(s.update(Action::Choose(9)).is_empty(), "no such choice");
+        assert!(s.confirm.is_none());
+        s.update(Action::DownloadAs);
+        assert!(s.update(Action::Confirm(false)).is_empty());
+        assert!(s.confirm.is_none(), "another key cancels");
+        let mut s = with_videos(&["a"]);
+        s.update(Action::DownloadAs);
+        match s.update(Action::Choose(8)).as_slice() {
+            [Effect::Download { quality: Some(DownloadQuality::Audio), .. }] => {}
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn downloads_show_progress_finish_and_can_be_cancelled() {
         let mut s = with_videos(&["a", "b"]);
-        assert_eq!(s.update(Action::Download), [Effect::Download { id: 0, video: video("a"), clip: None }]);
+        assert_eq!(s.update(Action::Download), [Effect::Download { id: 0, video: video("a"), clip: None, quality: None }]);
         assert!(s.update(Action::Download).is_empty(), "already downloading");
         s.stack.last_mut().unwrap().selected = 1;
-        assert_eq!(s.update(Action::Download), [Effect::Download { id: 1, video: video("b"), clip: None }]);
+        assert_eq!(s.update(Action::Download), [Effect::Download { id: 1, video: video("b"), clip: None, quality: None }]);
         assert_eq!(s.downloading(), 2);
         open(&mut s, Section::Descargas);
         assert_eq!(s.listing().unwrap().kind, ListKind::Downloads);
@@ -6700,7 +6776,7 @@ mod tests {
     #[test]
     fn download_selected_video() {
         let mut s = with_videos(&["a"]);
-        assert_eq!(s.update(Action::Download), vec![Effect::Download { id: 0, video: video("a"), clip: None }]);
+        assert_eq!(s.update(Action::Download), vec![Effect::Download { id: 0, video: video("a"), clip: None, quality: None }]);
         s.focus = Focus::Menu;
         assert!(s.update(Action::Download).is_empty());
     }

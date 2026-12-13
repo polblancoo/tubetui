@@ -87,7 +87,7 @@ an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
   watch later, download, like, channel, subscribe, close the tab, delete…
 - **Subscribe / unsubscribe** (`s`, unsubscribing asks first), **like /
   dislike** (`g` / `G`, again takes it back), **watch later** (`l`),
-  **download** with subtitles (`d`), open the **channel** (`c`)
+  **download** with subtitles (`d`, or `D` to pick the quality: best, 2160p…360p, audio only), open the **channel** (`c`)
 - **Comments**: next to *Up next* when the video plays in its own window or
   as audio only (in terminals 100 columns wide or more); `PgUp` / `PgDn`
   scroll them
@@ -324,6 +324,7 @@ autoplay = true          # play the next Up next video when one ends
 one_video = false        # playing a video closes the one before it
 fast = false             # experimental: start videos without waiting for yt-dlp (it stays as the fallback)
 sync_youtube_history = false  # mark naturally finished videos watched on YouTube
+# mpv_parameters = "--profile=fast --scale=bilinear"  # extra mpv options for tubetui only, after its own (mpv.conf untouched)
 
 [media]
 video_dirs = ["~/Videos"]

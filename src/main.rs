@@ -20,8 +20,8 @@ use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 
 use tubetui::anim::Animations;
-use tubetui::app::{Action, Effect, Playback, PlayerCommand, SettingValue, State};
-use tubetui::config::{self, Config, PROXY_VARS, PlayerMode};
+use tubetui::app::{Action, DownloadQuality, Effect, Playback, PlayerCommand, SettingValue, State};
+use tubetui::config::{self, Config, PROXY_VARS, PlayerConfig, PlayerMode};
 use tubetui::fast::Direct;
 use tubetui::domain::{Live, TabId, Video};
 use tubetui::i18n::Lang;
@@ -1254,12 +1254,19 @@ impl Runtime {
                     self.send(Action::Status(note));
                 }
             }
-            Effect::Download { id, video, clip } => {
+            Effect::Download { id, video, clip, quality } => {
                 let dir = self.download_dir();
                 // Hidden, so Mis videos does not list it.
                 let temp = dir.join(format!(".tubetui-{}-{id}", std::process::id()));
                 let player = &self.state.config.player;
-                let (format, sub_lang) = (player::ytdl_format(player, Mode::Window), player.sub_lang.clone());
+                let format = match quality {
+                    None => player::ytdl_format(player, Mode::Window),
+                    Some(DownloadQuality::Up(height)) => {
+                        player::ytdl_format(&PlayerConfig { max_height: height, ..player.clone() }, Mode::Window)
+                    }
+                    Some(DownloadQuality::Audio) => player::audio_format(player),
+                };
+                let sub_lang = player.sub_lang.clone();
                 let cookies = self.cookies.clone();
                 let slot = Arc::new(Mutex::new(None));
                 self.downloads.insert(id, Arc::clone(&slot));

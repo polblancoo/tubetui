@@ -319,12 +319,37 @@ pub fn mpv_args(launch: &Launch, geometry: Option<Geometry>, ipc: &str) -> Vec<S
             args.push(format!("--sub-file={url}"));
         }
     }
+    args.extend(split_parameters(&config.mpv_parameters));
     args.push("--".into());
     match direct {
         Some(direct) => args.push(direct.source.clone()),
         None => args.extend(queue.iter().cloned()),
     }
     args
+}
+
+/// The words of a command line: spaces separate, quotes keep words together.
+/// A leftover `--` is dropped so it cannot turn the video into a file name.
+fn split_parameters(text: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote, mut open) = (Vec::new(), String::new(), None, false);
+    for c in text.chars() {
+        match (c, quote) {
+            ('"' | '\'', None) => (quote, open) = (Some(c), true),
+            (q, Some(open_q)) if q == open_q => quote = None,
+            (c, None) if c.is_whitespace() => {
+                if open {
+                    words.push(std::mem::take(&mut word));
+                    open = false;
+                }
+            }
+            (c, _) => (word.push(c), open = true).1,
+        }
+    }
+    if open {
+        words.push(word);
+    }
+    words.retain(|w| w != "--");
+    words
 }
 
 /// X11 instance name of overlay windows, to tell them apart.
@@ -1611,6 +1636,28 @@ mod tests {
         let log = "[  1.9][v][ytdl_hook] stderr: ERROR: x\n[  1.9][e][ytdl_hook] ERROR: [youtube] abc: Sign in to confirm your age\n[  2.0][d][cplayer] bye\n";
         assert_eq!(failure_in(log).as_deref(), Some("Sign in to confirm your age"));
         assert_eq!(failure_in("[  1.9][v][cplayer] fine\n"), None);
+    }
+
+    #[test]
+    fn mpv_parameters_are_split_like_a_command_line() {
+        assert_eq!(
+            split_parameters("--profile=high-quality  --title=\"a b\" -- --deband"),
+            ["--profile=high-quality", "--title=a b", "--deband"]
+        );
+        assert!(split_parameters("   ").is_empty());
+        let config = PlayerConfig { mpv_parameters: "--scale=bilinear".into(), ..Default::default() };
+        let launch = Launch {
+            config: &config,
+            mode: Mode::Window,
+            cookies: None,
+            queue: &["u".to_string()],
+            audio_only: false,
+            start: None,
+            direct: None,
+        };
+        let args = mpv_args(&launch, None, "ipc");
+        let at = args.iter().position(|a| a == "--scale=bilinear").unwrap();
+        assert_eq!(args[at + 1], "--");
     }
 
     #[test]

@@ -134,6 +134,10 @@ pub struct PlayerConfig {
     pub one_video: bool,
     /// Record naturally completed videos in YouTube history.
     pub sync_youtube_history: bool,
+    /// Extra mpv options written as on the command line, e.g.
+    /// `--profile=fast --scale=bilinear`. They come after tubetui's own, so
+    /// they win, and leave `mpv.conf` alone.
+    pub mpv_parameters: String,
 }
 
 fn default_true() -> bool {
@@ -501,6 +505,7 @@ impl Default for PlayerConfig {
             fast: false,
             one_video: false,
             sync_youtube_history: false,
+            mpv_parameters: String::new(),
         }
     }
 }
@@ -645,6 +650,10 @@ mod tests {
     #[test]
     fn finished_video_history_setting_loads_from_toml() {
         assert!(!Config::from_toml("[player]\nautoplay = false").unwrap().player.sync_youtube_history);
+        assert_eq!(
+            Config::from_toml("[player]\nmpv_parameters = \"--scale=bilinear\"").unwrap().player.mpv_parameters,
+            "--scale=bilinear"
+        );
         assert!(Config::from_toml("[player]\nsync_youtube_history = true").unwrap().player.sync_youtube_history);
     }
 

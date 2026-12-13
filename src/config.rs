@@ -465,7 +465,9 @@ impl SearchStart {
 #[serde(default, deny_unknown_fields)]
 pub struct SearchConfig {
     /// What `/` searches for first (`Tab` still changes it while typing).
-    pub start: SearchStart,
+    /// Unset: everything, or videos when an Invidious instance is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<SearchStart>,
     /// Videos fetched per list.
     pub results: u32,
     /// What "Descubrir" looks for, e.g. `["rust", "nba", "jazz"]`.
@@ -534,7 +536,7 @@ impl Default for UiConfig {
 
 impl Default for SearchConfig {
     fn default() -> Self {
-        Self { start: SearchStart::All, results: 60, topics: Vec::new(), invidious: String::new() }
+        Self { start: None, results: 60, topics: Vec::new(), invidious: String::new() }
     }
 }
 

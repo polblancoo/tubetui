@@ -308,7 +308,7 @@ browser = "brave+GNOMEKEYRING:Default"  # yt-dlp --cookies-from-browser syntax
 cookies_file = ""                       # imported cookies.txt, wins over browser
 
 [search]
-start = "all"            # what `/` searches first: all | videos | channels | playlists
+# start = "all"          # what `/` searches first: all | videos | channels | playlists (unset: all, or videos with Invidious)
 
 [player]
 mode = "window"          # window (default) | auto | embedded | overlay

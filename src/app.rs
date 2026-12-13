@@ -1846,7 +1846,7 @@ impl State {
                 self.tr(es, en).into()
             }
             Setting::PreferCodec => codec_name(&player.prefer_codec, lang).into(),
-            Setting::SearchStart => match self.config.search.start {
+            Setting::SearchStart => match self.search_start() {
                 SearchStart::All => self.tr("todo", "everything"),
                 SearchStart::Videos => self.tr("videos", "videos"),
                 SearchStart::Channels => self.tr("canales", "channels"),
@@ -2845,8 +2845,9 @@ impl State {
                 save("player", "prefer_codec", SettingValue::Text(self.config.player.prefer_codec.clone()))
             }
             Setting::SearchStart => {
-                self.config.search.start = self.config.search.start.next();
-                save("search", "start", SettingValue::Text(self.config.search.start.as_str().into()))
+                let next = self.search_start().next();
+                self.config.search.start = Some(next);
+                save("search", "start", SettingValue::Text(next.as_str().into()))
             }
             Setting::Quality => {
                 player.max_height = next_quality(player.max_height);
@@ -3096,16 +3097,26 @@ impl State {
     fn search(&mut self) {
         let in_channel =
             self.active == 0 && matches!(self.stack.last(), Some(Listing { kind: ListKind::Channel(_), .. }));
-        if in_channel || !self.config.search.invidious.is_empty() {
+        if in_channel {
             self.search_videos();
             return;
         }
-        match self.config.search.start {
+        // Unset, an Invidious instance means videos (what it is for); a choice always wins.
+        match self.search_start() {
             SearchStart::All => self.start_prompt(Prompt::Everything, String::new()),
             SearchStart::Videos => self.search_videos(),
             SearchStart::Channels => self.start_prompt(Prompt::Channels, String::new()),
             SearchStart::Playlists => self.start_prompt(Prompt::Playlists, String::new()),
         }
+    }
+
+    /// What `/` starts with: my choice, else everything (videos with Invidious).
+    fn search_start(&self) -> SearchStart {
+        self.config.search.start.unwrap_or(if self.config.search.invidious.is_empty() {
+            SearchStart::All
+        } else {
+            SearchStart::Videos
+        })
     }
 
     fn search_videos(&mut self) {
@@ -5466,16 +5477,16 @@ mod tests {
             (SearchStart::Channels, Prompt::Channels),
             (SearchStart::Playlists, Prompt::Playlists),
         ] {
-            s.config.search.start = start;
+            s.config.search.start = Some(start);
             s.prompt = None;
             s.update(Action::FocusSearch);
             assert_eq!(s.prompt, Some(prompt));
         }
-        s.config.search.start = SearchStart::Videos;
+        s.config.search.start = Some(SearchStart::Videos);
         s.prompt = None;
         s.update(Action::FocusSearch);
         assert!(matches!(s.prompt, Some(Prompt::Videos { .. })));
-        s.config.search.start = SearchStart::Playlists;
+        s.config.search.start = Some(SearchStart::Playlists);
         assert_eq!(
             change(&mut s, Setting::SearchStart),
             [saved("search", "start", SettingValue::Text("all".into()))]
@@ -5484,6 +5495,18 @@ mod tests {
             change(&mut s, Setting::PreferCodec)[0],
             saved("player", "prefer_codec", SettingValue::Text("vp".into()))
         );
+    }
+
+    #[test]
+    fn invidious_only_decides_slash_when_i_chose_nothing() {
+        let mut s = state();
+        s.config.search.invidious = "https://inv.example.org".into();
+        s.update(Action::FocusSearch);
+        assert!(matches!(s.prompt, Some(Prompt::Videos { .. })), "unset: videos");
+        s.config.search.start = Some(SearchStart::All);
+        s.prompt = None;
+        s.update(Action::FocusSearch);
+        assert_eq!(s.prompt, Some(Prompt::Everything), "my choice wins over Invidious");
     }
 
     #[test]

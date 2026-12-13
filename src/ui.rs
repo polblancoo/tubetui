@@ -648,7 +648,14 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
         let note = lang.pick("🎧 Solo audio · a vuelve al video", "🎧 Sound only · a brings the video back");
         lines.push(Line::from(note).fg(teal()));
     }
-    if tab.ended {
+    if tab.playback_failed {
+        let note = if state.key_context().related {
+            lang.pick("Falló la reproducción · Espacio para reintentar", "Playback failed · Space to retry")
+        } else {
+            lang.pick("Falló la reproducción · Enter para reintentar", "Playback failed · Enter to retry")
+        };
+        lines.push(Line::from(note).fg(yellow()));
+    } else if tab.ended {
         let note = lang.pick("⏹ Video cerrado · Enter lo vuelve a ver", "⏹ Video closed · Enter plays it again");
         lines.push(Line::from(note).fg(yellow()));
     }
@@ -1874,7 +1881,9 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             key("Tab", "volver al video", "back to the video"),
             key("l / w", "ver después / en YouTube", "watch later / on YouTube"),
             key("c", "canal", "channel"),
-            if state.active_tab().is_some_and(|t| t.ended) {
+            if state.active_tab().is_some_and(|t| t.playback_failed) {
+                key(lang.pick("espacio", "space"), "reintentar", "retry")
+            } else if state.active_tab().is_some_and(|t| t.ended) {
                 key(lang.pick("espacio", "space"), "volver a verlo", "play it again")
             } else {
                 key(lang.pick("espacio", "space"), "pausa", "pause")
@@ -1891,7 +1900,9 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
         if state.related_shown().is_some() {
             keys.insert(0, key("Tab", "A continuación", "Up next"));
         }
-        if state.active_tab().is_some_and(|t| t.ended) {
+        if state.active_tab().is_some_and(|t| t.playback_failed) {
+            keys.insert(0, key("Enter", "reintentar", "retry"));
+        } else if state.active_tab().is_some_and(|t| t.ended) {
             keys.insert(0, key("Enter", "volver a verlo", "play it again"));
         }
         keys.extend(rows(keymap::ON_VIDEO));
@@ -3183,6 +3194,18 @@ mod tests {
         assert_eq!(hints(&s)[0].1, "ver");
         s.video_window = false;
         assert_eq!(thumbnail_area(&s, screen_area), None, "embedded: the video covers the tab");
+    }
+
+    #[test]
+    fn failed_video_offers_retry_until_enter_is_pressed() {
+        let mut s = with_tab();
+        let id = s.active_tab().unwrap().id;
+        s.update(Action::PlayerClosed(id, Some("HTTP 403 Forbidden".into()), false));
+        let screen = render(&s);
+        assert!(screen.contains("HTTP 403 Forbidden") && screen.contains("Enter para reintentar"), "{screen}");
+        assert_eq!(hints(&s)[0].1, "reintentar");
+        s.update(Action::Enter);
+        assert!(!render(&s).contains("reintentar"));
     }
 
     #[test]

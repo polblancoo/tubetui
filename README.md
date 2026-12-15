@@ -525,15 +525,15 @@ with a bug or an idea, or send a pull request.
 
 ### Versions
 
-The same list is on the **About** page. Full notes for each one are on the
+The same list is on the **About** page (the details of each feature are in the sections above). Full notes for each one are on the
 [releases page](https://github.com/polblancoo/tubetui/releases).
 
 | Version | What it brought |
 |---|---|
-| 0.13 | queue (`q`), sort (`o`), chapters (`C`), word search in subtitles (`F`), clips (`X`), groups of channels (`u`/`U`), AI summary (`S`) saved as Markdown, `--new`, more themes, download quality menu (`D`), `mpv_parameters`, history and icons off, results per list, why a video failed and Enter to retry |
-| 0.12 | history search, pictures for channels and playlists, resizable columns, hide Up next / comments |
-| 0.11 | thumbnails in any terminal, YouTube's Watch later |
-| 0.10 | general search, channel pages, local subscriptions, fast playback, in-app updates |
+| 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry |
+| 0.12 | history search, channel pictures, resizable columns |
+| 0.11 | thumbnails anywhere, YouTube's Watch later |
+| 0.10 | general search, channel pages, in-app updates |
 
 ## Disclaimer
 

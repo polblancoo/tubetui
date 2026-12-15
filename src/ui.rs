@@ -2114,11 +2114,11 @@ fn draw_help(frame: &mut Frame, lang: Lang) {
     let below = Rect { x: area.x, y: area.bottom(), width: area.width, height: 1 };
     if below.bottom() <= frame.area().bottom() {
         let line = Line::from(vec![
-            Span::styled(" ★ 0.13 ", Style::new().fg(green()).bold()),
+            Span::styled(format!(" ★ {} ", RELEASES[0].0), Style::new().fg(green()).bold()),
             Span::styled(
                 lang.pick(
-                    "cola · orden · capítulos · clips · grupos · resumen IA",
-                    "queue · sort · chapters · clips · groups · AI summary",
+                    "clips · grupos · resumen IA · calidad al descargar · reintento",
+                    "clips · groups · AI summary · download quality · retry",
                 ),
                 fg(),
             ),
@@ -2486,13 +2486,8 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
     // Under the donation addresses: what changed, newest first, and how to help.
     lines.push(Line::from(""));
     lines.push(Line::from(lang.pick("── Novedades ──", "── What's new ──")).fg(yellow()).bold());
-    let versions = [
-        ("0.13", lang.pick("cola, orden, capítulos, clips, grupos, resumen con IA", "queue, sort, chapters, clips, groups, AI summary")),
-        ("0.12", lang.pick("buscar en el historial, fotos de canales, columnas ajustables", "history search, channel pictures, resizable columns")),
-        ("0.11", lang.pick("miniaturas en cualquier terminal, Ver más tarde de YouTube", "thumbnails anywhere, YouTube's Watch later")),
-        ("0.10", lang.pick("búsqueda general, páginas de canal, actualizar desde la app", "general search, channel pages, in-app updates")),
-    ];
-    for (n, (version, what)) in versions.into_iter().enumerate() {
+    for (n, (version, es, en)) in RELEASES.iter().enumerate() {
+        let what: &str = lang.pick(es, en);
         let (tag, text) = if n == 0 { (Style::new().fg(green()).bold(), Style::new().fg(green())) } else { (Style::new().fg(magenta()), Style::new().fg(fg())) };
         lines.push(Line::from(vec![Span::styled(format!("{version:>12}  "), tag), Span::styled(what, text)]));
     }
@@ -2512,6 +2507,32 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
     let about = Paragraph::new(lines).alignment(Alignment::Center).wrap(ratatui::widgets::Wrap { trim: false });
     frame.render_widget(about.block(panel(title, purple())), area);
 }
+
+/// What each release line brought, newest first: the About page, `README.md`
+/// (English) and `README.es.md` (Spanish) all show this list, and a test keeps
+/// them equal. A new `0.N` goes on top; a patch release adds to its line.
+pub const RELEASES: &[(&str, &str, &str)] = &[
+    (
+        "0.13",
+        "cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento",
+        "queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry",
+    ),
+    (
+        "0.12",
+        "buscar en el historial, fotos de canales, columnas ajustables",
+        "history search, channel pictures, resizable columns",
+    ),
+    (
+        "0.11",
+        "miniaturas en cualquier terminal, Ver más tarde de YouTube",
+        "thumbnails anywhere, YouTube's Watch later",
+    ),
+    (
+        "0.10",
+        "búsqueda general, páginas de canal, actualizar desde la app",
+        "general search, channel pages, in-app updates",
+    ),
+];
 
 fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let [row] = Layout::vertical([Constraint::Length(height.min(area.height))]).flex(Flex::Center).areas(area);
@@ -2702,6 +2723,18 @@ mod tests {
         };
         assert_eq!(col("name CCHAN"), col("VCHAN"), "{screen}");
         assert_eq!(col("PTITLE"), col("VTITLE"), "{screen}");
+    }
+
+    #[test]
+    fn the_release_list_is_current_and_the_same_in_about_and_both_readmes() {
+        let version = env!("CARGO_PKG_VERSION");
+        let line = version.rsplit_once('.').unwrap().0;
+        assert_eq!(RELEASES[0].0, line, "add this release to RELEASES (ui.rs), README.md and README.es.md");
+        let (en, es) = (include_str!("../README.md"), include_str!("../README.es.md"));
+        for (v, spanish, english) in RELEASES {
+            assert!(en.contains(&format!("| {v} | {english} |")), "README.md: {v}");
+            assert!(es.contains(&format!("| {v} | {spanish} |")), "README.es.md: {v}");
+        }
     }
 
     #[test]

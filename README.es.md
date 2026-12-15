@@ -210,6 +210,18 @@ Otras formas de ayudar, todas gratis: **[dale una estrella al repositorio](https
 contáselo a un amigo, [abrí un issue](https://github.com/polblancoo/tubetui/issues)
 con un error o una idea, o mandá un pull request.
 
+### Versiones
+
+La misma lista está en la página **Acerca de**. Las notas completas de cada una
+están en la [página de releases](https://github.com/polblancoo/tubetui/releases).
+
+| Versión | Qué trajo |
+|---|---|
+| 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento |
+| 0.12 | buscar en el historial, fotos de canales, columnas ajustables |
+| 0.11 | miniaturas en cualquier terminal, Ver más tarde de YouTube |
+| 0.10 | búsqueda general, páginas de canal, actualizar desde la app |
+
 ## Aviso
 
 tubetui usa la API interna no oficial de YouTube y la sesión de tu navegador.

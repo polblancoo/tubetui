@@ -31,6 +31,12 @@ Cada video se abre en su propia pestaña. La interfaz está en español e inglé
 
 ![Un video de YouTube reproduciéndose dentro de tubetui, en kitty](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/video.png)
 
+![Búsqueda de canales con la foto y la descripción del canal junto a la lista](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/channels.png)
+
+![El menú de descarga: elegí la calidad, o solo audio, antes de descargar](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/download.png)
+
+![La página Acerca de: enlaces, donaciones y novedades de cada versión](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/about.png)
+
 > Esta es una versión resumida. La referencia completa (modo overlay, bandeja del
 > sistema, tmux/zellij, configuración, proxy, Invidious…) está en el
 > [README en inglés](https://github.com/polblancoo/tubetui/blob/main/README.md).

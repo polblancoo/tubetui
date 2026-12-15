@@ -34,6 +34,12 @@ own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 
 ![The keyboard shortcuts help, with the video tab's keys](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/help.png)
 
+![Channel search with the channel's picture and description beside the list](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/channels.png)
+
+![The download menu: pick the quality, or audio only, before downloading](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/download.png)
+
+![The About page: links, donations and what's new in each version](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/about.png)
+
 ## The menu
 
 Six entries; each one's pages are **sub-tabs** above the list. `↑` `↓` choose

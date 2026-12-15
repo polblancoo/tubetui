@@ -40,8 +40,6 @@ own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 
 ![Settings: every option in groups, with its current value](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/settings.png)
 
-![The About page: links, donations and what's new in each version](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/about.png)
-
 ## The menu
 
 Six entries; each one's pages are **sub-tabs** above the list. `↑` `↓` choose

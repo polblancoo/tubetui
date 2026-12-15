@@ -20,7 +20,7 @@ use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 
 use tubetui::anim::Animations;
-use tubetui::app::{Action, DownloadQuality, Effect, Playback, PlayerCommand, SettingValue, State};
+use tubetui::app::{Action, Divider, DownloadQuality, Effect, Playback, PlayerCommand, SettingValue, State};
 use tubetui::config::{self, Config, PROXY_VARS, PlayerConfig, PlayerMode};
 use tubetui::fast::Direct;
 use tubetui::domain::{Live, TabId, Video};
@@ -679,6 +679,12 @@ impl Runtime {
                         self.away = false;
                         dirty = true;
                     }
+                    // Dragging a border: the width follows the pointer, and is saved when it lets go.
+                    Event::Mouse(m) if self.state.drag.is_some() => {
+                        let screen = terminal.size()?.into();
+                        pending.extend(self.state.drag.and_then(|d| Self::dragged(&self.state, screen, d, m)));
+                        dirty = true;
+                    }
                     Event::Mouse(m) => {
                         let double = m.kind == MouseEventKind::Down(MouseButton::Left) && {
                             let again = self
@@ -942,6 +948,17 @@ impl Runtime {
         let video = self.videos.get(&id)?.id.clone();
         let seconds = |s: Option<f64>| s.filter(|s| s.is_finite() && *s >= 0.0).map(|s| s as u32);
         Some(Action::Stopped { video, position: seconds(info.position), duration: seconds(info.duration) })
+    }
+
+    /// What the mouse does to a border it is dragging.
+    fn dragged(state: &State, screen: Rect, divider: Divider, m: ratatui::crossterm::event::MouseEvent) -> Option<Action> {
+        match m.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                ui::drag_width(state, screen, divider, m.column).map(|width| Action::SetWidth(divider, width))
+            }
+            // A release we never saw (outside the window) must not leave it stuck.
+            _ => Some(Action::EndDrag),
+        }
     }
 
     /// The video played to the end, not closed halfway.

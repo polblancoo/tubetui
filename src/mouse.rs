@@ -47,6 +47,7 @@ pub fn actions(
         (MouseEventKind::Down(MouseButton::Right), Spot::Row(i)) => vec![Action::Select(i), menu(true)],
         (MouseEventKind::Down(MouseButton::Right), Spot::Tab(i)) if i > 0 => vec![Action::GoTab(i), menu(false)],
         (MouseEventKind::Down(MouseButton::Right), Spot::Video | Spot::Progress(_)) => vec![menu(false)],
+        (MouseEventKind::Down(MouseButton::Left), Spot::Divider(divider)) => vec![Action::StartDrag(divider)],
         (MouseEventKind::Down(MouseButton::Left), Spot::Section(i)) => vec![Action::OpenSection(i)],
         (MouseEventKind::Down(MouseButton::Left), Spot::Tab(i)) => vec![Action::GoTab(i)],
         (MouseEventKind::Down(MouseButton::Left), Spot::Row(i)) if double => vec![Action::Select(i), Action::Enter],
@@ -111,6 +112,15 @@ mod tests {
         assert_eq!(actions(&s, Some(Spot::MenuItem(1)), CLICK, false, AT), [Action::MenuPick(1)]);
         assert_eq!(actions(&s, Some(Spot::MenuItem(1)), MouseEventKind::Moved, false, AT), [Action::Select(1)]);
         assert_eq!(actions(&s, Some(Spot::Row(0)), CLICK, false, AT), [Action::Back], "outside: closes");
+    }
+
+    #[test]
+    fn a_click_on_a_border_takes_hold_of_it() {
+        let s = state();
+        assert_eq!(
+            actions(&s, Some(Spot::Divider(crate::app::Divider::Menu)), CLICK, false, AT),
+            [Action::StartDrag(crate::app::Divider::Menu)]
+        );
     }
 
     #[test]

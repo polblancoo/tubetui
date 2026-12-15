@@ -79,6 +79,8 @@ vuelve.
 - **Mouse**: clic selecciona, doble clic abre, la rueda desplaza (sobre el
   video: volumen), clic en la barra salta; el **clic derecho** abre un menú con
   lo que se puede hacer ahí
+- **Arrastrá los bordes** entre el menú, la lista y la vista previa para cambiar
+  su ancho (también con `{` `}` y `<` `>`); los anchos se recuerdan
 - **Suscribirse** (`s`), **me gusta / no me gusta** (`g` / `G`), **ver después**
   (`l`), **descargar** con subtítulos (`d`, o `D` para elegir la calidad: la
   mejor, 2160p…360p, solo audio), abrir el **canal** (`c`)

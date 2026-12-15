@@ -12,7 +12,7 @@ use ratatui::widgets::{
 };
 
 use crate::app::SettingsGroup;
-use crate::app::{DownloadQuality, PREVIEW_WIDTHS, VideoSort,
+use crate::app::{Divider, DownloadQuality, MENU_WIDTHS, PREVIEW_WIDTHS, VideoSort,
     Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
 use crate::config::{IconSet, Language, donations};
@@ -333,6 +333,8 @@ pub enum Spot {
     Progress(u32),
     /// A line of the right-click menu.
     MenuItem(usize),
+    /// A border between panels, to drag.
+    Divider(Divider),
 }
 
 /// What is at cell (`x`, `y`), laid out as [`draw`] does it.
@@ -359,6 +361,19 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
             start = end + 1;
         }
         return None;
+    }
+    // The two cells of a border: the edge of each panel.
+    if let Some(side) = areas.sidebar
+        && (side.y..side.bottom()).contains(&y)
+        && (x == side.right() - 1 || x == side.right())
+    {
+        return Some(Spot::Divider(Divider::Menu));
+    }
+    if let Some((_, preview)) = preview_area(state, screen)
+        && (preview.y..preview.bottom()).contains(&y)
+        && (x == preview.x || x + 1 == preview.x)
+    {
+        return Some(Spot::Divider(Divider::Preview));
     }
     if let Some(side) = areas.sidebar.filter(|a| a.contains(at)) {
         let inner = Block::bordered().inner(side);
@@ -409,6 +424,33 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
         _ => rest,
     };
     list_row(Block::bordered().inner(list), listing.selected, listing.items.len(), at)
+}
+
+/// The page area of a list and its preview panel, when the list has one.
+fn preview_area(state: &State, screen: Rect) -> Option<(Rect, Rect)> {
+    if state.active_tab().is_some() || state.prompt == Some(Prompt::CookiesFile) {
+        return None;
+    }
+    let listing = state.listing()?;
+    if !matches!(listing.items, Items::Videos(_) | Items::Channels(_) | Items::Results(_) | Items::Playlists(_)) {
+        return None;
+    }
+    let (_, rest) = split_prompt(state, layout(state, screen).0.content);
+    Some((rest, split_preview(state, rest).1?))
+}
+
+/// How wide a panel gets when its `divider` is dragged to column `x`.
+pub fn drag_width(state: &State, screen: Rect, divider: Divider, x: u16) -> Option<u16> {
+    match divider {
+        Divider::Menu => {
+            let side = areas(screen, state.menu_width()).sidebar?;
+            Some((x + 1).saturating_sub(side.x).clamp(*MENU_WIDTHS.start(), *MENU_WIDTHS.end()))
+        }
+        Divider::Preview => {
+            let (page, _) = preview_area(state, screen)?;
+            Some(page.right().saturating_sub(x).clamp(*PREVIEW_WIDTHS.start(), *PREVIEW_WIDTHS.end()))
+        }
+    }
 }
 
 /// The row of a list (drawn in `inner`, `selected` of `len`) at `at`.
@@ -2735,6 +2777,24 @@ mod tests {
             assert!(en.contains(&format!("| {v} | {english} |")), "README.md: {v}");
             assert!(es.contains(&format!("| {v} | {spanish} |")), "README.es.md: {v}");
         }
+    }
+
+    #[test]
+    fn the_borders_of_the_panels_can_be_found_and_dragged() {
+        let screen = Rect::new(0, 0, 140, 40);
+        let mut s = with_items(Items::Videos(vec![video("a")]));
+        s.update(Action::GoTab(0));
+        let side = areas(screen, s.menu_width()).sidebar.unwrap();
+        let at = |s: &State, x, y| spot(s, None, screen, x, y);
+        assert_eq!(at(&s, side.right() - 1, 10), Some(Spot::Divider(Divider::Menu)));
+        assert_eq!(at(&s, side.right(), 10), Some(Spot::Divider(Divider::Menu)));
+        assert_eq!(drag_width(&s, screen, Divider::Menu, 29), Some(30));
+        assert_eq!(drag_width(&s, screen, Divider::Menu, 2), Some(*MENU_WIDTHS.start()));
+        let (page, preview) = preview_area(&s, screen).expect("a wide screen has a preview");
+        assert_eq!(at(&s, preview.x, preview.y + 3), Some(Spot::Divider(Divider::Preview)));
+        assert_eq!(at(&s, preview.x - 1, preview.y + 3), Some(Spot::Divider(Divider::Preview)));
+        assert_eq!(drag_width(&s, screen, Divider::Preview, page.right() - 50), Some(50));
+        assert_eq!(drag_width(&s, screen, Divider::Preview, 0), Some(*PREVIEW_WIDTHS.end()));
     }
 
     #[test]

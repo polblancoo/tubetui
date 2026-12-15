@@ -747,6 +747,15 @@ fn filter_items(items: &Items, query: &str) -> Items {
 }
 
 /// How narrow and how wide the menu and the preview panel can get.
+/// A border the mouse can drag to resize a panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Divider {
+    /// Between the menu and the page.
+    Menu,
+    /// Between a list and its preview panel.
+    Preview,
+}
+
 pub const MENU_WIDTHS: std::ops::RangeInclusive<u16> = 16..=50;
 pub const PREVIEW_WIDTHS: std::ops::RangeInclusive<u16> = 30..=100;
 
@@ -1031,6 +1040,12 @@ pub enum Action {
     ToggleComments,
     /// Make the menu, or the preview panel, wider (positive) or narrower.
     ResizeMenu(i16),
+    /// The mouse took hold of a border.
+    StartDrag(Divider),
+    /// The dragged border is now here: this wide (not saved until it lets go).
+    SetWidth(Divider, u16),
+    /// The mouse let go: keep the widths.
+    EndDrag,
     ResizePreview(i16),
     /// A new version was installed (its number), or why not.
     SelfUpdated(Result<String, String>),
@@ -1439,6 +1454,8 @@ pub struct State {
     pub help: bool,
     /// The active video fills the terminal.
     pub fullscreen: bool,
+    /// The border being dragged with the mouse.
+    pub drag: Option<Divider>,
     /// The logo shown when the app opens (set by the runtime), until a key or a moment passes.
     pub splash: bool,
     pub focus: Focus,
@@ -1537,6 +1554,7 @@ impl State {
             prefix: false,
             help: false,
             fullscreen: false,
+            drag: None,
             menu: 0,
             opened: None,
             prompt: None,
@@ -2465,6 +2483,23 @@ impl State {
             }
             Action::ToggleRelated => return self.toggle_related(),
             Action::ToggleComments => return self.toggle_comments(),
+            Action::StartDrag(divider) => self.drag = Some(divider),
+            Action::SetWidth(divider, width) => match divider {
+                Divider::Menu => {
+                    self.config.ui.sidebar_width = width.clamp(*MENU_WIDTHS.start(), *MENU_WIDTHS.end());
+                }
+                Divider::Preview => {
+                    self.config.ui.preview_width = width.clamp(*PREVIEW_WIDTHS.start(), *PREVIEW_WIDTHS.end());
+                }
+            },
+            Action::EndDrag => {
+                let Some(divider) = self.drag.take() else { return Vec::new() };
+                let (key, width) = match divider {
+                    Divider::Menu => ("sidebar_width", self.config.ui.sidebar_width),
+                    Divider::Preview => ("preview_width", self.config.ui.preview_width),
+                };
+                return vec![Effect::SaveSetting { table: "ui", key, value: SettingValue::Number(width.into()) }];
+            }
             Action::ResizeMenu(delta) => {
                 let width = &mut self.config.ui.sidebar_width;
                 *width = width.saturating_add_signed(delta).clamp(*MENU_WIDTHS.start(), *MENU_WIDTHS.end());

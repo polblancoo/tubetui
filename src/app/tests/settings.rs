@@ -186,3 +186,26 @@ fn the_proxy_is_edited_in_place() {
     assert_eq!(s.update(Action::Enter), [saved("network", "proxy", text(""))]);
     assert_eq!(s.setting_value(Setting::Proxy), "ninguno");
 }
+
+#[test]
+fn dragging_a_border_resizes_live_and_saves_when_it_lets_go() {
+    let mut s = state();
+    assert!(s.update(Action::StartDrag(Divider::Preview)).is_empty());
+    assert!(s.update(Action::SetWidth(Divider::Preview, 55)).is_empty(), "nothing saved mid-drag");
+    assert_eq!(s.config.ui.preview_width, 55);
+    s.update(Action::SetWidth(Divider::Preview, 500));
+    assert_eq!(s.config.ui.preview_width, *PREVIEW_WIDTHS.end(), "clamped");
+    s.update(Action::SetWidth(Divider::Preview, 60));
+    assert_eq!(
+        s.update(Action::EndDrag),
+        [Effect::SaveSetting { table: "ui", key: "preview_width", value: SettingValue::Number(60) }]
+    );
+    assert!(s.drag.is_none());
+    assert!(s.update(Action::EndDrag).is_empty(), "nothing held: nothing to save");
+    s.update(Action::StartDrag(Divider::Menu));
+    s.update(Action::SetWidth(Divider::Menu, 33));
+    assert_eq!(
+        s.update(Action::EndDrag),
+        [Effect::SaveSetting { table: "ui", key: "sidebar_width", value: SettingValue::Number(33) }]
+    );
+}

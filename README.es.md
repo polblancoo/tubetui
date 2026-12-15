@@ -219,7 +219,7 @@ están en la [página de releases](https://github.com/polblancoo/tubetui/release
 
 | Versión | Qué trajo |
 |---|---|
-| 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento |
+| 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse |
 | 0.12 | buscar en el historial, fotos de canales, columnas ajustables |
 | 0.11 | miniaturas en cualquier terminal, Ver más tarde de YouTube |
 | 0.10 | búsqueda general, páginas de canal, actualizar desde la app |

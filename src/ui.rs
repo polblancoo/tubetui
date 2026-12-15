@@ -2556,8 +2556,8 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
 pub const RELEASES: &[(&str, &str, &str)] = &[
     (
         "0.13",
-        "cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento",
-        "queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry",
+        "cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse",
+        "queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse",
     ),
     (
         "0.12",

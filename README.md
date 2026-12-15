@@ -532,7 +532,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
-| 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry |
+| 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse |
 | 0.12 | history search, channel pictures, resizable columns |
 | 0.11 | thumbnails anywhere, YouTube's Watch later |
 | 0.10 | general search, channel pages, in-app updates |

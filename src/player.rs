@@ -4,7 +4,7 @@
 //! hidden tabs switch to a null video output, so coming back is quick.
 
 use std::io::Write;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -725,13 +725,10 @@ impl Player {
         (!self.started.load(Ordering::Relaxed)).then(|| self.opened_at.elapsed())
     }
 
-    /// Why the video never loaded ("video unavailable", age restricted...),
-    /// if mpv gave up before playing anything.
-    pub fn failure(&self) -> Option<String> {
-        if self.started.load(Ordering::Relaxed) {
-            return None;
-        }
-        failure_in(&std::fs::read_to_string(&self.log).ok()?)
+    /// Called after retries, before dropping the player removes its log.
+    pub fn failure(&mut self) -> Option<String> {
+        let status = self.child.try_wait().ok()??;
+        exit_failure(status, (!self.started.load(Ordering::Relaxed)).then_some(self.log.as_path()))
     }
 
     /// Volume, quality and codec as mpv reports them.
@@ -934,9 +931,24 @@ fn log_path(ipc: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("{name}.log"))
 }
 
-/// The last error yt-dlp reported to mpv, without its `ERROR: [site] id:` prefix.
+fn exit_failure(status: ExitStatus, startup_log: Option<&std::path::Path>) -> Option<String> {
+    if status.success() {
+        return None;
+    }
+    // Once playback started, a startup warning may be unrelated to the exit.
+    let reason = startup_log.and_then(|path| std::fs::read_to_string(path).ok()).and_then(|log| failure_in(&log));
+    Some(reason.unwrap_or_else(|| format!("mpv ({status})")))
+}
+
+/// Prefer the extractor's explanation. A stream can also fail after extraction.
 fn failure_in(log: &str) -> Option<String> {
-    let line = log.lines().rev().find(|l| l.contains("[e][ytdl_hook] ERROR:"))?;
+    let Some(line) = log.lines().rev().find(|l| l.contains("[e][ytdl_hook] ERROR:")) else {
+        // Report the HTTP status without exposing the stream URL.
+        return log
+            .lines()
+            .any(|l| l.contains("][ffmpeg]") && l.ends_with("HTTP error 403 Forbidden"))
+            .then(|| "HTTP 403 Forbidden".into());
+    };
     let text = line.split("ERROR:").nth(1)?.trim();
     // "[youtube] abc123: Sign in to confirm your age" -> "Sign in to confirm your age"
     let text = match text.strip_prefix('[') {
@@ -1636,6 +1648,34 @@ mod tests {
         let log = "[  1.9][v][ytdl_hook] stderr: ERROR: x\n[  1.9][e][ytdl_hook] ERROR: [youtube] abc: Sign in to confirm your age\n[  2.0][d][cplayer] bye\n";
         assert_eq!(failure_in(log).as_deref(), Some("Sign in to confirm your age"));
         assert_eq!(failure_in("[  1.9][v][cplayer] fine\n"), None);
+    }
+
+    #[test]
+    fn reports_a_refused_stream_after_successful_extraction() {
+        let log = "[  1.0][v][ytdl_hook] youtube-dl succeeded!\n\
+                   [  1.1][w][ffmpeg] https: HTTP error 403 Forbidden\n\
+                   [  1.2][e][stream] Failed to open https://example.invalid/private\n\
+                   [  1.3][e][cplayer] No video or audio streams selected.\n";
+        assert_eq!(failure_in(log).as_deref(), Some("HTTP 403 Forbidden"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_failed_exits_report_errors_and_missing_logs_still_give_the_status() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let dir = crate::config::temp_dir("mpv-exit");
+        let path = dir.join("mpv.log");
+        let failed = ExitStatus::from_raw(2 << 8);
+        let fallback = format!("mpv ({failed})");
+        assert_eq!(exit_failure(failed, Some(&path)).as_ref(), Some(&fallback));
+        std::fs::write(&path, "[e][stream] Failed to open a stream").unwrap();
+        assert_eq!(exit_failure(failed, Some(&path)).as_ref(), Some(&fallback));
+        std::fs::write(&path, "[w][ffmpeg] https: HTTP error 403 Forbidden").unwrap();
+        assert_eq!(exit_failure(ExitStatus::default(), Some(&path)), None);
+        assert_eq!(exit_failure(failed, Some(&path)).as_deref(), Some("HTTP 403 Forbidden"));
+        assert_eq!(exit_failure(failed, None), Some(fallback));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

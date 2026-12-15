@@ -149,6 +149,28 @@ fn related_videos_take_the_keys_with_tab() {
 }
 
 #[test]
+fn enter_retries_the_failed_video_instead_of_the_previous_tab_or_up_next() {
+    let mut s = with_videos(&["a", "b"]);
+    s.video_window = true;
+    let a = play(&mut s, 0);
+    s.update(Action::PlayerClosed(a, None, false));
+    let b = play(&mut s, 1);
+    s.update(Action::Watched(b, Ok(Watch { related: vec![video("c")], ..Watch::default() })));
+    for _ in 0..2 {
+        assert!(s.update(Action::PlayerClosed(b, Some("HTTP 403 Forbidden".into()), false)).is_empty());
+        assert_eq!(s.active_tab().unwrap().id, b);
+        assert!(s.status.contains("HTTP 403 Forbidden"));
+        assert!(matches!(
+            s.update(Action::Enter).as_slice(),
+            [Effect::Open(id, p)] if *id == b && p.video == Some(video("b"))
+        ));
+        assert!(!s.status.contains("403"));
+        assert!(s.update(Action::Enter).is_empty());
+    }
+    assert_eq!(s.tabs.len(), 2);
+}
+
+#[test]
 fn a_closed_video_keeps_its_details_and_up_next() {
     let mut s = with_videos(&["a"]);
     s.video_window = true;
@@ -168,8 +190,8 @@ fn a_closed_video_keeps_its_details_and_up_next() {
         other => panic!("expected Open, got {other:?}"),
     }
     assert!(!s.active_tab().unwrap().ended);
-    s.update(Action::PlayerClosed(a, Some("falló".into()), false));
-    assert_eq!(s.tabs.len(), 1, "errors still close the tab");
+    s.update(Action::CloseTab);
+    assert_eq!(s.tabs.len(), 1);
     s.video_window = false;
     let r1 = s.tabs[0].id;
     s.update(Action::PlayerClosed(r1, None, false));

@@ -1353,6 +1353,8 @@ pub struct Tab {
     pub comments_from: usize,
     /// Its player is gone, but the details and "up next" stay; Enter plays again.
     pub ended: bool,
+    /// The last attempt failed. Keep Enter on this video for a manual retry.
+    pub playback_failed: bool,
     /// Language of the translated voice playing over it.
     pub voice: Option<&'static str>,
     /// What is said in it, once asked for (`F`), and whether it is being fetched.
@@ -1385,6 +1387,7 @@ impl Tab {
             comments: None,
             comments_from: 0,
             ended: false,
+            playback_failed: false,
             voice: None,
             transcript: None,
             transcribing: false,
@@ -1658,7 +1661,7 @@ impl State {
     /// A YouTube tab whose pane is free for the video's details and "Up next":
     /// the video plays in its own window, or there is no picture at all.
     pub fn details_shown(&self, tab: &Tab) -> bool {
-        tab.playback.video.is_some() && (self.video_window || tab.playback.audio_only)
+        tab.playback.video.is_some() && (self.video_window || tab.playback.audio_only || tab.playback_failed)
     }
 
     /// The active tab shows its related videos (details shown, list fetched).
@@ -2326,12 +2329,21 @@ impl State {
                         return effects;
                     }
                 }
-                let keep = error.is_none() && self.tabs.iter().any(|t| t.id == id && self.details_shown(t));
+                if let Some(reason) = error {
+                    if let Some(tab) = self.active_tab_mut().filter(|t| t.id == id && t.playback.video.is_some()) {
+                        tab.ended = true;
+                        tab.playback_failed = true;
+                        tab.on_related = false;
+                        self.fullscreen = false;
+                    } else {
+                        self.remove_tab(id);
+                    }
+                    self.status = reason;
+                    return Vec::new();
+                }
+                let keep = self.tabs.iter().any(|t| t.id == id && self.details_shown(t));
                 if !keep {
                     self.remove_tab(id);
-                    if let Some(error) = error {
-                        self.status = error;
-                    }
                     return Vec::new();
                 }
                 let tab = self.tabs.iter_mut().find(|t| t.id == id).expect("kept");
@@ -3745,7 +3757,9 @@ impl State {
                 items.extend(self.video_items());
                 return items;
             }
-            if tab.ended {
+            if tab.playback_failed {
+                items.push(item("Reintentar", "Retry", "Enter", Action::Enter));
+            } else if tab.ended {
                 items.push(item("Volver a verlo", "Play it again", "Enter", Action::Enter));
             } else {
                 items.push(item("Pausa / seguir", "Pause / resume", self.tr("espacio", "space"), Action::TogglePause));
@@ -4474,12 +4488,15 @@ impl State {
     fn replay(&mut self) -> Vec<Effect> {
         let resume = self.active_tab().and_then(|t| t.playback.video.as_ref()).and_then(|v| self.resume_at(&v.id));
         let Some(tab) = self.active_tab_mut().filter(|t| t.ended) else { return Vec::new() };
+        let retry = std::mem::take(&mut tab.playback_failed);
         tab.ended = false;
         tab.on_related = false;
         tab.skipped.clear();
-        tab.playback.start = resume;
+        tab.playback.start = if retry { resume.or(tab.playback.start) } else { resume };
         let (id, playback) = (tab.id, tab.playback.clone());
-        if let Some(start) = resume {
+        if retry {
+            self.status.clear();
+        } else if let Some(start) = resume {
             self.status = format!("⏯ {} {}", self.tr("Sigue desde", "Resuming at"), clock(start));
         }
         vec![Effect::Open(id, playback)]

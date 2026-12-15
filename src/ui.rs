@@ -496,6 +496,26 @@ pub fn context_area(menu: &ContextMenu, screen: Rect) -> Rect {
     }
 }
 
+/// Scripts whose letters join into clusters that terminals measure their own
+/// way (kitty draws `हि` in one cell, the width tables say two): the picture
+/// and the columns drift apart and leave pieces of text behind.
+fn joins_unreliably(c: char) -> bool {
+    matches!(c, '\u{0900}'..='\u{0DFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}')
+}
+
+/// Keeps only the base letter of such clusters, so what is drawn takes the
+/// cells ratatui counted. Applied to the finished screen, before it is sent.
+pub fn terminal_safe(buffer: &mut ratatui::buffer::Buffer) {
+    for cell in &mut buffer.content {
+        let symbol = cell.symbol();
+        if symbol.chars().nth(1).is_some()
+            && let Some(base) = symbol.chars().next().filter(|c| joins_unreliably(*c))
+        {
+            cell.set_char(base);
+        }
+    }
+}
+
 pub fn draw(frame: &mut Frame, state: &State, view: &View) {
     theme::select(state.config.ui.theme, state.config.ui.border);
     if let Some(background) = palette().background {
@@ -2795,6 +2815,19 @@ mod tests {
         assert_eq!(at(&s, preview.x - 1, preview.y + 3), Some(Spot::Divider(Divider::Preview)));
         assert_eq!(drag_width(&s, screen, Divider::Preview, page.right() - 50), Some(50));
         assert_eq!(drag_width(&s, screen, Divider::Preview, 0), Some(*PREVIEW_WIDTHS.end()));
+    }
+
+    #[test]
+    fn clusters_that_terminals_measure_differently_keep_only_their_base_letter() {
+        let area = Rect::new(0, 0, 14, 1);
+        let mut buffer = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(Span::raw("हि|नमस्ते|é|한"), area, &mut buffer);
+        terminal_safe(&mut buffer);
+        let line: String = (0..area.width).map(|x| buffer[(x, 0)].symbol().to_string()).collect();
+        assert_eq!(line.trim_end(), "ह |नमस |é|한", "{line:?}");
+        // The width of everything else is as ratatui counted it.
+        assert_eq!(buffer[(0, 0)].symbol(), "ह");
+        assert_eq!(buffer[(2, 0)].symbol(), "|");
     }
 
     #[test]

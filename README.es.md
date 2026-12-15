@@ -35,6 +35,8 @@ Cada video se abre en su propia pestaña. La interfaz está en español e inglé
 
 ![El menú de descarga: elegí la calidad, o solo audio, antes de descargar](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/download.png)
 
+![Ajustes: todas las opciones en grupos, con su valor actual](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/settings.png)
+
 ![La página Acerca de: enlaces, donaciones y novedades de cada versión](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/about.png)
 
 > Esta es una versión resumida. La referencia completa (modo overlay, bandeja del

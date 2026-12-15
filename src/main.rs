@@ -611,6 +611,7 @@ impl Runtime {
                         self.thumbs.paint(f.buffer_mut(), target, true_color);
                     }
                     self.animations.render(f);
+                    ui::terminal_safe(f.buffer_mut());
                 })?;
                 dbg(|| format!("draw {:?}", t.elapsed()));
                 let t = Instant::now();

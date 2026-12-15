@@ -38,6 +38,8 @@ own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 
 ![The download menu: pick the quality, or audio only, before downloading](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/download.png)
 
+![Settings: every option in groups, with its current value](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/settings.png)
+
 ![The About page: links, donations and what's new in each version](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/about.png)
 
 ## The menu

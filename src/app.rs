@@ -2356,6 +2356,9 @@ impl State {
                 }
             }
             Action::Stopped { video, position, duration } => {
+                if !self.config.ui.keep_history {
+                    return Vec::new();
+                }
                 let Some(entry) = self.history.iter_mut().find(|e| e.video.id == video) else { return Vec::new() };
                 let point = position.and_then(|p| resume_point(p.into(), duration.map(f64::from)));
                 if entry.position == point {

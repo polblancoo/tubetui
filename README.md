@@ -1,17 +1,30 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/logo.png" alt="tubetui logo" width="120">
+
 # tubetui
 
-<img src="https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/logo.png" alt="tubetui logo" width="96" align="right">
+**YouTube and your own media, in your terminal.**
 
-YouTube — and your own videos and music — in the terminal, written in Rust
-with [ratatui](https://ratatui.rs). Videos play through [mpv](https://mpv.io):
-in their own window by default (its tab shows the video's details and what to
-watch next), or drawn **inside the app** in [kitty](https://sw.kovidgoyal.net/kitty/).
-Every video opens in its own tab.
+A fast, keyboard-first TUI written in Rust: search, watch, download and
+organize videos and music without opening a browser.
 
-> Interface in English and Spanish (`Ctrl+y l` switches). Early but usable:
-> feedback welcome.
->
-> **Website and downloads:** https://polblancoo.github.io/tubetui/
+[![crates.io](https://img.shields.io/crates/v/tubetui?color=7aa2f7&logo=rust)](https://crates.io/crates/tubetui)
+[![Release](https://img.shields.io/github/v/release/polblancoo/tubetui?color=9ece6a)](https://github.com/polblancoo/tubetui/releases/latest)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-bb9af7)](LICENSE)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-e0af68?logo=rust)](https://rustup.rs)
+
+**English** · [Español](https://github.com/polblancoo/tubetui/blob/main/README.es.md) ·
+[Website](https://polblancoo.github.io/tubetui/) ·
+[Download](https://github.com/polblancoo/tubetui/releases/latest) ·
+[Support the project](#support)
+
+</div>
+
+Videos play through [mpv](https://mpv.io): in their own window by default (its
+tab shows the video's details and what to watch next), or drawn **inside the
+app** in [kitty](https://sw.kovidgoyal.net/kitty/). Every video opens in its
+own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 
 ![Search results with the preview panel and the selected video's thumbnail](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/preview.png)
 
@@ -517,7 +530,7 @@ The same list is on the **About** page. Full notes for each one are on the
 
 | Version | What it brought |
 |---|---|
-| 0.13 | queue (`q`), sort (`o`), chapters (`C`), word search in subtitles (`F`), clips (`X`), groups of channels (`u`/`U`), AI summary (`S`) saved as Markdown, `--new`, more themes |
+| 0.13 | queue (`q`), sort (`o`), chapters (`C`), word search in subtitles (`F`), clips (`X`), groups of channels (`u`/`U`), AI summary (`S`) saved as Markdown, `--new`, more themes, download quality menu (`D`), `mpv_parameters`, history and icons off, results per list, why a video failed and Enter to retry |
 | 0.12 | history search, pictures for channels and playlists, resizable columns, hide Up next / comments |
 | 0.11 | thumbnails in any terminal, YouTube's Watch later |
 | 0.10 | general search, channel pages, local subscriptions, fast playback, in-app updates |

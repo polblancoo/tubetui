@@ -1561,8 +1561,8 @@ fn video_row_dated<'a>(state: &State, icons: &Icons, view: &View, v: &'a Video, 
     let live = if watched_at.is_some() { Live::No } else { v.live };
     let mut spans = match (live, watched_at.or(v.published)) {
         (Live::Now, _) => {
-            let live = format!("{} {}", icons.live, lang.pick("en vivo", "live"));
-            vec![Span::styled(pad_cells(&live, DATE_WIDTH), red())]
+            // Just the mark (a red dot): shorter, and it says the same.
+            vec![Span::styled(pad_cells(icons.live, DATE_WIDTH), red())]
         }
         (Live::Upcoming, _) => {
             let upcoming = format!("{} {}", icons.upcoming, lang.pick("próximo", "upcoming"));
@@ -2751,7 +2751,7 @@ mod tests {
         s.later = vec![video("a")];
         let screen = render(&s);
         assert!(screen.contains("07/10/26 3d"), "{screen}");
-        assert!(screen.contains("● en vivo"));
+        assert!(screen.contains("●              chan b"), "{screen}");
         assert!(screen.contains("chan a"));
         assert!(screen.contains("◷ title a"));
         assert!(screen.contains("1:00"));

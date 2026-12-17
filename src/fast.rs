@@ -33,7 +33,7 @@ pub struct Direct {
 
 /// Asks YouTube for the streams of `video`, without the login.
 pub fn resolve(video: &str, config: &PlayerConfig, mode: Mode, audio_only: bool) -> Result<Direct, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().into();
+    let agent: ureq::Agent = crate::http::config().timeout_global(Some(TIMEOUT)).build().into();
     let visitor = call(&agent, "visitor_id", None, json!({}))?;
     let visitor = visitor["responseContext"]["visitorData"].as_str().ok_or("no visitor data")?;
     let body = json!({ "videoId": video, "contentCheckOk": true, "racyCheckOk": true });

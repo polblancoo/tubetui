@@ -1373,7 +1373,7 @@ impl InnerTube {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into()
+    crate::http::config().timeout_global(Some(Duration::from_secs(20))).build().into()
 }
 
 /// Calls `visit` on every object in a JSON tree.

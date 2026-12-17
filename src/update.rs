@@ -73,7 +73,7 @@ pub fn install(version: &str, exe: &Path) -> Result<(), String> {
 }
 
 fn fetch(url: &str, to: &Path) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(300))).build().into();
+    let agent: ureq::Agent = crate::http::config().timeout_global(Some(Duration::from_secs(300))).build().into();
     let reply = agent
         .get(url)
         .header("User-Agent", concat!("tubetui/", env!("CARGO_PKG_VERSION")))
@@ -163,7 +163,7 @@ pub fn check(cache: &Path) -> Result<Option<Update>, String> {
 }
 
 fn fetch_latest() -> Result<(String, Vec<String>), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
+    let agent: ureq::Agent = crate::http::config().timeout_global(Some(Duration::from_secs(10))).build().into();
     let reply = agent
         .get(LATEST)
         .header("User-Agent", concat!("tubetui/", env!("CARGO_PKG_VERSION")))

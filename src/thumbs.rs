@@ -264,7 +264,7 @@ fn download(id: &str) -> Result<Thumb, String> {
         true => id.to_owned(),
         false => format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"),
     };
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
+    let agent: ureq::Agent = crate::http::config().timeout_global(Some(Duration::from_secs(10))).build().into();
     let mut jpeg = Vec::new();
     let reply = agent.get(&url).call().map_err(|e| e.to_string())?;
     reply.into_body().into_reader().take(1 << 20).read_to_end(&mut jpeg).map_err(|e| e.to_string())?;

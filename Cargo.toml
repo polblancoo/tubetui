@@ -27,7 +27,7 @@ thiserror = "2.0.21"
 toml = "1.1.8"
 toml_edit = "0.25.17"
 trash = "5.2.9"
-ureq = "3.4.2"
+ureq = { version = "3.4.2", features = ["platform-verifier"] }
 
 # `cargo deb`: the Debian / Ubuntu package attached to each release.
 [package.metadata.deb]

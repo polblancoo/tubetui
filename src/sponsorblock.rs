@@ -46,7 +46,7 @@ impl Segment {
 /// The segments of a video; none when nobody marked any. Blocking.
 pub fn fetch(video_id: &str) -> Result<Vec<Segment>, String> {
     let categories = format!("[{}]", CATEGORIES.map(|c| format!("\"{c}\"")).join(","));
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
+    let agent: ureq::Agent = crate::http::config().timeout_global(Some(Duration::from_secs(10))).build().into();
     let reply = agent.get(API).query("videoID", video_id).query("categories", &categories).call();
     match reply {
         Ok(mut reply) => parse(&reply.body_mut().read_to_string().map_err(|e| e.to_string())?),

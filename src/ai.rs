@@ -56,7 +56,7 @@ pub fn parse_answer(reply: &str) -> Result<String, String> {
 
 /// Asks the model; blocking, it can take a minute with a model on this computer.
 pub fn summarize(config: &AiConfig, title: &str, transcript: &str, language: &str) -> Result<String, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = crate::http::config()
         .timeout_global(Some(Duration::from_secs(180)))
         .http_status_as_error(false)
         .build()

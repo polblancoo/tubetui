@@ -748,9 +748,16 @@ impl Runtime {
                     continue;
                 }
                 let could_not = self.tr("No se pudo reproducir", "Could not play");
+                let hint = self.tr(
+                    " · yt-dlp necesita un runtime de JavaScript (deno) y estar al día: mirá Ajustes → Revisar el sistema",
+                    " · yt-dlp needs a JavaScript runtime (deno) and to be up to date: see Settings → Check the system",
+                );
                 let player = self.players.get_mut(&id).expect("polled player");
                 let info = player.info();
-                let error = player.failure().map(|why| format!("{could_not}: {why}"));
+                let error = player.failure().map(|why| {
+                    let hint = if tubetui::doctor::needs_js_runtime(&why) { hint } else { "" };
+                    format!("{could_not}: {why}{hint}")
+                });
                 let finished = Self::is_finished(info.position, info.duration);
                 let video = self.videos.get(&id);
                 let completion = video.and_then(|video| video.completion(reached_eof));

@@ -1564,7 +1564,7 @@ fn wait_for_history(
 }
 
 fn run_yt_dlp(args: &[String]) -> Result<String, YoutubeError> {
-    let output = Command::new(crate::doctor::program("yt-dlp")).args(args).output()?;
+    let output = Command::new(crate::doctor::program("yt-dlp")).args(crate::doctor::js_runtime_args()).args(args).output()?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     // With --ignore-errors a partial list still comes back on stdout.
     if !output.status.success() && stdout.trim().is_empty() {
@@ -1771,6 +1771,7 @@ fn download_once(
     use std::io::{BufRead, BufReader, Read};
     use std::process::Stdio;
     let mut child = Command::new(crate::doctor::program("yt-dlp"))
+        .args(crate::doctor::js_runtime_args())
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

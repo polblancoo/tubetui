@@ -452,6 +452,10 @@ fn raw_options(config: &PlayerConfig, cookies: Option<&std::path::Path>) -> Stri
     if let Some(cookies) = cookies {
         raw.push_str(&format!(",cookies={}", cookies.display()));
     }
+    // Without deno yt-dlp needs to be told which JavaScript runtime solves YouTube's challenge.
+    if let Some(js) = crate::doctor::js_runtime_raw_option() {
+        raw.push_str(&format!(",{js}"));
+    }
     raw
 }
 

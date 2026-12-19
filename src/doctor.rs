@@ -76,6 +76,8 @@ pub enum Tool {
     Wmctrl,
     /// The keyring the browsers' cookie key is in, and what yt-dlp needs to open it.
     Keyring,
+    /// A JavaScript runtime (deno, or node / bun): YouTube makes yt-dlp solve a challenge with it.
+    JsRuntime,
 }
 
 impl Tool {
@@ -90,6 +92,7 @@ impl Tool {
             Self::Xprop => "xprop",
             Self::Wmctrl => "wmctrl",
             Self::Keyring => "keyring",
+            Self::JsRuntime => "deno",
         }
     }
 
@@ -114,6 +117,10 @@ impl Tool {
                 "llavero: guarda la clave de la sesión de Chrome/Brave",
                 "keyring: holds the key to Chrome/Brave's login",
             ),
+            Self::JsRuntime => Text::new(
+                "JavaScript: sin esto YouTube no entrega los videos (deno, node o bun)",
+                "JavaScript: without it YouTube gives no videos (deno, node or bun)",
+            ),
         }
     }
 
@@ -121,7 +128,7 @@ impl Tool {
     fn package(self, manager: Manager) -> Option<&'static str> {
         use Manager::*;
         Some(match (self, manager) {
-            (_, Unknown) | (Self::Keyring, _) => return None,
+            (_, Unknown) | (Self::Keyring | Self::JsRuntime, _) => return None,
             (Self::Mpv, Winget) => "mpv-player.mpv-CI.MSVC",
             (Self::YtDlp, Winget) => "yt-dlp.yt-dlp",
             (Self::Ffmpeg, Winget) => "Gyan.FFmpeg",
@@ -138,7 +145,7 @@ impl Tool {
 
 /// The tools worth checking here: the X11 helpers only where X11 is.
 pub fn tools(os: &str) -> Vec<Tool> {
-    let mut tools = vec![Tool::Mpv, Tool::YtDlp, Tool::Ffmpeg];
+    let mut tools = vec![Tool::Mpv, Tool::YtDlp, Tool::JsRuntime, Tool::Ffmpeg];
     if os != "windows" {
         tools.push(Tool::Kitty);
     }
@@ -151,9 +158,21 @@ pub fn tools(os: &str) -> Vec<Tool> {
 /// The command that installs `tool`; `None` when the manager is unknown or
 /// has no package for it.
 pub fn install_command(tool: Tool, manager: Manager) -> Option<String> {
+    if tool == Tool::JsRuntime {
+        // Deno's own installer where the distro has no package; it needs no root.
+        return Some(
+            match manager {
+                Manager::Brew => "brew install deno",
+                Manager::Winget => "winget install --id DenoLand.Deno -e",
+                Manager::Pacman => "sudo pacman -S deno",
+                _ => "curl -fsSL https://deno.land/install.sh | sh -s -- -y",
+            }
+            .into(),
+        );
+    }
     // Distro packages of yt-dlp lag months behind YouTube; pipx keeps it current.
     if tool == Tool::YtDlp && manager == Manager::Apt {
-        return Some("sudo apt install pipx && pipx install yt-dlp".into());
+        return Some("sudo apt install pipx && pipx install 'yt-dlp[default]'".into());
     }
     let package = tool.package(manager)?;
     Some(match manager {
@@ -171,12 +190,13 @@ pub fn install_command(tool: Tool, manager: Manager) -> Option<String> {
 /// How to bring an old yt-dlp up to date, depending on where it is.
 pub fn update_yt_dlp(path: &str, manager: Manager) -> String {
     if path.contains("pipx") || path.contains("/.local/bin/") {
-        "pipx upgrade yt-dlp".into()
+        // `[default]` brings yt-dlp-ejs, which YouTube's JavaScript challenge needs.
+        "pipx install --force 'yt-dlp[default]'".into()
     } else {
         match manager {
             // The distro's copy stays first on PATH unless it goes.
             Manager::Apt => {
-                "sudo apt remove yt-dlp && sudo apt install pipx && pipx install yt-dlp && pipx ensurepath".into()
+                "sudo apt remove yt-dlp && sudo apt install pipx && pipx install 'yt-dlp[default]' && pipx ensurepath".into()
             }
             Manager::Pacman => "sudo pacman -Syu yt-dlp".into(),
             Manager::Dnf => "sudo dnf upgrade yt-dlp".into(),
@@ -238,6 +258,12 @@ fn check(tool: Tool, manager: Manager) -> Check {
     if tool == Tool::Keyring {
         return check_keyring(manager);
     }
+    if tool == Tool::JsRuntime {
+        return match find_js_runtime(find) {
+            Some((_, path)) => Check { tool, found: Some((path.display().to_string(), None)), outdated: false, fix: None },
+            None => Check { tool, found: None, outdated: false, fix: install_command(tool, manager) },
+        };
+    }
     let Some(path) = find(tool.program()) else {
         return Check { tool, found: None, outdated: false, fix: install_command(tool, manager) };
     };
@@ -281,7 +307,56 @@ pub fn find(program: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH").unwrap_or_default();
     let on_path = std::env::split_paths(&paths).flat_map(|dir| names.iter().map(move |n| dir.join(n)));
     let installed = if cfg!(windows) { known_places(program, |key| std::env::var(key).ok()) } else { Vec::new() };
-    on_path.chain(installed).find(|p| p.is_file())
+    // Deno's installer puts it here and only a new shell has it on `PATH`.
+    let deno = std::env::var_os("HOME").filter(|_| program == "deno").map(|h| PathBuf::from(h).join(".deno/bin/deno"));
+    on_path.chain(installed).chain(deno).find(|p| p.is_file())
+}
+
+/// The JavaScript runtime yt-dlp can use: deno first (its default), then node or bun.
+fn find_js_runtime(find: impl Fn(&str) -> Option<PathBuf>) -> Option<(&'static str, PathBuf)> {
+    ["deno", "node", "bun"].into_iter().find_map(|name| find(name).map(|path| (name, path)))
+}
+
+/// `--js-runtimes` for yt-dlp when it would not find the runtime itself (no deno on `PATH`,
+/// only node or bun, or deno outside `PATH`); nothing otherwise. Not before yt-dlp 2025.11.12.
+pub fn js_runtime_args() -> Vec<String> {
+    #[cfg(test)]
+    {
+        Vec::new()
+    }
+    #[cfg(not(test))]
+    {
+        static ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        ARGS.get_or_init(|| {
+            let Some(yt_dlp) = find("yt-dlp") else { return Vec::new() };
+            let version = version_of(Tool::YtDlp, &yt_dlp.display().to_string());
+            let Some((name, path)) = find_js_runtime(find) else { return Vec::new() };
+            let on_path = std::env::var_os("PATH")
+                .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| path.starts_with(dir)));
+            if version.is_some_and(|v| supports_js_runtimes(&v)) && !(name == "deno" && on_path) {
+                vec!["--js-runtimes".into(), format!("{name}:{}", path.display())]
+            } else {
+                Vec::new()
+            }
+        })
+        .clone()
+    }
+}
+
+/// The same for mpv's `ytdl-raw-options`: `js-runtimes=node:/usr/bin/node`.
+pub fn js_runtime_raw_option() -> Option<String> {
+    js_runtime_args().get(1).map(|value| format!("js-runtimes={value}"))
+}
+
+/// yt-dlp learnt `--js-runtimes` in 2025.11.12.
+fn supports_js_runtimes(version: &str) -> bool {
+    let mut parts = version.split('.').map(|p| p.parse::<i64>().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (2025, 11, 12)
+}
+
+/// Whether yt-dlp's error is YouTube's JavaScript challenge going unsolved.
+pub fn needs_js_runtime(error: &str) -> bool {
+    error.contains("Requested format is not available") || error.contains("challenge solving failed")
 }
 
 /// What to run: the program found, or its bare name (the error then says it is missing).
@@ -395,7 +470,7 @@ mod tests {
     #[test]
     fn install_commands_use_each_systems_names() {
         assert_eq!(install_command(Tool::Mpv, Manager::Apt).unwrap(), "sudo apt install mpv");
-        assert_eq!(install_command(Tool::YtDlp, Manager::Apt).unwrap(), "sudo apt install pipx && pipx install yt-dlp");
+        assert_eq!(install_command(Tool::YtDlp, Manager::Apt).unwrap(), "sudo apt install pipx && pipx install 'yt-dlp[default]'");
         assert_eq!(install_command(Tool::Xprop, Manager::Apt).unwrap(), "sudo apt install x11-utils");
         assert_eq!(install_command(Tool::Xwininfo, Manager::Pacman).unwrap(), "sudo pacman -S xorg-xwininfo");
         assert_eq!(install_command(Tool::Ffmpeg, Manager::Dnf).unwrap(), "sudo dnf install ffmpeg-free");
@@ -409,10 +484,30 @@ mod tests {
     }
 
     #[test]
+    fn a_javascript_runtime_is_looked_for_in_order_and_installed_without_root() {
+        let has = |names: &'static [&'static str]| {
+            move |n: &str| names.contains(&n).then(|| PathBuf::from(format!("/bin/{n}")))
+        };
+        assert_eq!(find_js_runtime(has(&["node", "deno"])).unwrap().0, "deno");
+        assert_eq!(find_js_runtime(has(&["bun", "node"])).unwrap().0, "node");
+        assert!(find_js_runtime(has(&[])).is_none());
+        assert_eq!(
+            install_command(Tool::JsRuntime, Manager::Apt).unwrap(),
+            "curl -fsSL https://deno.land/install.sh | sh -s -- -y"
+        );
+        assert_eq!(install_command(Tool::JsRuntime, Manager::Brew).unwrap(), "brew install deno");
+        assert_eq!(install_command(Tool::JsRuntime, Manager::Winget).unwrap(), "winget install --id DenoLand.Deno -e");
+        assert!(supports_js_runtimes("2025.11.12") && supports_js_runtimes("2026.03.17"));
+        assert!(!supports_js_runtimes("2025.10.22") && !supports_js_runtimes("2024.04.09"));
+        assert!(needs_js_runtime("Requested format is not available. Use --list-formats for a list"));
+        assert!(!needs_js_runtime("Video unavailable"));
+    }
+
+    #[test]
     fn tools_depend_on_the_system() {
-        assert_eq!(tools("windows"), [Tool::Mpv, Tool::YtDlp, Tool::Ffmpeg]);
+        assert_eq!(tools("windows"), [Tool::Mpv, Tool::YtDlp, Tool::JsRuntime, Tool::Ffmpeg]);
         assert!(tools("macos").contains(&Tool::Kitty) && !tools("macos").contains(&Tool::Xdotool));
-        assert_eq!(tools("linux").len(), 9);
+        assert_eq!(tools("linux").len(), 10);
         assert!(tools("linux").contains(&Tool::Keyring) && !tools("macos").contains(&Tool::Keyring));
         assert!(Tool::Mpv.required() && Tool::YtDlp.required() && !Tool::Kitty.required());
     }
@@ -439,11 +534,11 @@ mod tests {
         assert_eq!(parse_version(Tool::Mpv, ""), None);
         assert_eq!(yt_dlp_age_days("2026.08.19", (2026, 10, 10)), 51);
         assert!(yt_dlp_age_days("2024.04.09", (2026, 10, 10)) > YT_DLP_MAX_AGE_DAYS);
-        assert_eq!(update_yt_dlp("/home/u/.local/bin/yt-dlp", Manager::Apt), "pipx upgrade yt-dlp");
+        assert_eq!(update_yt_dlp("/home/u/.local/bin/yt-dlp", Manager::Apt), "pipx install --force 'yt-dlp[default]'");
         assert_eq!(update_yt_dlp("/usr/bin/yt-dlp", Manager::Pacman), "sudo pacman -Syu yt-dlp");
         assert_eq!(
             update_yt_dlp("/usr/bin/yt-dlp", Manager::Apt),
-            "sudo apt remove yt-dlp && sudo apt install pipx && pipx install yt-dlp && pipx ensurepath"
+            "sudo apt remove yt-dlp && sudo apt install pipx && pipx install 'yt-dlp[default]' && pipx ensurepath"
         );
     }
 

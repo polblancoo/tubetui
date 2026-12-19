@@ -303,3 +303,16 @@ fn salir_quits() {
     open(&mut s, Section::Salir);
     assert!(s.quit);
 }
+
+#[test]
+fn o_in_a_channel_asks_youtube_for_its_next_order() {
+    use crate::youtube::{ChannelOrder, ChannelTab};
+    let mut s = with_videos(&["a"]);
+    let channel = ChannelRef { name: "Chan".into(), url: "https://www.youtube.com/@chan".into() };
+    s.stack.last_mut().unwrap().kind = ListKind::Channel(channel.clone());
+    let effects = s.update(Action::CycleSort);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Load { source: Source::ChannelSorted { tab: ChannelTab::Videos, order: ChannelOrder::Popular, .. }, .. }]
+    ), "{effects:?}");
+}

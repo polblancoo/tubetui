@@ -30,7 +30,7 @@ use crate::relocate::Outcome;
 use crate::sponsorblock::Segment;
 use crate::theme::Border;
 use crate::update::Update;
-use crate::youtube::{ChannelTab, Comment, HistoryPage, Items, Rating, SearchPage, Source, Watch};
+use crate::youtube::{ChannelOrder, ChannelTab, Comment, HistoryPage, Items, Rating, SearchPage, Source, Watch};
 
 /// Lists that are filtered afterwards ask YouTube for more videos.
 pub const FILTERED_LIMIT: u32 = 200;
@@ -531,6 +531,8 @@ pub struct Listing {
     pub filter: String,
     /// Which page of a channel it is.
     pub channel_tab: ChannelTab,
+    /// In which order YouTube gives that page (`o`).
+    pub channel_order: ChannelOrder,
     /// The group of channels a feed is narrowed to (`U`), with its channel ids.
     pub group: Option<(String, HashSet<String>)>,
     /// How its videos are ordered (`o`), and the ids in the order YouTube gave them.
@@ -545,6 +547,7 @@ impl Listing {
             sort: VideoSort::Original,
             rank: Vec::new(),
             channel_tab: ChannelTab::default(),
+            channel_order: ChannelOrder::default(),
             title,
             items,
             selected: 0,
@@ -1292,6 +1295,8 @@ struct Pending {
     home: bool,
     /// Another page of the channel on screen: it takes that one's place.
     tab: Option<ChannelTab>,
+    /// The order of that page (`o`).
+    order: ChannelOrder,
     /// A playlist is shown whole, even with "Hide Shorts" on.
     keep_shorts: bool,
 }
@@ -2052,6 +2057,16 @@ impl State {
             }
             Action::ToggleHomeAll => {}
             Action::CycleSort => {
+                // A channel's Videos, Shorts and Live pages: YouTube orders the whole channel, not
+                // only the videos already on screen.
+                if self.active == 0
+                    && let Some(Listing { kind: ListKind::Channel(channel), channel_tab, channel_order, .. }) =
+                        self.stack.last()
+                    && *channel_tab != ChannelTab::Playlists
+                {
+                    let (channel, tab, order) = (channel.clone(), *channel_tab, channel_order.next());
+                    return self.open_channel_tab_as(channel, tab, order);
+                }
                 if self.active == 0
                     && let Some(listing) = self.stack.last_mut().filter(|l| l.sortable())
                 {
@@ -3272,7 +3287,7 @@ impl State {
         self.next_request += 1;
         self.status = format!("{} {title}…", self.tr("Cargando", "Loading"));
         self.loading = Some(title.clone());
-        self.pending = Some(Pending { id, title, filter, push, kind, favorites_first: false, home: false, tab: None, keep_shorts: false });
+        self.pending = Some(Pending { id, title, filter, push, kind, favorites_first: false, home: false, tab: None, order: ChannelOrder::Latest, keep_shorts: false });
         id
     }
 
@@ -3422,6 +3437,10 @@ impl State {
         let keep = (listing.home && !listing.items.is_empty()).then(|| listing.clone());
         if let Some(tab) = pending.tab {
             listing.channel_tab = tab;
+            listing.channel_order = pending.order;
+            if pending.order != ChannelOrder::Latest {
+                self.status = format!("{} · {}", self.status, pending.order.label(self.lang()));
+            }
             if let Some(last) = self.stack.last_mut() {
                 *last = listing;
             }
@@ -4280,14 +4299,22 @@ impl State {
 
     /// Another page of the channel on screen (Videos, Shorts, Live, Playlists).
     fn open_channel_tab(&mut self, channel: ChannelRef, tab: ChannelTab) -> Vec<Effect> {
-        let source = match tab {
-            ChannelTab::Videos => Source::Channel(channel.url.clone()),
-            tab => Source::ChannelTab { url: channel.url.clone(), tab },
+        self.open_channel_tab_as(channel, tab, ChannelOrder::Latest)
+    }
+
+    /// The same, in the order YouTube offers (`o`): popular and oldest are asked to InnerTube.
+    fn open_channel_tab_as(&mut self, channel: ChannelRef, tab: ChannelTab, order: ChannelOrder) -> Vec<Effect> {
+        let url = channel.url.clone();
+        let source = match (tab, order) {
+            (ChannelTab::Videos, ChannelOrder::Latest) => Source::Channel(url),
+            (tab, ChannelOrder::Latest) | (tab @ ChannelTab::Playlists, _) => Source::ChannelTab { url, tab },
+            _ => Source::ChannelSorted { url, tab, order },
         };
         let name = channel.name.clone();
         let effects = self.load(source, name, Filter::None, false, ListKind::Channel(channel));
         if let Some(pending) = &mut self.pending {
             pending.tab = Some(tab);
+            pending.order = order;
         }
         effects
     }

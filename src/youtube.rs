@@ -72,6 +72,48 @@ pub enum Source {
     },
     /// New videos from the channels I follow on this computer, without a login.
     LocalSubscriptions(Vec<Channel>),
+    /// A page of a channel in the order YouTube gives it (popular, oldest), read through InnerTube.
+    ChannelSorted {
+        url: String,
+        tab: ChannelTab,
+        order: ChannelOrder,
+    },
+}
+
+/// The orders YouTube offers on a channel's Videos, Shorts and Live pages.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChannelOrder {
+    #[default]
+    Latest,
+    Popular,
+    Oldest,
+}
+
+impl ChannelOrder {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Latest => Self::Popular,
+            Self::Popular => Self::Oldest,
+            Self::Oldest => Self::Latest,
+        }
+    }
+
+    pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
+        match self {
+            Self::Latest => lang.pick("más nuevos", "latest"),
+            Self::Popular => lang.pick("más populares", "popular"),
+            Self::Oldest => lang.pick("más viejos", "oldest"),
+        }
+    }
+
+    /// How YouTube names it (the page is asked for in English).
+    fn name(self) -> &'static str {
+        match self {
+            Self::Latest => "Latest",
+            Self::Popular => "Popular",
+            Self::Oldest => "Oldest",
+        }
+    }
 }
 
 /// The pages of a channel.
@@ -147,6 +189,7 @@ impl Source {
             | Self::UpNext(_)
             | Self::Everything(_)
             | Self::PlaylistSearch(_)
+            | Self::ChannelSorted { .. }
             | Self::LocalSubscriptions(_) => String::new(),
         }
     }
@@ -251,6 +294,9 @@ pub fn fetch(source: &Source, limit: u32, cookies: Option<&Path>) -> Result<Item
         let body = json!({ "query": query, "params": "EgIQAw%3D%3D" });
         return Ok(Items::Playlists(collect_playlists(&InnerTube::anonymous().call("search", body)?)));
     }
+    if let Source::ChannelSorted { url, tab, order } = source {
+        return channel_sorted(url, *tab, *order, limit).map(Items::Videos);
+    }
     if let Source::LocalSubscriptions(channels) = source {
         return local_feed(channels, limit).map(Items::Videos);
     }
@@ -289,6 +335,94 @@ pub fn fetch(source: &Source, limit: u32, cookies: Option<&Path>) -> Result<Item
         }
         Ok(Items::Videos(videos))
     }
+}
+
+/// A channel page in the order YouTube sorts it: InnerTube gives the other orders as
+/// continuations of the page, and the next pages of each.
+fn channel_sorted(url: &str, tab: ChannelTab, order: ChannelOrder, limit: u32) -> Result<Vec<Video>, YoutubeError> {
+    let params = match tab {
+        ChannelTab::Videos => "EgZ2aWRlb3PyBgQKAjoA",
+        ChannelTab::Shorts => "EgZzaG9ydHPyBgUKA5oBAA==",
+        ChannelTab::Live => "EgdzdHJlYW1z8gYECgJ6AA==",
+        ChannelTab::Playlists => return Err(YoutubeError::Failed("playlists have no such order".into())),
+    };
+    let client = InnerTube::anonymous();
+    let id = match url.split("/channel/").nth(1).map(|rest| rest.split(['/', '?']).next().unwrap_or_default()) {
+        Some(id) if id.starts_with("UC") => id.to_owned(),
+        _ => {
+            let reply = client.call("navigation/resolve_url", json!({ "url": url }))?;
+            let id = reply["endpoint"]["browseEndpoint"]["browseId"].as_str();
+            id.ok_or_else(|| YoutubeError::Failed("channel not found".into()))?.to_owned()
+        }
+    };
+    let first = client.call("browse", json!({ "browseId": id, "params": params }))?;
+    let meta = &first["metadata"]["channelMetadataRenderer"];
+    let (name, channel_url) = (meta["title"].as_str().unwrap_or_default(), meta["channelUrl"].as_str());
+    let mut page = match sort_token(&first, order) {
+        Some(token) => client.call("browse", json!({ "continuation": token }))?,
+        None if order == ChannelOrder::Latest => first.clone(),
+        None => return Err(YoutubeError::Failed("YouTube has no such order for this page".into())),
+    };
+    let (mut videos, mut seen) = (Vec::new(), HashSet::new());
+    loop {
+        let hits = parse_everything(&page, unix_now());
+        videos.extend(hits.into_iter().filter_map(|h| match h {
+            Hit::Video(v) if seen.insert(v.id.clone()) => Some(v),
+            _ => None,
+        }));
+        let next = next_page_token(&page);
+        match next {
+            Some(token) if videos.len() < limit as usize => page = client.call("browse", json!({ "continuation": token }))?,
+            _ => break,
+        }
+    }
+    videos.truncate(limit as usize);
+    for video in &mut videos {
+        if video.channel.is_empty() {
+            video.channel = name.to_owned();
+            video.channel_id = meta["externalId"].as_str().map(str::to_owned);
+            video.channel_url = channel_url.map(str::to_owned);
+        }
+        video.short |= tab == ChannelTab::Shorts;
+    }
+    Ok(videos)
+}
+
+/// The token that loads a channel page in `order`: a menu entry (Videos) or a chip (Shorts, Live).
+fn sort_token(page: &Value, order: ChannelOrder) -> Option<String> {
+    let mut found = None;
+    walk(page, &mut |map| {
+        let (label, holder) = if let Some(chip) = map.get("chipViewModel") {
+            (chip["text"].as_str(), chip)
+        } else if let Some(item) = map.get("listItemViewModel") {
+            (item["title"]["content"].as_str(), item)
+        } else {
+            return;
+        };
+        if found.is_none() && label == Some(order.name()) {
+            let mut token = None;
+            walk(holder, &mut |m| {
+                if token.is_none() {
+                    token = m.get("continuationCommand").and_then(|c| c["token"].as_str()).map(str::to_owned);
+                }
+            });
+            found = token;
+        }
+    });
+    found
+}
+
+/// The token of the next page of a list.
+fn next_page_token(page: &Value) -> Option<String> {
+    let mut found = None;
+    walk(page, &mut |map| {
+        if let Some(c) = map.get("continuationItemRenderer")
+            && let Some(token) = c["continuationEndpoint"]["continuationCommand"]["token"].as_str()
+        {
+            found = Some(token.to_owned());
+        }
+    });
+    found
 }
 
 /// What yt-dlp says about a page the channel doesn't have: it fails, or with
@@ -2467,6 +2601,38 @@ mod tests {
             ]
         );
         assert_eq!(Source::Playlist("PLx".into()).target(10), "https://www.youtube.com/playlist?list=PLx");
+    }
+
+    #[test]
+    fn channel_orders_are_found_as_menu_entries_or_chips() {
+        let token = |t: &str| json!({ "continuationCommand": { "token": t } });
+        let menu = json!({ "listItemViewModel": { "title": { "content": "Popular" },
+            "rendererContext": { "onTap": { "innertubeCommand": token("POP") } } } });
+        let chips = json!([
+            { "chipViewModel": { "text": "Latest", "tapCommand": { "innertubeCommand": token("LAT") } } },
+            { "chipViewModel": { "text": "Oldest", "tapCommand": { "innertubeCommand": token("OLD") } } }
+        ]);
+        assert_eq!(sort_token(&menu, ChannelOrder::Popular).as_deref(), Some("POP"));
+        assert_eq!(sort_token(&menu, ChannelOrder::Oldest), None);
+        assert_eq!(sort_token(&chips, ChannelOrder::Oldest).as_deref(), Some("OLD"));
+        let page = json!([{ "continuationItemRenderer": { "continuationEndpoint": token("NEXT") } }]);
+        assert_eq!(next_page_token(&page).as_deref(), Some("NEXT"));
+        assert_eq!(next_page_token(&menu), None);
+        assert_eq!(ChannelOrder::Oldest.next(), ChannelOrder::Latest);
+    }
+
+    /// Needs the network: a channel's most popular videos come back in YouTube's order.
+    #[test]
+    #[ignore]
+    fn a_channel_in_popular_and_oldest_order() {
+        let url = "https://www.youtube.com/@LinusTechTips";
+        for tab in [ChannelTab::Videos, ChannelTab::Shorts, ChannelTab::Live] {
+            let popular = channel_sorted(url, tab, ChannelOrder::Popular, 40).unwrap();
+            let oldest = channel_sorted(url, tab, ChannelOrder::Oldest, 40).unwrap();
+            assert!(popular.len() > 30 && oldest.len() > 30, "{tab:?}: {} {}", popular.len(), oldest.len());
+            assert_ne!(popular[0].id, oldest[0].id);
+            assert!(!popular[0].channel.is_empty());
+        }
     }
 
     #[test]

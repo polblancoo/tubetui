@@ -610,7 +610,7 @@ pub fn draw(frame: &mut Frame, state: &State, view: &View) {
         draw_help(frame, lang);
     }
     if let Some(confirm) = &state.confirm {
-        draw_confirm(frame, confirm, lang);
+        draw_confirm(frame, state, confirm, lang);
     }
     if let Some(menu) = &state.context {
         draw_context_menu(frame, menu, lang);
@@ -2228,12 +2228,15 @@ fn draw_summary(frame: &mut Frame, title: &str, text: &str, lang: Lang) {
 }
 
 /// `D`: the qualities a video can be downloaded in, one number key each.
-fn draw_download_menu(frame: &mut Frame, video: &Video, lang: Lang) {
+fn draw_download_menu(frame: &mut Frame, video: &Video, choices: &[DownloadQuality], known: bool, lang: Lang) {
     let mut lines = vec![Line::from(truncate(&video.title, 50)).fg(magenta()), Line::from("")];
-    lines.extend(DownloadQuality::ALL.iter().enumerate().map(|(i, q)| {
+    lines.extend(choices.iter().enumerate().map(|(i, q)| {
         Line::from(vec![Span::styled(format!(" {} ", i + 1), Style::new().fg(yellow()).bold()), Span::raw(q.label(lang))])
     }));
     lines.push(Line::from(""));
+    if !known {
+        lines.push(Line::from(lang.pick("buscando qué resoluciones tiene…", "looking up its resolutions…")).fg(muted()));
+    }
     lines.push(Line::from(lang.pick("número elige · otra tecla cancela", "number picks · other key cancels")).fg(muted()));
     let area = centered(frame.area(), 56, lines.len() as u16 + 2);
     let title = format!(" ⬇ {} ", lang.pick("Descargar como", "Download as"));
@@ -2241,12 +2244,12 @@ fn draw_download_menu(frame: &mut Frame, video: &Video, lang: Lang) {
     frame.render_widget(Paragraph::new(lines).block(panel(title, blue())), area);
 }
 
-fn draw_confirm(frame: &mut Frame, confirm: &Confirm, lang: Lang) {
+fn draw_confirm(frame: &mut Frame, state: &State, confirm: &Confirm, lang: Lang) {
     if let Confirm::Summary { title, text } = confirm {
         return draw_summary(frame, title, text, lang);
     }
     if let Confirm::DownloadAs(video) = confirm {
-        return draw_download_menu(frame, video, lang);
+        return draw_download_menu(frame, video, &state.download_menu(&video.id), state.originals.contains_key(&video.id), lang);
     }
     let area = centered(frame.area(), 56, 5);
     let question = match confirm {

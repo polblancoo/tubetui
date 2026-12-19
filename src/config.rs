@@ -408,8 +408,16 @@ fn parse_donations(text: &str) -> Vec<Wallet> {
     wallets.into_iter().filter(|w| !w.address.trim().is_empty()).collect()
 }
 
-/// Heights offered by the settings screen and the `v` key.
-pub const QUALITIES: [u32; 5] = [360, 480, 720, 1080, 1440];
+/// "No limit" as a maximum height: the best picture there is.
+pub const BEST: u32 = 9999;
+
+/// Heights offered by the settings screen and the `v` key; the last one is the best there is.
+pub const QUALITIES: [u32; 8] = [240, 360, 480, 720, 1080, 1440, 2160, BEST];
+
+/// `720p`, or "Best" for no limit.
+pub fn quality_label(height: u32, lang: Lang) -> String {
+    if height >= BEST { lang.pick("Mejor", "Best").into() } else { format!("{height}p") }
+}
 
 pub fn next_quality(current: u32) -> u32 {
     QUALITIES.iter().copied().find(|q| *q > current).unwrap_or(QUALITIES[0])
@@ -744,7 +752,10 @@ mod tests {
         assert_eq!(IconSet::Off.next(), IconSet::Emoji);
         assert_eq!(IconSet::Nerd.as_str(), "nerd");
         assert_eq!(next_quality(480), 720);
-        assert_eq!(next_quality(1440), 360);
+        assert_eq!(next_quality(2160), BEST);
+        assert_eq!(next_quality(BEST), 240);
+        assert_eq!(quality_label(BEST, Lang::En), "Best");
+        assert_eq!(quality_label(720, Lang::Es), "720p");
         assert_eq!(next_codec("avc1"), "vp");
         assert_eq!(next_codec(""), "avc1");
         assert_eq!(next_codec("hev1"), "avc1");

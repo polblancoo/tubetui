@@ -1681,12 +1681,16 @@ pub const PROGRESS_PREFIX: &str = "tubetui ";
 pub fn download_args(
     url: &str,
     format: &str,
+    sort: Option<&str>,
     sub_lang: &str,
     dir: &Path,
     temp: &Path,
     cookies: Option<&Path>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-f".into(), format.into(), "--no-playlist".into()];
+    if let Some(sort) = sort {
+        args.extend(["-S".into(), sort.into()]);
+    }
     // Progress lines, then the final file, on stdout.
     args.extend(["--newline", "--progress", "--progress-template"].map(String::from));
     args.push(format!(
@@ -2146,7 +2150,7 @@ mod tests {
 
     #[test]
     fn download_args_include_subs_and_output_dir() {
-        let args = download_args("URL", "best", "es", Path::new("/v"), Path::new("/v/.tubetui-3"), None);
+        let args = download_args("URL", "best", None, "es", Path::new("/v"), Path::new("/v/.tubetui-3"), None);
         assert_eq!(args.last().unwrap(), "URL");
         let joined = args.join(" ");
         assert!(joined.contains("-f best"));
@@ -2158,7 +2162,7 @@ mod tests {
 
     #[test]
     fn a_clip_asks_yt_dlp_for_only_that_part() {
-        let args = download_args("URL", "best", "es", Path::new("/v"), Path::new("/t"), None);
+        let args = download_args("URL", "best", None, "es", Path::new("/v"), Path::new("/t"), None);
         let clip = clip_args(args, 83, 125);
         assert_eq!(clip.last().unwrap(), "URL", "the address stays last");
         let joined = clip.join(" ");
@@ -2169,7 +2173,7 @@ mod tests {
 
     #[test]
     fn a_refused_subtitle_does_not_cost_the_download() {
-        let args = download_args("URL", "best", "es", Path::new("/v"), Path::new("/t"), None);
+        let args = download_args("URL", "best", None, "es", Path::new("/v"), Path::new("/t"), None);
         let written = fewer_subtitles(&args).unwrap();
         assert!(written.contains(&"--write-subs".into()) && !written.contains(&"--write-auto-subs".into()));
         let none = fewer_subtitles(&written).unwrap();

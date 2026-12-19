@@ -9,14 +9,14 @@ fn the_download_menu_picks_the_quality() {
     assert_eq!(effects, [Effect::Download { id: 0, video: video("a"), clip: None, quality: Some(DownloadQuality::Up(720)) }]);
     assert!(s.confirm.is_none());
     s.update(Action::DownloadAs);
-    assert!(s.update(Action::Choose(9)).is_empty(), "no such choice");
+    assert!(s.update(Action::Choose(10)).is_empty(), "no such choice");
     assert!(s.confirm.is_none());
     s.update(Action::DownloadAs);
     assert!(s.update(Action::Confirm(false)).is_empty());
     assert!(s.confirm.is_none(), "another key cancels");
     let mut s = with_videos(&["a"]);
     s.update(Action::DownloadAs);
-    match s.update(Action::Choose(8)).as_slice() {
+    match s.update(Action::Choose(9)).as_slice() {
         [Effect::Download { quality: Some(DownloadQuality::Audio), .. }] => {}
         other => panic!("{other:?}"),
     }
@@ -132,4 +132,34 @@ fn download_dir_is_edited_in_place() {
     type_text(&mut s, "~/Descargas");
     assert_eq!(s.update(Action::Enter), [saved("download", "dir", text("~/Descargas"))]);
     assert_eq!(s.config.download.dir, "~/Descargas");
+}
+
+#[test]
+fn the_download_menu_offers_only_what_the_video_has() {
+    let mut s = with_videos(&["a"]);
+    assert_eq!(s.update(Action::DownloadAs), [Effect::OriginalHeight(video("a"))], "asks how high it goes");
+    // Not known yet: every choice.
+    assert_eq!(s.download_menu("a").len(), DownloadQuality::ALL.len());
+    s.update(Action::Original("a".into(), Ok(720)));
+    let menu = s.download_menu("a");
+    assert_eq!(
+        menu,
+        [
+            DownloadQuality::Up(9999),
+            DownloadQuality::Up(720),
+            DownloadQuality::Up(480),
+            DownloadQuality::Up(360),
+            DownloadQuality::Up(240),
+            DownloadQuality::Audio
+        ]
+    );
+    // The numbers follow what is shown: 2 is now 720p.
+    let effects = s.update(Action::Choose(2));
+    assert!(matches!(effects.as_slice(), [Effect::Download { quality: Some(DownloadQuality::Up(720)), .. }]));
+    // Known: not asked again.
+    assert!(s.update(Action::DownloadAs).is_empty());
+    // A failed lookup leaves the full menu.
+    let mut s = with_videos(&["b"]);
+    s.update(Action::Original("b".into(), Err("x".into())));
+    assert_eq!(s.download_menu("b").len(), DownloadQuality::ALL.len());
 }

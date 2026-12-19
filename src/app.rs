@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind};
 use crate::config::{
     Config, EffectsConfig, LANGUAGES, Language, NetworkConfig, PlayerMode, SearchStart, codec_name, language_name, next_codec,
-    next_quality,
+    next_quality, quality_label,
 };
 use crate::doctor::{Check, Manager};
 use crate::domain::{Channel, Hit, Download, DownloadState, HistoryEntry, Size, TabId, Video, clock, resume_point};
@@ -605,7 +605,7 @@ pub enum DownloadQuality {
 
 impl DownloadQuality {
     /// The choices of the menu, in the order of the keys `1`, `2`…
-    pub const ALL: [DownloadQuality; 8] = [
+    pub const ALL: [DownloadQuality; 9] = [
         Self::Up(9999),
         Self::Up(2160),
         Self::Up(1440),
@@ -613,8 +613,19 @@ impl DownloadQuality {
         Self::Up(720),
         Self::Up(480),
         Self::Up(360),
+        Self::Up(240),
         Self::Audio,
     ];
+
+    /// The choices for a video whose best picture is `original` pixels high: that one or
+    /// lower (the best there is, and sound, always); every one while it is not known.
+    pub fn menu(original: Option<u32>) -> Vec<Self> {
+        let fits = |q: &Self| match (q, original) {
+            (Self::Up(height), Some(original)) if *height != 9999 => *height <= original,
+            _ => true,
+        };
+        Self::ALL.into_iter().filter(fits).collect()
+    }
 
     pub fn label(self, lang: Lang) -> String {
         match self {
@@ -831,6 +842,8 @@ pub enum Action {
     SubsPolled(Result<Vec<Video>, String>),
     /// What a video weighs (and lasts), asked to yt-dlp in the background.
     Sized(String, Result<Size, String>),
+    /// How high the best picture of a video goes (its id, pixels), for the download menu.
+    Original(String, Result<u32, String>),
     /// The top comments of a tab's video arrived.
     CommentsLoaded(TabId, Result<Vec<Comment>, String>),
     /// Move through the comments of the active tab by this many.
@@ -1069,6 +1082,8 @@ pub enum Effect {
         title: String,
         rating: Rating,
     },
+    /// Ask yt-dlp how high the best picture of this video goes (`Action::Original`).
+    OriginalHeight(Video),
     Download {
         id: u64,
         video: Video,
@@ -1323,6 +1338,8 @@ pub struct State {
     pub fresh_shown: HashSet<String>,
     /// Weight and length of the videos looked at, by id.
     pub sizes: HashMap<String, Size>,
+    /// How high the best picture of a video goes, by id: the download menu offers up to that.
+    pub originals: HashMap<String, u32>,
     /// Videos I opened of each channel lately, and the channels I watch most.
     pub channel_views: HashMap<String, usize>,
     pub favorites: HashSet<String>,
@@ -1405,6 +1422,7 @@ impl State {
             fresh: Vec::new(),
             fresh_shown: HashSet::new(),
             sizes: HashMap::new(),
+            originals: HashMap::new(),
             channel_views: HashMap::new(),
             favorites: HashSet::new(),
             clock: 0,
@@ -1631,7 +1649,7 @@ impl State {
                 }
             }
             Setting::SubLang => language_name(&player.sub_lang, lang),
-            Setting::Quality => format!("{}p", player.max_height),
+            Setting::Quality => quality_label(player.max_height, lang),
             Setting::FastPlayback => {
                 let (es, en) = on_off(player.fast);
                 self.tr(es, en).into()
@@ -2118,16 +2136,25 @@ impl State {
             Action::Download => return self.start_download(None),
             Action::DownloadAs => {
                 if let Some(video) = self.selected_video().cloned() {
+                    // The menu offers only what the video has: ask how high it goes.
+                    let ask = (!self.originals.contains_key(&video.id)).then(|| Effect::OriginalHeight(video.clone()));
                     self.confirm = Some(Confirm::DownloadAs(video));
+                    return ask.into_iter().collect();
+                }
+            }
+            Action::Original(id, result) => {
+                if let Ok(height) = result {
+                    self.originals.insert(id, height);
                 }
             }
             Action::Choose(n) => {
                 // Any other question takes a number as a "no".
                 let asked = self.confirm.take();
-                if matches!(asked, Some(Confirm::DownloadAs(_)))
-                    && let Some(quality) = usize::from(n).checked_sub(1).and_then(|i| DownloadQuality::ALL.get(i))
+                if let Some(Confirm::DownloadAs(video)) = &asked
+                    && let Some(quality) =
+                        usize::from(n).checked_sub(1).and_then(|i| self.download_menu(&video.id).get(i).copied())
                 {
-                    return self.start_download(Some(*quality));
+                    return self.start_download(Some(quality));
                 }
             }
             Action::DownloadProgress { id, permille, speed, eta } => {
@@ -2374,8 +2401,9 @@ impl State {
                 self.config.player.max_height = height;
                 let lang = self.lang();
                 self.status = format!(
-                    "{}: {height}p ({})",
+                    "{}: {} ({})",
                     lang.pick("Calidad máxima", "Maximum quality"),
+                    quality_label(height, lang),
                     lang.pick("recargando el video…", "reloading the video…")
                 );
                 let mut effects = vec![Effect::SaveSetting {
@@ -3537,6 +3565,11 @@ impl State {
             }
             _ => None,
         }
+    }
+
+    /// What the download menu offers for this video.
+    pub fn download_menu(&self, id: &str) -> Vec<DownloadQuality> {
+        DownloadQuality::menu(self.originals.get(id).copied())
     }
 
     /// The video whose weight is worth asking for: the one looked at, then

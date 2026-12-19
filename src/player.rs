@@ -188,6 +188,24 @@ pub fn ytdl_format(config: &PlayerConfig, mode: Mode) -> String {
     choices.join("/")
 }
 
+/// For downloads: what to download and how to sort it. The highest resolution up to `max_height`
+/// wins, then 60 fps; the preferred codec only breaks the ties (an `avc1` that stops at 1080p
+/// must not keep a 4K video from being chosen).
+pub fn download_format(config: &PlayerConfig) -> (String, String) {
+    let fits = format!("[height<={}]", config.max_height);
+    let audios = match config.language {
+        Language::Dubbed => vec![format!("ba[language^={}]", config.sub_lang), "ba".into()],
+        Language::Subtitles | Language::Original => vec!["ba".into()],
+    };
+    let mut choices: Vec<String> = audios.iter().map(|audio| format!("bv*{fits}+{audio}")).collect();
+    choices.extend([format!("b{fits}"), "b".into()]);
+    let sort = match config.prefer_codec.as_str() {
+        "" => "res,fps".to_owned(),
+        codec => format!("res,fps,vcodec:{codec}"),
+    };
+    (choices.join("/"), sort)
+}
+
 /// yt-dlp format selector for listening only: the sound, in the dubbing
 /// language when that is the mode.
 pub fn audio_format(config: &PlayerConfig) -> String {
@@ -1147,6 +1165,16 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn downloads_take_the_highest_resolution_and_the_codec_only_breaks_ties() {
+        let config = PlayerConfig { max_height: 2160, prefer_codec: "avc1".into(), ..Default::default() };
+        let (format, sort) = download_format(&config);
+        assert_eq!(format, "bv*[height<=2160]+ba/b[height<=2160]/b");
+        assert_eq!(sort, "res,fps,vcodec:avc1");
+        let any = PlayerConfig { max_height: 480, prefer_codec: String::new(), ..Default::default() };
+        assert_eq!(download_format(&any).1, "res,fps");
+    }
+
     #[test]
     fn voice_is_mixed_in_and_taken_off() {
         let on = voice_lines(Some("https://x/v.mp3"));

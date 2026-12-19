@@ -1279,17 +1279,27 @@ impl Runtime {
                     self.send(Action::Status(note));
                 }
             }
+            Effect::OriginalHeight(video) => {
+                let cookies = self.cookies.clone();
+                self.background(move || {
+                    let copy = cookies.and_then(|c| session::JarCopy::new(&c).ok());
+                    // `bv*`: the best picture there is, whatever the quality set.
+                    let size = youtube::size(&video.url(), "bv*", copy.as_ref().map(session::JarCopy::path));
+                    let height = size.map_err(|e| e.to_string()).and_then(|s| s.height.ok_or_else(|| "unknown".into()));
+                    Action::Original(video.id, height)
+                });
+            }
             Effect::Download { id, video, clip, quality } => {
                 let dir = self.download_dir();
                 // Hidden, so Mis videos does not list it.
                 let temp = dir.join(format!(".tubetui-{}-{id}", std::process::id()));
                 let player = &self.state.config.player;
-                let format = match quality {
-                    None => player::ytdl_format(player, Mode::Window),
+                let (format, sort) = match quality {
+                    None => player::download_format(player),
                     Some(DownloadQuality::Up(height)) => {
-                        player::ytdl_format(&PlayerConfig { max_height: height, ..player.clone() }, Mode::Window)
+                        player::download_format(&PlayerConfig { max_height: height, ..player.clone() })
                     }
-                    Some(DownloadQuality::Audio) => player::audio_format(player),
+                    Some(DownloadQuality::Audio) => (player::audio_format(player), String::new()),
                 };
                 let sub_lang = player.sub_lang.clone();
                 let cookies = self.cookies.clone();
@@ -1301,6 +1311,7 @@ impl Runtime {
                     let args = youtube::download_args(
                         &video.url(),
                         &format,
+                        Some(sort.as_str()).filter(|s| !s.is_empty()),
                         &sub_lang,
                         &dir,
                         &temp,

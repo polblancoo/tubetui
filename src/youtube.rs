@@ -814,8 +814,8 @@ pub fn search(query: &str, next: Option<&str>) -> Result<SearchPage, YoutubeErro
 /// How an Invidious page token starts; the page number follows.
 const INVIDIOUS_PAGE: &str = "invidious:";
 
-/// Searches through an Invidious instance when one is set, else (or when it
-/// fails) on YouTube.
+/// Searches through an Invidious instance when one is set, else on YouTube.
+/// An instance that fails is an error, never a quiet search on YouTube.
 pub fn search_through(instance: &str, query: &str, next: Option<&str>) -> Result<SearchPage, YoutubeError> {
     let page = next.and_then(|n| n.strip_prefix(INVIDIOUS_PAGE)).and_then(|n| n.parse::<u32>().ok());
     let instance = instance.trim().trim_end_matches('/');
@@ -823,11 +823,7 @@ pub fn search_through(instance: &str, query: &str, next: Option<&str>) -> Result
     if instance.is_empty() || (next.is_some() && page.is_none()) {
         return search(query, next);
     }
-    match invidious_search(instance, query, page.unwrap_or(1)) {
-        Ok(found) => Ok(found),
-        Err(_) if next.is_none() => search(query, None),
-        Err(e) => Err(e),
-    }
+    invidious_search(instance, query, page.unwrap_or(1))
 }
 
 fn invidious_search(instance: &str, query: &str, page: u32) -> Result<SearchPage, YoutubeError> {
@@ -2314,6 +2310,13 @@ mod tests {
         assert!(!none.iter().any(|a| a.contains("sub") || a.starts_with("es,")), "{none:?}");
         assert_eq!(none.last().unwrap(), "URL");
         assert_eq!(fewer_subtitles(&none), None);
+    }
+
+    #[test]
+    fn a_failing_invidious_instance_is_an_error_not_a_youtube_search() {
+        // Nothing listens on port 1: the error comes back and YouTube is never asked.
+        let found = search_through("http://127.0.0.1:1", "rust", None);
+        assert!(matches!(found, Err(YoutubeError::Http(_))));
     }
 
     #[test]

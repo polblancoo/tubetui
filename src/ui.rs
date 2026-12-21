@@ -278,7 +278,9 @@ pub fn areas(area: Rect, menu_width: u16) -> Areas {
     let [body, status, hints] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     let [side, main] = Layout::horizontal([Constraint::Length(menu_width), Constraint::Fill(1)]).areas(body);
-    let [tabs, content] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(main);
+    // The side menu lists the tabs; the bar is for when it is hidden.
+    let bar = if menu_width > 0 { 0 } else { 1 };
+    let [tabs, content] = Layout::vertical([Constraint::Length(bar), Constraint::Fill(1)]).areas(main);
     Areas { sidebar: (menu_width > 0).then_some(side), tabs, content, status, hints }
 }
 
@@ -548,7 +550,9 @@ pub fn draw(frame: &mut Frame, state: &State, view: &View) {
     if let Some(side) = areas.sidebar {
         draw_sidebar(frame, state, icons, side);
     }
-    draw_tabs(frame, state, icons, areas.tabs);
+    if !areas.tabs.is_empty() {
+        draw_tabs(frame, state, icons, areas.tabs);
+    }
     match state.active_tab() {
         None => draw_inicio(frame, state, icons, view, areas.content),
         Some(tab) => {
@@ -2702,8 +2706,10 @@ mod tests {
         let with = areas(area, 26);
         assert_eq!(with.sidebar.unwrap().width, 26);
         assert_eq!(with.content.x, 26);
+        assert_eq!(with.content.y, 0, "the side menu lists the tabs: no bar above the content");
         let without = areas(area, 0);
         assert_eq!(without.sidebar, None);
+        assert_eq!(without.tabs, Rect::new(0, 0, 100, 1), "the bar takes the menu's place");
         assert_eq!(without.content, Rect::new(0, 1, 100, 27));
         assert_eq!(without.status, Rect::new(0, 28, 100, 1));
         assert_eq!(without.hints, Rect::new(0, 29, 100, 1));
@@ -2916,10 +2922,10 @@ mod tests {
     }
 
     #[test]
-    fn tabs_appear_in_bar_and_sidebar() {
+    fn tabs_appear_in_the_sidebar_and_in_a_bar_only_without_it() {
         let screen = render(&with_tab());
         assert!(screen.contains("PESTAÑAS"));
-        assert_eq!(screen.matches("1 ▶ title a").count(), 2, "{screen}");
+        assert_eq!(screen.matches("1 ▶ title a").count(), 1, "{screen}");
     }
 
     #[test]
@@ -3259,7 +3265,8 @@ mod tests {
         s.update(Action::Enter); // plays video 50 in tab 1
         let screen = render(&s);
         assert_eq!(spot_at(&s, find(&screen, "1 ▶ title 50")), Some(Spot::Tab(1)));
-        assert_eq!(spot_at(&s, find(&screen, "Inicio ")), Some(Spot::Tab(0)));
+        // The side menu has the tabs and the way home; the bar above only shows without it.
+        assert_eq!(spot_at(&s, find(&screen, "Inicio ")), Some(Spot::Section(0)));
         assert_eq!(spot_at(&s, (80, 20)), Some(Spot::Video));
         let info = Info { position: Some(0.0), duration: Some(100.0), ..Info::default() };
         let content = areas(screen_area, s.menu_width()).content;

@@ -103,7 +103,7 @@ impl Animations {
         if ui::video_area(state, screen).is_some() {
             return;
         }
-        let areas = ui::areas(screen, state.menu_width());
+        let areas = ui::areas(screen, state.menu_width(), state.tab_bar());
         let timer = |ms| (ms, Interpolation::QuadOut);
         match change {
             Transition::Splash => {

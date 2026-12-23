@@ -251,6 +251,8 @@ pub struct UiConfig {
     pub hide_comments: Option<bool>,
     /// The tabs left open come back, stopped, the next time.
     pub restore_tabs: bool,
+    /// The bar of tabs on top shows even with the side menu, which lists them too.
+    pub tabs_bar: bool,
     /// While the app is open, tell when my channels publish something new.
     pub notify_new: bool,
     /// The channels I watch most go first in Suscripciones and Mis canales.
@@ -541,6 +543,7 @@ impl Default for UiConfig {
             hide_related: false,
             hide_comments: None,
             restore_tabs: true,
+            tabs_bar: false,
             notify_new: true,
             home_all: false,
             favorites_first: true,

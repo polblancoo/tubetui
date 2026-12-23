@@ -432,6 +432,10 @@ newest videos.
 The tabs left open come back the next time, stopped: `Enter` plays them from
 where you were (`restore_tabs = false` under `[ui]` turns it off).
 
+The tabs are listed in the side menu; the bar of tabs on top shows when the
+menu is hidden (`Ctrl+y b`). `tabs_bar = true` under `[ui]` (or Settings →
+Look) shows the bar always.
+
 ## Thumbnails
 
 Real pictures in kitty, iTerm2 / WezTerm and Sixel terminals. Everywhere else,

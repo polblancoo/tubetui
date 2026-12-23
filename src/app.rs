@@ -236,6 +236,7 @@ pub enum Setting {
     Autoplay,
     OneVideo,
     RestoreTabs,
+    TabsBar,
     SyncYoutubeHistory,
     AppLang,
     Icons,
@@ -273,7 +274,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 50] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -323,6 +324,7 @@ impl Setting {
         Self::PreferCodec,
         Self::SearchStart,
         Self::Results,
+        Self::TabsBar,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -344,6 +346,7 @@ impl Setting {
             Self::Autoplay => ("Reproducir el siguiente video al terminar", "Autoplay the next video"),
             Self::OneVideo => ("Un solo video a la vez, como un televisor", "One video at a time, like a TV"),
             Self::RestoreTabs => ("Recuperar las pestañas al abrir", "Restore tabs on startup"),
+            Self::TabsBar => ("Barra de pestañas arriba, también con el menú", "Tab bar on top, also with the menu"),
             Self::Keys => ("Atajos propios (se escriben en config.toml)", "Your own shortcuts (written in config.toml)"),
             Self::SyncYoutubeHistory => {
                 ("Marcar como vistos en YouTube los videos terminados", "Mark finished videos watched on YouTube")
@@ -423,7 +426,7 @@ impl SettingsGroup {
                 SponsorBlock, Voice, PreferCodec,
             ],
             Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious, SearchStart, Results],
-            Self::Look => &[AppLang, Theme, Icons, Border, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
+            Self::Look => &[AppLang, Theme, Icons, Border, TabsBar, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
             Self::Files => &[VideoDirs, MusicDirs, DownloadDir, Proxy],
             Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
         }
@@ -1607,6 +1610,11 @@ impl State {
     }
 
     /// Columns the menu takes now: none when hidden.
+    /// The bar of tabs on top: when the side menu (which lists them) is hidden, or when asked for.
+    pub fn tab_bar(&self) -> bool {
+        self.menu_width() == 0 || self.config.ui.tabs_bar
+    }
+
     pub fn menu_width(&self) -> u16 {
         let width = self.config.ui.sidebar_width.clamp(*MENU_WIDTHS.start(), *MENU_WIDTHS.end());
         if self.sidebar { width } else { 0 }
@@ -1770,6 +1778,10 @@ impl State {
             },
             Setting::RestoreTabs => {
                 let (es, en) = on_off(self.config.ui.restore_tabs);
+                self.tr(es, en).into()
+            }
+            Setting::TabsBar => {
+                let (es, en) = on_off(self.config.ui.tabs_bar);
                 self.tr(es, en).into()
             }
             Setting::OneVideo => {
@@ -3032,6 +3044,10 @@ impl State {
                     .tr("Se aplica a los próximos videos (hace falta vot-cli)", "Applies to the next videos (needs vot-cli)")
                     .into();
                 save("player", "voice", SettingValue::Text(self.config.player.voice.clone()))
+            }
+            Setting::TabsBar => {
+                self.config.ui.tabs_bar = !self.config.ui.tabs_bar;
+                save("ui", "tabs_bar", SettingValue::Bool(self.config.ui.tabs_bar))
             }
             Setting::RestoreTabs => {
                 self.config.ui.restore_tabs = !self.config.ui.restore_tabs;

@@ -120,6 +120,7 @@ const EMOJI: Icons = Icons {
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝", "🕘", "🎞", "🔎", "🔢",
+        "🗂",
     ],
     logo: "❯_",
     tab: "🎬",
@@ -167,6 +168,7 @@ const NERD: Icons = Icons {
         "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f26c}", "\u{f2d2}", "\u{f1da}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f11c}", "\u{f04b}", "\u{f0d0}",
         "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f074}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
         "\u{f070}", "\u{f086}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f019}", "\u{f021}", "\u{f048}", "\u{f044}", "\u{f1da}", "\u{f008}", "\u{f002}", "\u{f0cb}",
+        "\u{f0db}",
     ],
     logo: "\u{f120}",
     tab: "\u{f144}",
@@ -189,6 +191,7 @@ const UNICODE: Icons = Icons {
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎", "◔", "▶", "⌕", "#",
+        "▭",
     ],
     logo: "❯_",
     tab: "▶",
@@ -281,19 +284,19 @@ pub struct Areas {
     pub hints: Rect,
 }
 
-pub fn areas(area: Rect, menu_width: u16) -> Areas {
+pub fn areas(area: Rect, menu_width: u16, tab_bar: bool) -> Areas {
     let [body, status, hints] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)]).areas(area);
     let [side, main] = Layout::horizontal([Constraint::Length(menu_width), Constraint::Fill(1)]).areas(body);
-    // The side menu lists the tabs; the bar is for when it is hidden.
-    let bar = if menu_width > 0 { 0 } else { 1 };
+    // The side menu lists the tabs; the bar is for when it is hidden (or asked for).
+    let bar = u16::from(tab_bar);
     let [tabs, content] = Layout::vertical([Constraint::Length(bar), Constraint::Fill(1)]).areas(main);
     Areas { player: None, sidebar: (menu_width > 0).then_some(side), tabs, content, status, hints }
 }
 
 /// [`areas`], with a line taken from the content for the sub-tabs when they show.
 fn layout(state: &State, screen: Rect) -> (Areas, Option<Rect>) {
-    let mut areas = areas(screen, state.menu_width());
+    let mut areas = areas(screen, state.menu_width(), state.tab_bar());
     let mut bar = None;
     if state.sub_tab().is_some() {
         let [top, content] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(areas.content);
@@ -598,7 +601,7 @@ fn preview_area(state: &State, screen: Rect) -> Option<(Rect, Rect)> {
 pub fn drag_width(state: &State, screen: Rect, divider: Divider, x: u16) -> Option<u16> {
     match divider {
         Divider::Menu => {
-            let side = areas(screen, state.menu_width()).sidebar?;
+            let side = areas(screen, state.menu_width(), state.tab_bar()).sidebar?;
             Some((x + 1).saturating_sub(side.x).clamp(*MENU_WIDTHS.start(), *MENU_WIDTHS.end()))
         }
         Divider::Preview => {
@@ -626,7 +629,7 @@ pub fn video_area(state: &State, area: Rect) -> Option<Rect> {
         return None;
     }
     state.active_tab().filter(|t| !t.playback.audio_only)?;
-    let cells = if state.fullscreen { area } else { Block::bordered().inner(areas(area, state.menu_width()).content) };
+    let cells = if state.fullscreen { area } else { Block::bordered().inner(areas(area, state.menu_width(), state.tab_bar()).content) };
     under_context_menu(state, area, cells)
 }
 
@@ -1213,7 +1216,7 @@ pub fn thumbnail_area(state: &State, screen: Rect) -> Option<(String, Rect)> {
     }
     if let Some(tab) = state.active_tab() {
         let video = tab.playback.video.as_ref().filter(|_| state.details_shown(tab) && !state.fullscreen)?;
-        let inner = Block::bordered().inner(areas(screen, state.menu_width()).content);
+        let inner = Block::bordered().inner(areas(screen, state.menu_width(), state.tab_bar()).content);
         let cells = watch_layout(inner).thumbnail;
         return under_context_menu(state, screen, cells).filter(|c| c.height > 0).map(|c| (video.id.clone(), c));
     }
@@ -2978,11 +2981,11 @@ mod tests {
     #[test]
     fn layout_reserves_status_and_hint_lines() {
         let area = Rect::new(0, 0, 100, 30);
-        let with = areas(area, 26);
+        let with = areas(area, 26, false);
         assert_eq!(with.sidebar.unwrap().width, 26);
         assert_eq!(with.content.x, 26);
         assert_eq!(with.content.y, 0, "the side menu lists the tabs: no bar above the content");
-        let without = areas(area, 0);
+        let without = areas(area, 0, true);
         assert_eq!(without.sidebar, None);
         assert_eq!(without.tabs, Rect::new(0, 0, 100, 1), "the bar takes the menu's place");
         assert_eq!(without.content, Rect::new(0, 1, 100, 27));
@@ -2994,7 +2997,7 @@ mod tests {
     fn video_area_only_for_video_tabs_without_dialogs() {
         let area = Rect::new(0, 0, 100, 30);
         let mut s = with_tab();
-        assert_eq!(video_area(&s, area), Some(Block::bordered().inner(areas(area, 26).content)));
+        assert_eq!(video_area(&s, area), Some(Block::bordered().inner(areas(area, 26, false).content)));
         s.update(Action::ToggleHelp);
         assert_eq!(video_area(&s, area), None);
         s.update(Action::ToggleHelp);
@@ -3100,7 +3103,7 @@ mod tests {
         let screen = Rect::new(0, 0, 140, 40);
         let mut s = with_items(Items::Videos(vec![video("a")]));
         s.update(Action::GoTab(0));
-        let side = areas(screen, s.menu_width()).sidebar.unwrap();
+        let side = areas(screen, s.menu_width(), s.tab_bar()).sidebar.unwrap();
         let at = |s: &State, x, y| spot(s, None, screen, x, y);
         assert_eq!(at(&s, side.right() - 1, 10), Some(Spot::Divider(Divider::Menu)));
         assert_eq!(at(&s, side.right(), 10), Some(Spot::Divider(Divider::Menu)));
@@ -3213,6 +3216,18 @@ mod tests {
         let screen = render(&with_tab());
         assert!(screen.contains("PESTAÑAS"));
         assert_eq!(screen.matches("1 ▶ title a").count(), 1, "{screen}");
+    }
+
+    #[test]
+    fn the_tab_bar_can_be_asked_for_with_the_menu_showing() {
+        let mut s = with_tab();
+        assert_eq!(s.tab_bar(), false);
+        s.config.ui.tabs_bar = true;
+        assert!(s.tab_bar());
+        let screen = render(&s);
+        // Once in the side list and once in the bar.
+        assert_eq!(screen.matches("1 ▶ title a").count(), 2, "{screen}");
+        assert!(areas(Rect::new(0, 0, 100, 30), 26, s.tab_bar()).sidebar.is_some());
     }
 
     #[test]
@@ -3516,7 +3531,7 @@ mod tests {
         let screen = render_with(&s, &View { playing: Some(info.clone()), ..VIEW });
         let bottom = screen.lines().find(|l| l.contains("2:00")).unwrap_or_default();
         assert!(bottom.contains("▶ 0:30 ━"), "{screen}");
-        let content = areas(Rect::new(0, 0, 130, 40), s.menu_width()).content;
+        let content = areas(Rect::new(0, 0, 130, 40), s.menu_width(), s.tab_bar()).content;
         let (bar, duration) = progress_bar(&info, content).unwrap();
         assert_eq!(duration, 120.0);
         let track = bottom.split("0:30 ").nth(1).and_then(|t| t.split(" 2:00").next()).unwrap();
@@ -3589,7 +3604,7 @@ mod tests {
         assert_eq!(spot_at(&s, find(&screen, "Inicio ")), Some(Spot::Section(0)));
         assert_eq!(spot_at(&s, (80, 20)), Some(Spot::Video));
         let info = Info { position: Some(0.0), duration: Some(100.0), ..Info::default() };
-        let content = areas(screen_area, s.menu_width()).content;
+        let content = areas(screen_area, s.menu_width(), s.tab_bar()).content;
         let (bar, _) = progress_bar(&info, content).unwrap();
         assert_eq!(spot(&s, Some(&info), screen_area, bar.x, bar.y), Some(Spot::Progress(0)));
         let middle = spot(&s, Some(&info), screen_area, bar.x + bar.width / 2, bar.y);

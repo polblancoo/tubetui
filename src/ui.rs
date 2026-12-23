@@ -1602,6 +1602,10 @@ fn video_row_dated<'a>(state: &State, icons: &Icons, view: &View, v: &'a Video, 
         spans.push(Span::styled(v.title.as_str(), fg()));
     }
     spans.push(Span::styled(format!("  {}", v.duration_label()), muted()));
+    if let Some(views) = v.views {
+        // A members-only video shows 0: worth seeing in the list.
+        spans.push(Span::styled(format!(" · {}", compact(views)), muted()));
+    }
     if let Some(at) = state.resume_at(&v.id) {
         spans.extend(resume_bar(at, v.duration));
     }
@@ -2765,6 +2769,18 @@ mod tests {
         assert!(screen.contains("◷ title a"));
         assert!(screen.contains("1:00"));
         assert!(screen.contains("Suscripciones · 2"));
+    }
+
+    #[test]
+    fn video_rows_end_with_the_views_when_known() {
+        let seen = Video { views: Some(1_200_000), ..video("a") };
+        let members = Video { views: Some(0), ..video("b") };
+        let unknown = video("c");
+        let screen = render(&with_items(Items::Videos(vec![seen, members, unknown])));
+        let row = |id: &str| screen.lines().find(|l| l.contains(&format!("title {id}"))).unwrap().to_string();
+        assert!(row("a").contains("1:00 · 1,2"), "{screen}");
+        assert!(row("b").contains("1:00 · 0"), "{screen}");
+        assert!(!row("c").contains('·'), "{screen}");
     }
 
     #[test]

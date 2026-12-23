@@ -125,7 +125,7 @@ pub const IN_TAB: &[(&str, Text)] = &[
         ),
     ),
     (". ,", Text::new("música: siguiente / anterior", "music: next / previous")),
-    ("Tab", Text::new("videos relacionados (en ventana)", "related videos (in a window)")),
+    ("Tab", Text::new("video → relacionados → menú", "video → related → menu")),
     ("PgUp PgDn", Text::new("recorrer los comentarios (en ventana)", "scroll the comments (in a window)")),
 ];
 
@@ -371,7 +371,7 @@ fn player(code: KeyCode) -> Option<Action> {
         KeyCode::Enter => Some(Action::Enter),
         KeyCode::Char('[') => Some(Action::Chapter(-1)),
         KeyCode::Char(']') => Some(Action::Chapter(1)),
-        KeyCode::Tab => Some(Action::ToggleFocus),
+        KeyCode::Tab => Some(Action::NextFocus),
         KeyCode::Esc => Some(Action::Back),
         KeyCode::Char(',') => Some(Action::PrevTrack),
         _ => None,
@@ -384,7 +384,8 @@ fn related(code: KeyCode) -> Option<Action> {
         KeyCode::Char('j') | KeyCode::Down => Some(Action::Down),
         KeyCode::Char('k') | KeyCode::Up => Some(Action::Up),
         KeyCode::Enter => Some(Action::Enter),
-        KeyCode::Tab | KeyCode::Esc => Some(Action::ToggleFocus),
+        KeyCode::Tab => Some(Action::NextFocus),
+        KeyCode::Esc => Some(Action::ToggleFocus),
         _ => None,
     }
 }
@@ -471,6 +472,15 @@ mod tests {
                 assert_eq!(map(char(c), tab), Some(own), "{c:?} in a video tab is hidden by a shared key");
             }
         }
+    }
+
+    #[test]
+    fn tab_in_a_video_and_in_its_related_list_goes_on_to_the_next_place() {
+        let tab = KeyContext { in_tab: true, ..LISTS };
+        assert_eq!(map(key(KeyCode::Tab), tab), Some(Action::NextFocus));
+        assert_eq!(map(key(KeyCode::Tab), KeyContext { related: true, ..tab }), Some(Action::NextFocus));
+        // Esc from the related list is still the way back to the video.
+        assert_eq!(map(key(KeyCode::Esc), KeyContext { related: true, ..tab }), Some(Action::ToggleFocus));
     }
 
     #[test]

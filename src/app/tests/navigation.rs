@@ -316,3 +316,26 @@ fn o_in_a_channel_asks_youtube_for_its_next_order() {
         [Effect::Load { source: Source::ChannelSorted { tab: ChannelTab::Videos, order: ChannelOrder::Popular, .. }, .. }]
     ), "{effects:?}");
 }
+
+#[test]
+fn tab_in_a_video_goes_video_then_related_then_the_menu() {
+    // Without a related list shown, Tab goes straight to the menu.
+    let mut s = with_videos(&["a", "b"]);
+    play(&mut s, 0);
+    assert_eq!(s.active, 1);
+    s.update(Action::NextFocus);
+    assert_eq!((s.active, s.focus), (0, Focus::Menu));
+    assert_eq!(s.tabs.len(), 1, "the video stays open");
+    // With one, the first Tab takes the keys to it, the second to the menu.
+    let mut s = with_videos(&["a"]);
+    s.video_window = true;
+    let a = play(&mut s, 0);
+    s.update(Action::Watched(a, Ok(Watch { related: vec![video("r1"), video("r2")], ..Watch::default() })));
+    assert!(s.related_shown().is_some());
+    assert!(!s.active_tab().unwrap().on_related);
+    s.update(Action::NextFocus);
+    assert!(s.active_tab().unwrap().on_related, "Tab: to the related list");
+    s.update(Action::NextFocus);
+    assert_eq!((s.active, s.focus), (0, Focus::Menu), "Tab again: to the menu");
+    assert!(!s.tabs[0].on_related);
+}

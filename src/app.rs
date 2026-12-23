@@ -960,6 +960,8 @@ pub enum Action {
     ToggleUiLang,
     /// Switch focus between the menu and the list.
     ToggleFocus,
+    /// `Tab` in a video: its related list, then the menu.
+    NextFocus,
     /// First start without a login: offer the browsers found.
     AskBrowser,
     /// What the system has (mpv, yt-dlp…), with its package manager.
@@ -2009,6 +2011,23 @@ impl State {
                     return self.move_selection(rows);
                 }
             }
+            Action::NextFocus if self.active_tab().is_some() => {
+                let on_related = self.active_tab().is_some_and(|t| t.on_related);
+                if self.related_shown().is_some()
+                    && !on_related
+                    && let Some(tab) = self.active_tab_mut()
+                {
+                    tab.on_related = true;
+                } else {
+                    // Past the related list: the menu, with the video left open.
+                    if let Some(tab) = self.active_tab_mut() {
+                        tab.on_related = false;
+                    }
+                    self.fullscreen = false;
+                    return self.apply(Action::FocusMenu);
+                }
+            }
+            Action::NextFocus => {}
             Action::ToggleFocus if self.active_tab().is_some() => {
                 if self.related_shown().is_some()
                     && let Some(tab) = self.active_tab_mut()

@@ -1511,6 +1511,14 @@ impl State {
             Items::Videos(videos) => video(&videos.get(at)?.id),
             Items::Channels(channels) => channel(channels.get(at)?),
             Items::Playlists(playlists) => playlist(playlists.get(at)?),
+            // A song's cover is square; a local video shows one of its frames.
+            Items::Files(files, kind) => {
+                let path = files.get(at)?.path.display();
+                match kind {
+                    MediaKind::Music => Some((format!("{}{path}", crate::thumbs::COVER), true)),
+                    MediaKind::Video => Some((format!("{}{path}", crate::thumbs::FRAME), false)),
+                }
+            }
             Items::Results(hits) => match hits.get(at)? {
                 Hit::Video(v) => video(&v.id),
                 Hit::Channel(c) => channel(c),

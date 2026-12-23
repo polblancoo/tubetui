@@ -1410,6 +1410,10 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             draw_playlist_preview(frame, state, view, playlists.get(listing.selected), preview);
             left
         }
+        (Items::Files(files, kind), (left, Some(preview))) => {
+            draw_file_preview(frame, state, view, files.get(listing.selected), *kind, preview);
+            left
+        }
         _ => area,
     };
     frame.render_stateful_widget(list, area, &mut ListState::default().with_selected(selected));
@@ -1497,6 +1501,29 @@ fn draw_playlist_preview(frame: &mut Frame, state: &State, view: &View, playlist
     let mut lines = vec![Line::from(p.name(lang)).fg(fg()).bold(), Line::from("")];
     if let Some(count) = &p.count {
         lines.push(Line::from(count.as_str()).fg(muted()));
+    }
+    frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), text_area);
+}
+
+/// The selected local file: its cover (music) or a frame (video), and where it is.
+fn draw_file_preview(
+    frame: &mut Frame,
+    state: &State,
+    view: &View,
+    file: Option<&LocalFile>,
+    kind: MediaKind,
+    area: Rect,
+) {
+    let lang = state.lang();
+    let block = panel(lang.pick(" Vista previa ", " Preview "), muted());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let Some(f) = file else { return };
+    let cells = if kind == MediaKind::Music { avatar_cells(area) } else { thumbnail_cells(area) };
+    let text_area = if view.thumbnails { under_picture(frame, cells, inner) } else { inner };
+    let mut lines = vec![Line::from(f.name.as_str()).fg(fg()).bold(), Line::from(""), Line::from(f.folder.as_str()).fg(magenta())];
+    if f.size > 0 {
+        lines.push(Line::from(bytes_label(f.size)).fg(muted()));
     }
     frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }), text_area);
 }

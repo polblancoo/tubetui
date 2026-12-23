@@ -258,8 +258,63 @@ impl Thumbnails {
     }
 }
 
-/// `id` is a video's, or the whole address of a channel's picture.
+/// Picture keys of local files: the cover of a music file, a frame of a video.
+pub const COVER: &str = "cover:";
+pub const FRAME: &str = "frame:";
+
+/// The cover of a music file: the picture in its tags, else a `cover`,
+/// `folder` or `front` image beside it.
+fn cover(path: &std::path::Path) -> Result<Thumb, String> {
+    use lofty::file::TaggedFileExt;
+    let embedded = lofty::probe::Probe::open(path)
+        .and_then(|probe| probe.options(lofty::config::ParseOptions::new().read_properties(false)).read())
+        .ok()
+        .and_then(|file| {
+            let tag = file.primary_tag().or_else(|| file.first_tag())?;
+            let pictures = tag.pictures();
+            let picture = pictures.iter().find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront);
+            picture.or_else(|| pictures.first()).map(|p| p.data().to_vec())
+        });
+    if let Some(thumb) = embedded.and_then(|bytes| decode(&bytes).ok()) {
+        return Ok(thumb);
+    }
+    let dir = path.parent().ok_or("no folder")?;
+    for name in ["cover", "folder", "front", "album", "artwork"] {
+        for ext in ["jpg", "jpeg", "png", "JPG", "PNG"] {
+            if let Ok(bytes) = std::fs::read(dir.join(format!("{name}.{ext}"))) {
+                return decode(&bytes);
+            }
+        }
+    }
+    Err("no cover".into())
+}
+
+/// A frame of a local video, taken with ffmpeg a little into it (a black
+/// first frame says nothing); a very short video gives its first one.
+fn frame(path: &std::path::Path) -> Result<Thumb, String> {
+    let grab = |at: &str| {
+        std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", at, "-i"])
+            .arg(path)
+            .args(["-frames:v", "1", "-vf", "scale=480:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| !out.stdout.is_empty())
+    };
+    let out = grab("10").or_else(|| grab("0")).ok_or("ffmpeg gave no frame")?;
+    decode(&out.stdout)
+}
+
+/// `id` is a video's, the whole address of a channel's picture, or a local file's.
 fn download(id: &str) -> Result<Thumb, String> {
+    if let Some(path) = id.strip_prefix(COVER) {
+        return cover(std::path::Path::new(path));
+    }
+    if let Some(path) = id.strip_prefix(FRAME) {
+        return frame(std::path::Path::new(path));
+    }
     let url = match id.starts_with("https://") {
         true => id.to_owned(),
         false => format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"),
@@ -411,6 +466,23 @@ mod tests {
 
     fn thumb(width: u32, height: u32) -> Thumb {
         Thumb { width, height, rgb: vec![7; (width * height * 3) as usize] }
+    }
+
+    #[test]
+    fn a_song_without_a_picture_takes_the_cover_file_beside_it() {
+        let dir = crate::config::temp_dir("cover");
+        std::fs::write(dir.join("01.mp3"), "").unwrap();
+        assert!(cover(&dir.join("01.mp3")).is_err(), "no cover anywhere");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([200, 10, 10])).save(dir.join("cover.png")).unwrap();
+        let found = cover(&dir.join("01.mp3")).unwrap();
+        assert_eq!((found.width, found.height), (4, 4));
+    }
+
+    #[test]
+    fn local_pictures_are_asked_by_their_key() {
+        let missing = format!("{COVER}/no/such/song.mp3");
+        assert!(download(&missing).is_err());
+        assert!(download(&format!("{FRAME}/no/such/video.mp4")).is_err());
     }
 
     #[test]

@@ -233,3 +233,67 @@ fn media_folders_are_edited_as_a_list() {
     assert_eq!(s.update(Action::Enter), [saved("media", "music_dirs", list)]);
     assert_eq!(s.setting_value(Setting::MusicDirs), "~/Música, /mnt/discos");
 }
+
+fn entry(id: &str, size: u64) -> crate::trashbin::Entry {
+    crate::trashbin::Entry { id: id.into(), name: format!("{id}.mkv"), folder: "/home/x".into(), size, deleted: 0 }
+}
+
+fn open_trash(s: &mut State) {
+    let id = match open(s, Section::Papelera).as_slice() {
+        [Effect::ListTrash { id }] => *id,
+        other => panic!("{other:?}"),
+    };
+    s.update(Action::Loaded(id, Ok(Items::Trash(vec![entry("big", 5_000_000_000), entry("small", 10)]))));
+}
+
+#[test]
+fn the_trash_puts_things_back_with_enter() {
+    let mut s = state();
+    open_trash(&mut s);
+    assert_eq!(s.update(Action::Enter), [Effect::RestoreTrash(vec!["big".into()])]);
+    s.update(Action::Down);
+    assert_eq!(s.update(Action::Enter), [Effect::RestoreTrash(vec!["small".into()])]);
+}
+
+#[test]
+fn deleting_for_good_asks_first_and_x_takes_the_selected_one() {
+    let mut s = state();
+    open_trash(&mut s);
+    assert!(s.update(Action::Trash).is_empty());
+    assert!(matches!(&s.confirm, Some(Confirm::PurgeTrash { ids, .. }) if ids == &["big".to_string()]));
+    assert_eq!(s.update(Action::Confirm(true)), [Effect::PurgeTrash(vec!["big".into()])]);
+    // "No" does nothing.
+    s.update(Action::Trash);
+    assert!(s.update(Action::Confirm(false)).is_empty());
+}
+
+#[test]
+fn emptying_the_trash_asks_first_and_takes_everything() {
+    let mut s = state();
+    open_trash(&mut s);
+    assert!(s.update(Action::EmptyTrash).is_empty());
+    assert!(matches!(&s.confirm, Some(Confirm::PurgeTrash { ids, bytes, .. }) if ids.len() == 2 && *bytes == 5_000_000_010));
+    assert_eq!(s.update(Action::Confirm(true)), [Effect::PurgeTrash(vec!["big".into(), "small".into()])]);
+}
+
+#[test]
+fn after_a_change_the_trash_is_read_again() {
+    let mut s = state();
+    open_trash(&mut s);
+    let effects = s.update(Action::TrashChanged(Ok("1 deleted".into())));
+    assert!(matches!(effects.as_slice(), [Effect::ListTrash { .. }]), "{effects:?}");
+    assert!(s.status.contains("1 deleted"));
+    assert!(s.update(Action::TrashChanged(Err("busy".into()))).is_empty());
+    assert!(s.status.contains("busy"));
+}
+
+#[test]
+fn marked_things_in_the_trash_go_back_or_go_for_good_together() {
+    let mut s = state();
+    open_trash(&mut s);
+    s.update(Action::ToggleMark); // big
+    s.update(Action::ToggleMark); // small
+    assert_eq!(s.update(Action::Enter), [Effect::RestoreTrash(vec!["big".into(), "small".into()])]);
+    s.update(Action::Trash);
+    assert!(matches!(&s.confirm, Some(Confirm::PurgeTrash { ids, .. }) if ids.len() == 2));
+}

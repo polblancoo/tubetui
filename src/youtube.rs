@@ -217,6 +217,8 @@ pub enum Items {
     Files(Vec<crate::media::LocalFile>, crate::media::MediaKind),
     /// "Descargas": running and finished downloads.
     Downloads(Vec<crate::domain::Download>),
+    /// "Papelera": what the system trash holds.
+    Trash(Vec<crate::trashbin::Entry>),
 }
 
 impl Items {
@@ -232,6 +234,7 @@ impl Items {
             Self::About | Self::System => 0,
             Self::Files(files, _) => files.len(),
             Self::Downloads(downloads) => downloads.len(),
+            Self::Trash(entries) => entries.len(),
         }
     }
 

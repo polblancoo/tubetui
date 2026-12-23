@@ -76,6 +76,8 @@ pub enum Section {
     MiMusica,
     /// Running and finished downloads.
     Descargas,
+    /// The system trash: put things back, or free the disk for good.
+    Papelera,
     Configuracion,
     AcercaDe,
     Salir,
@@ -100,7 +102,7 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
@@ -118,6 +120,7 @@ impl Section {
         Self::MisVideos,
         Self::MiMusica,
         Self::Descargas,
+        Self::Papelera,
         Self::Configuracion,
         Self::AcercaDe,
         Self::Salir,
@@ -135,7 +138,7 @@ impl Section {
 
     pub fn group(self) -> Group {
         match self {
-            Self::MisVideos | Self::MiMusica | Self::Descargas => Group::Local,
+            Self::MisVideos | Self::MiMusica | Self::Descargas | Self::Papelera => Group::Local,
             Self::Configuracion | Self::AcercaDe | Self::Salir => Group::App,
             _ => Group::YouTube,
         }
@@ -160,6 +163,7 @@ impl Section {
             Self::MisVideos => ("Mis videos", "My videos"),
             Self::MiMusica => ("Mi música", "My music"),
             Self::Descargas => ("Descargas", "Downloads"),
+            Self::Papelera => ("Papelera", "Trash"),
             Self::Configuracion => ("Configuración", "Settings"),
             Self::AcercaDe => ("Acerca de", "About"),
             Self::Salir => ("Salir", "Quit"),
@@ -192,7 +196,7 @@ impl Hub {
             Self::Channels => &[Suscripciones, Canales, DescubrirCanales],
             Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
             Self::Library => &[VerDespues, Cola, Historial, MisListas],
-            Self::Local => &[MisVideos, MiMusica, Descargas],
+            Self::Local => &[MisVideos, MiMusica, Descargas, Papelera],
             Self::Settings => &[Configuracion, AcercaDe],
         }
     }
@@ -651,6 +655,8 @@ pub enum Confirm {
     },
     /// Local files to move to the trash.
     Trash(Vec<PathBuf>),
+    /// Things in the system trash to delete for good; `what` says which.
+    PurgeTrash { ids: Vec<String>, what: String, bytes: u64 },
     /// Quitting stops this many downloads.
     Quit(usize),
     /// One of my YouTube playlists, deleted for good.
@@ -859,6 +865,10 @@ pub enum Action {
     CycleSubtitles,
     /// `Ctrl+y r`: reload the video, or the list, wherever I am.
     Reload,
+    /// `E` in the trash: delete everything in it for good (asks first).
+    EmptyTrash,
+    /// Something was restored or purged from the trash: what to say, or why not.
+    TrashChanged(Result<String, String>),
     NextTrack,
     PrevTrack,
     /// Next language mode (subtitles → original → dubbed) for this and later videos.
@@ -1037,6 +1047,14 @@ pub enum Effect {
         source: Source,
         limit: u32,
     },
+    /// Read what the system trash holds.
+    ListTrash {
+        id: u64,
+    },
+    /// Put these (by the system's id) back where they were.
+    RestoreTrash(Vec<String>),
+    /// Delete these from the trash for good.
+    PurgeTrash(Vec<String>),
     ScanBrowsers {
         id: u64,
     },
@@ -1839,7 +1857,10 @@ impl State {
         // What the list on its way was asked with, for `Ctrl+y r`.
         if let Some(pending) = self.pending.as_mut().filter(|p| p.effect.is_none()) {
             pending.effect = effects.iter().find_map(|effect| match effect {
-                Effect::Load { id, .. } | Effect::ScanMedia { id, .. } | Effect::Search { id, next: None, .. }
+                Effect::Load { id, .. }
+                | Effect::ScanMedia { id, .. }
+                | Effect::ListTrash { id }
+                | Effect::Search { id, next: None, .. }
                     if *id == pending.id =>
                 {
                     Some(effect.clone())
@@ -2049,6 +2070,10 @@ impl State {
                     self.status = format!("🗑 {} {}…", self.tr("A la papelera:", "To the trash:"), paths.len());
                     return vec![Effect::Trash(paths)];
                 }
+                Some(Confirm::PurgeTrash { ids, .. }) => {
+                    self.status = self.tr("Borrando para siempre…", "Deleting for good…").into();
+                    return vec![Effect::PurgeTrash(ids)];
+                }
                 Some(Confirm::Quit(_)) => self.quit = true,
                 Some(Confirm::DownloadAs(_)) => {}
                 Some(Confirm::Summary { title, text }) => {
@@ -2159,6 +2184,9 @@ impl State {
             }
             Action::SelfUpdated(Err(why)) | Action::RolledBack(Err(why)) => self.status = why,
             Action::ToggleMark => return self.toggle_mark(),
+            Action::Trash if self.active == 0 && self.listing().is_some_and(|l| matches!(l.items, Items::Trash(_))) => {
+                self.ask_purge_selected()
+            }
             Action::Trash if self.listing().is_some_and(|l| l.kind == ListKind::History) && self.active == 0 => {
                 return self.forget_selected();
             }
@@ -2170,6 +2198,8 @@ impl State {
             Action::Trash => self.ask_trash(),
             Action::PlaylistDeleted { id, title, result } => self.playlist_deleted(id, title, result),
             Action::Trashed(result) => self.trashed(result),
+            Action::EmptyTrash => self.ask_empty_trash(),
+            Action::TrashChanged(result) => return self.trash_changed(result),
             Action::SubscriptionDone { channel_id, name, result } => {
                 return self.subscription_done(channel_id, name, result);
             }
@@ -2553,6 +2583,16 @@ impl State {
                 Some(video) => self.play(Playback::youtube(video)),
                 None => Vec::new(),
             },
+            Items::Trash(entries) => {
+                let marked = self.marked_trash();
+                let ids = match (marked.is_empty(), entries.get(selected)) {
+                    (false, _) => marked,
+                    (true, Some(entry)) => vec![entry.id.clone()],
+                    (true, None) => return Vec::new(),
+                };
+                self.status = format!("{} {}…", self.tr("Restaurando", "Restoring"), ids.len());
+                vec![Effect::RestoreTrash(ids)]
+            }
             Items::Files(files, kind) => match Playback::local(files, selected, *kind) {
                 Some(playback) => self.play(playback),
                 None => Vec::new(),
@@ -2776,6 +2816,10 @@ impl State {
             Section::BuscarListas => {
                 self.start_prompt(Prompt::Playlists, String::new());
                 Vec::new()
+            }
+            Section::Papelera => {
+                let id = self.request(title, Filter::None, false, ListKind::Plain);
+                vec![Effect::ListTrash { id }]
             }
             Section::Descargas => {
                 let items = Items::Downloads(self.downloads.clone());
@@ -3980,6 +4024,19 @@ impl State {
     }
 
     fn toggle_mark(&mut self) -> Vec<Effect> {
+        if let Some(Listing { items: Items::Trash(entries), selected, .. }) = self.stack.last().filter(|_| self.active == 0) {
+            let Some(entry) = entries.get(*selected) else { return Vec::new() };
+            let key = PathBuf::from(&entry.id);
+            if !self.marked.remove(&key) {
+                self.marked.insert(key);
+            }
+            let marked = self.marked_trash().len();
+            self.status = format!(
+                "{marked} {}",
+                self.tr("marcados · Enter: devolver · x: borrar para siempre", "marked · Enter: put back · x: delete for good")
+            );
+            return self.move_selection(1);
+        }
         let Some(path) = self.selected_file().map(|f| f.path.clone()) else { return Vec::new() };
         if !self.marked.remove(&path) {
             self.marked.insert(path);
@@ -3988,6 +4045,18 @@ impl State {
         self.status =
             format!("{marked} {}", self.tr("marcados · x o Supr: a la papelera", "marked · x or Del: to the trash"));
         self.move_selection(1)
+    }
+
+    /// The ids of the marked things of the trash on screen, in its order.
+    pub(crate) fn marked_trash(&self) -> Vec<String> {
+        match self.stack.last() {
+            Some(Listing { items: Items::Trash(entries), .. }) if self.active == 0 => entries
+                .iter()
+                .filter(|e| self.marked.contains(&PathBuf::from(&e.id)))
+                .map(|e| e.id.clone())
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The marked files of the shown list, in its order.
@@ -4120,6 +4189,55 @@ impl State {
         Vec::new()
     }
 
+    /// `x` in the trash: the selected thing, for good (asks first).
+    fn ask_purge_selected(&mut self) {
+        let Some(Listing { items: Items::Trash(entries), selected, .. }) = self.stack.last() else { return };
+        let marked = self.marked_trash();
+        if !marked.is_empty() {
+            let bytes = entries.iter().filter(|e| marked.contains(&e.id)).map(|e| e.size).sum();
+            let what = format!("{} {}", marked.len(), self.tr("marcados", "marked"));
+            self.confirm = Some(Confirm::PurgeTrash { ids: marked, what, bytes });
+        } else if let Some(entry) = entries.get(*selected) {
+            self.confirm =
+                Some(Confirm::PurgeTrash { ids: vec![entry.id.clone()], what: entry.name.clone(), bytes: entry.size });
+        }
+    }
+
+    /// `E` in the trash: all of it, for good (asks first).
+    fn ask_empty_trash(&mut self) {
+        let Some(Listing { items: Items::Trash(entries), .. }) = self.stack.last().filter(|_| self.active == 0) else {
+            return;
+        };
+        if entries.is_empty() {
+            self.status = self.tr("La papelera ya está vacía", "The trash is already empty").into();
+            return;
+        }
+        let what = format!("{} {}", entries.len(), self.tr("cosas (toda la papelera)", "items (the whole trash)"));
+        self.confirm = Some(Confirm::PurgeTrash {
+            ids: entries.iter().map(|e| e.id.clone()).collect(),
+            what,
+            bytes: entries.iter().map(|e| e.size).sum(),
+        });
+    }
+
+    /// Restored or purged: say it and read the trash again.
+    fn trash_changed(&mut self, result: Result<String, String>) -> Vec<Effect> {
+        match result {
+            Ok(done) => {
+                self.marked.clear();
+                let again = if self.active == 0 && self.stack.last().is_some_and(|l| matches!(l.items, Items::Trash(_))) {
+                    self.reload()
+                } else {
+                    Vec::new()
+                };
+                self.status = format!("✓ {done}");
+                return again;
+            }
+            Err(error) => self.status = format!("❌ {error}"),
+        }
+        Vec::new()
+    }
+
     fn ask_trash(&mut self) {
         let mut paths = self.marked_files();
         if paths.is_empty() {
@@ -4246,7 +4364,7 @@ impl State {
         self.marked.retain(|p| !paths.contains(p));
         let (sent, recover) = (
             self.tr("a la papelera", "moved to the trash"),
-            self.tr("(se recuperan desde la papelera del sistema)", "(recover them from the system trash)"),
+            self.tr("(siguen ocupando disco: se recuperan o se borran en Papelera)", "(they still use disk: restore or delete them in Trash)"),
         );
         self.status = format!("🗑 {} {sent} {recover}", paths.len());
     }
@@ -4485,6 +4603,7 @@ impl State {
         let effect = match origin.effect {
             Some(Effect::Load { source, limit, .. }) => Effect::Load { id, source, limit },
             Some(Effect::ScanMedia { kind, .. }) => Effect::ScanMedia { id, kind },
+            Some(Effect::ListTrash { .. }) => Effect::ListTrash { id },
             Some(Effect::Search { query, .. }) => Effect::Search { id, query, next: None },
             _ => return Vec::new(),
         };

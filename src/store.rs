@@ -27,6 +27,8 @@ pub struct Paths {
     pub downloads: PathBuf,
     /// `groups.json`: my own groups of channels, by name.
     pub groups: PathBuf,
+    /// What tubetui sent to the system trash (the system's ids), one per line.
+    pub trashed: PathBuf,
 }
 
 impl Paths {
@@ -47,6 +49,7 @@ impl Paths {
             history: data.join("history.json"),
             downloads: data.join("downloads.json"),
             groups: data.join("groups.json"),
+            trashed: data.join("trashed.txt"),
         }
     }
 }
@@ -137,6 +140,23 @@ pub fn save_downloads(path: &Path, downloads: &[Download]) -> io::Result<()> {
 }
 
 /// Ids kept in `watched.txt`; older ones are dropped beyond this.
+/// The ids of what tubetui sent to the trash and is still there.
+pub fn load_trashed(path: &Path) -> HashSet<String> {
+    load_subs(path)
+}
+
+/// Remembers `added` as tubetui's and forgets `removed`.
+pub fn update_trashed(path: &Path, added: &[String], removed: &[String]) -> io::Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut ids: Vec<String> = text.lines().filter(|l| !l.is_empty() && !removed.iter().any(|r| r == l)).map(String::from).collect();
+    for id in added {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    write_atomic(path, &(ids.join("\n") + "\n"))
+}
+
 const WATCHED_MAX: usize = 5000;
 
 pub fn load_watched(path: &Path) -> HashSet<String> {

@@ -84,7 +84,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 20],
+    pub sections: [&'static str; 21],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -116,7 +116,7 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "📥", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "📥", "🗑", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝", "🕘", "🎞", "🔎", "🔢",
@@ -156,6 +156,7 @@ const NERD: Icons = Icons {
         "\u{f03d}",
         "\u{f001}",
         "\u{f019}",
+        "\u{f1f8}",
         "\u{f013}",
         "\u{f004}",
         "\u{f08b}",
@@ -183,7 +184,7 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "⇩", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "⇩", "✗", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎", "◔", "▶", "⌕", "#",
@@ -206,7 +207,7 @@ const UNICODE: Icons = Icons {
 
 /// `icons = "off"`: no pictures at all; the few marks that carry meaning are plain ASCII.
 const OFF: Icons = Icons {
-    sections: [""; 20],
+    sections: [""; 21],
     settings: [""; Setting::ALL.len()],
     logo: "",
     tab: "",
@@ -1325,6 +1326,10 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
                 let label = state.lang().pick("marcados", "marked");
                 format!(" {} · {count} · ✗ {marked} {label} ", breadcrumb.join(" › "))
             }
+            Items::Trash(entries) => {
+                let total = entries.iter().map(|e| e.size).sum::<u64>();
+                format!(" {} · {count} · {} ", breadcrumb.join(" › "), bytes_label(total))
+            }
             Items::Files(..) => {
                 let (sort, by) = (state.file_sort.label(state.lang()), state.lang().pick("orden", "sort"));
                 format!(" {} · {count} · {by}: {sort} ", breadcrumb.join(" › "))
@@ -1381,6 +1386,10 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
                 .collect()
         }
         Items::Downloads(downloads) => downloads.iter().map(|d| download_row(state, d, state.lang())).collect(),
+        Items::Trash(entries) => entries
+            .iter()
+            .map(|e| trash_row(e, view.now, state.lang(), state.marked.contains(&std::path::PathBuf::from(&e.id))))
+            .collect(),
         Items::About | Items::System => Vec::new(),
     };
     let focused = state.focus == Focus::List;
@@ -1837,6 +1846,19 @@ fn profile_row<'a>(state: &State, icons: &Icons, spec: &'a str) -> ListItem<'a> 
     ListItem::new(Line::from(spans))
 }
 
+/// A thing in the trash: how much room it takes, when it went in, its name and where it came from.
+fn trash_row(entry: &crate::trashbin::Entry, now: i64, lang: Lang, marked: bool) -> ListItem<'_> {
+    let (_, age) = date_labels(entry.deleted, now, lang);
+    let size = if entry.size > 0 { bytes_label(entry.size) } else { "—".into() };
+    ListItem::new(Line::from(vec![
+        Span::styled(if marked { "✗" } else { " " }, Style::new().fg(red()).bold()),
+        Span::styled(format!("{size:>9}  "), size_color(entry.size)),
+        Span::styled(format!("{age:<6} "), muted()),
+        Span::styled(entry.name.as_str(), fg()),
+        Span::styled(format!("  ← {}", entry.folder), muted()),
+    ]))
+}
+
 fn file_row<'a>(
     icons: &Icons,
     file: &'a LocalFile,
@@ -1973,6 +1995,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Confirm::Summary { .. } | Confirm::DownloadAs(_) => unreachable!("handled above"),
             Confirm::Unsubscribe { .. } => key(lang.pick("s", "y"), "sí, desuscribirme", "yes, unsubscribe"),
             Confirm::Trash(_) => key(lang.pick("s", "y"), "sí, a la papelera", "yes, to the trash"),
+            Confirm::PurgeTrash { .. } => key(lang.pick("s", "y"), "sí, borrar para siempre", "yes, delete for good"),
             Confirm::Quit(_) => key(lang.pick("s", "y"), "sí, salir y cortarlas", "yes, quit and stop them"),
             Confirm::DeletePlaylist { .. } => key(lang.pick("s", "y"), "sí, borrarla", "yes, delete it"),
             Confirm::RemoveFromPlaylist { .. } => key(lang.pick("s", "y"), "sí, quitarlo", "yes, remove it"),
@@ -2122,6 +2145,14 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 } else {
                     key("x", "los marcados a la papelera (pide confirmar)", "the marked ones to the trash (asks first)")
                 },
+                back,
+            ],
+            Some(Items::Trash(_)) => vec![
+                key("espacio", "marcar varios", "mark several"),
+                key("Enter", "devolver a su lugar", "put back where it was"),
+                key("x", "borrar esto para siempre (pide confirmar)", "delete this for good (asks first)"),
+                key("E", "vaciar toda la papelera (pide confirmar)", "empty the whole trash (asks first)"),
+                key("Ctrl+y r", "leerla otra vez", "read it again"),
                 back,
             ],
             Some(Items::Downloads(downloads)) => {
@@ -2336,6 +2367,11 @@ fn draw_confirm(frame: &mut Frame, state: &State, confirm: &Confirm, lang: Lang)
             Span::raw(lang.pick("¿Quitar de la lista ", "Remove from the list ")),
             Span::styled(truncate(title, 24), Style::new().fg(magenta()).bold()),
             Span::raw("?"),
+        ]),
+        Confirm::PurgeTrash { what, bytes, .. } => Line::from(vec![
+            Span::raw(lang.pick("¿Borrar para siempre ", "Delete for good ")),
+            Span::styled(truncate(what, 28), Style::new().fg(red()).bold()),
+            Span::raw(if *bytes > 0 { format!(" ({})?", bytes_label(*bytes)) } else { "?".into() }),
         ]),
         Confirm::Trash(paths) => {
             let what = match paths.as_slice() {

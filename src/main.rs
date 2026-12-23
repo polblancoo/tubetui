@@ -1088,9 +1088,47 @@ impl Runtime {
                     })
                 });
             }
-            Effect::Trash(paths) => {
+            Effect::ListTrash { id } => {
+                let file = self.paths.trashed.clone();
                 self.background(move || {
-                    Action::Trashed(trash::delete_all(&paths).map(|()| paths).map_err(|e| e.to_string()))
+                    let known = store::load_trashed(&file);
+                    Action::Loaded(id, tubetui::trashbin::list(&known).map(Items::Trash))
+                });
+            }
+            Effect::RestoreTrash(ids) => {
+                let lang = self.state.lang();
+                let file = self.paths.trashed.clone();
+                self.background(move || {
+                    let done = tubetui::trashbin::restore(&ids);
+                    if done.is_ok() {
+                        let _ = store::update_trashed(&file, &[], &ids);
+                    }
+                    Action::TrashChanged(done.map(|n| {
+                        format!("{n} {}", lang.pick("restaurado(s) a su lugar", "put back where they were"))
+                    }))
+                });
+            }
+            Effect::PurgeTrash(ids) => {
+                let lang = self.state.lang();
+                let file = self.paths.trashed.clone();
+                self.background(move || {
+                    let done = tubetui::trashbin::purge(&ids);
+                    if done.is_ok() {
+                        let _ = store::update_trashed(&file, &[], &ids);
+                    }
+                    Action::TrashChanged(done.map(|n| {
+                        format!("{n} {}", lang.pick("borrado(s) para siempre: ya liberaron el disco", "deleted for good: the disk is free"))
+                    }))
+                });
+            }
+            Effect::Trash(paths) => {
+                let file = self.paths.trashed.clone();
+                self.background(move || {
+                    let done = tubetui::trashbin::delete(&paths);
+                    if let Ok(ids) = &done {
+                        let _ = store::update_trashed(&file, ids, &[]);
+                    }
+                    Action::Trashed(done.map(|_| paths))
                 });
             }
             Effect::MoveFiles { files, dir } => {

@@ -23,6 +23,7 @@ pub mod session;
 pub mod sponsorblock;
 pub mod store;
 pub mod theme;
+pub mod trashbin;
 pub mod tray;
 pub mod thumbs;
 pub mod ui;

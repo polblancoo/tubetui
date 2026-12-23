@@ -3379,6 +3379,11 @@ mod tests {
         assert!(layout(&s, Rect::new(0, 0, 130, 14)).0.player.is_none());
         s.update(Action::GoTab(1));
         assert!(layout(&s, area).0.player.is_none());
+        // Nor in My videos, where the song plays on out of sight.
+        let mut v = with_items(Items::Files(vec![], MediaKind::Video));
+        v.music = s.music;
+        v.tabs = s.tabs.clone();
+        assert!(!v.music_panel());
     }
 
     #[test]

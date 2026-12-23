@@ -4734,7 +4734,9 @@ impl State {
 
     /// The player panel shows: music is playing and the list is what is on screen.
     pub fn music_panel(&self) -> bool {
-        self.active == 0 && self.music_tab().is_some()
+        // "Mis videos" has no use for it: the music plays on, out of sight.
+        let videos = matches!(self.listing().map(|l| &l.items), Some(Items::Files(_, MediaKind::Video)));
+        self.active == 0 && !videos && self.music_tab().is_some()
     }
 
     fn music_command(&mut self, command: PlayerCommand) -> Vec<Effect> {

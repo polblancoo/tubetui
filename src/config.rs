@@ -99,6 +99,8 @@ pub struct SessionConfig {
     pub cookies_file: String,
     /// The app already asked which browser to take the login from.
     pub asked: bool,
+    /// "My music" already said, once, that a login adds the music of your accounts.
+    pub music_hinted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

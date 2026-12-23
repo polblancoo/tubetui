@@ -64,14 +64,68 @@ fn walk(root: &Path, dir: &Path, kind: MediaKind, depth: usize, files: &mut Vec<
             let folder = dir.strip_prefix(root).unwrap_or(dir).display().to_string();
             let root_name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let size = entry.metadata().map_or(0, |m| m.len());
-            files.push(LocalFile {
+            let mut file = LocalFile {
                 size,
                 name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
                 folder: if folder.is_empty() { root_name } else { folder },
                 path,
-            });
+            };
+            if kind == MediaKind::Music
+                && let Some(tags) = read_tags(&file.path)
+            {
+                file.name = tags.title_line(&file.name);
+                if let Some(place) = tags.place() {
+                    file.folder = place;
+                }
+            }
+            files.push(file);
         }
     }
+}
+
+/// What a music file says about itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tags {
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub title: Option<String>,
+    pub track: Option<u32>,
+}
+
+impl Tags {
+    /// `Artista - Disco`, or what is known of it; `None` when neither is.
+    fn place(&self) -> Option<String> {
+        match (&self.artist, &self.album) {
+            (Some(artist), Some(album)) => Some(format!("{artist} - {album}")),
+            (Some(one), None) | (None, Some(one)) => Some(one.clone()),
+            (None, None) => None,
+        }
+    }
+
+    /// `01 Title`: the track number and the title, or `fallback` (the file name) without a title.
+    fn title_line(&self, fallback: &str) -> String {
+        let title = self.title.as_deref().unwrap_or(fallback);
+        match self.track {
+            Some(n) => format!("{n:02} {title}"),
+            None => title.to_owned(),
+        }
+    }
+}
+
+/// The tags of a music file, read without its audio; `None` for a file with
+/// none (or one that is not readable: its name will do).
+pub fn read_tags(path: &Path) -> Option<Tags> {
+    use lofty::config::ParseOptions;
+    use lofty::file::TaggedFileExt;
+    use lofty::probe::Probe;
+    use lofty::tag::Accessor;
+    let file = Probe::open(path).ok()?.options(ParseOptions::new().read_properties(false)).read().ok()?;
+    let tag = file.primary_tag().or_else(|| file.first_tag())?;
+    let clean = |text: Option<std::borrow::Cow<'_, str>>| {
+        text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
+    };
+    let tags = Tags { artist: clean(tag.artist()), album: clean(tag.album()), title: clean(tag.title()), track: tag.track() };
+    (tags != Tags::default()).then_some(tags)
 }
 
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
@@ -115,6 +169,26 @@ mod tests {
         touch(&root, "a.mp3");
         let files = scan(&[root.clone(), root, PathBuf::from("/no/such/dir")], MediaKind::Music);
         assert_eq!(files.len(), 1);
+    }
+
+    #[test]
+    fn tags_make_the_place_and_the_title_line() {
+        let all = Tags { artist: Some("Soda".into()), album: Some("Canción".into()), title: Some("Zoom".into()), track: Some(3) };
+        assert_eq!(all.place().as_deref(), Some("Soda - Canción"));
+        assert_eq!(all.title_line("file"), "03 Zoom");
+        let little = Tags { artist: Some("Soda".into()), ..Tags::default() };
+        assert_eq!(little.place().as_deref(), Some("Soda"));
+        assert_eq!(little.title_line("file"), "file");
+        assert_eq!(Tags::default().place(), None);
+    }
+
+    #[test]
+    fn a_file_without_readable_tags_keeps_its_name_and_folder() {
+        let root = temp_dir("untagged");
+        touch(&root, "Disco/01 Tema.flac"); // empty: no tags to read
+        assert_eq!(read_tags(&root.join("Disco/01 Tema.flac")), None);
+        let music = scan(&[root], MediaKind::Music);
+        assert_eq!((music[0].folder.as_str(), music[0].name.as_str()), ("Disco", "01 Tema"));
     }
 
     #[test]

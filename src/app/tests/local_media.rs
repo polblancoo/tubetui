@@ -172,6 +172,26 @@ fn music_plays_from_the_chosen_song_to_the_end() {
 }
 
 #[test]
+fn music_says_once_that_there_is_no_login() {
+    let mut s = state();
+    let id = match open(&mut s, Section::MiMusica).as_slice() {
+        [Effect::ScanMedia { id, .. }] => *id,
+        other => panic!("{other:?}"),
+    };
+    let saved = s.update(Action::Loaded(id, Ok(Items::Files(files(&["a"]), MediaKind::Music))));
+    assert!(s.status.contains("Ajustes"), "{}", s.status);
+    assert!(matches!(saved.as_slice(), [Effect::SaveSetting { key: "music_hinted", .. }]));
+    // The second time it stays quiet.
+    let id = match open(&mut s, Section::MiMusica).as_slice() {
+        [Effect::ScanMedia { id, .. }] => *id,
+        other => panic!("{other:?}"),
+    };
+    let saved = s.update(Action::Loaded(id, Ok(Items::Files(files(&["a"]), MediaKind::Music))));
+    assert!(saved.is_empty());
+    assert!(!s.status.contains("Ajustes"), "{}", s.status);
+}
+
+#[test]
 fn a_local_video_plays_alone() {
     let playback = Playback::local(&files(&["a", "b"]), 0, MediaKind::Video).unwrap();
     assert_eq!(playback.queue, ["/m/a.mp3"]);

@@ -3435,6 +3435,21 @@ impl State {
             self.status = format!("{} · {}", self.status, self.home_mode());
         }
         let keep = (listing.home && !listing.items.is_empty()).then(|| listing.clone());
+        let music = matches!(listing.items, Items::Files(_, MediaKind::Music));
+        let mut effects = Vec::new();
+        if music && !self.logged_in() && !self.config.session.music_hinted {
+            // Once: the music of a service needs a login, and Settings is where it is made.
+            self.config.session.music_hinted = true;
+            self.status = format!(
+                "{} · {}",
+                self.status,
+                self.tr(
+                    "no iniciaste sesión: en Ajustes → Cuenta podés conectarla para sumar tu música de YouTube",
+                    "you are not logged in: connect your account in Settings → Account to add your YouTube music",
+                )
+            );
+            effects.push(Effect::SaveSetting { table: "session", key: "music_hinted", value: SettingValue::Bool(true) });
+        }
         if let Some(tab) = pending.tab {
             listing.channel_tab = tab;
             listing.channel_order = pending.order;
@@ -3453,7 +3468,7 @@ impl State {
         if let Some(listing) = keep {
             self.home_cache = Some((self.clock, listing));
         }
-        Vec::new()
+        effects
     }
 
     fn show_system(&mut self) {

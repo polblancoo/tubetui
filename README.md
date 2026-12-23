@@ -40,6 +40,12 @@ own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 
 ![Settings: every option in groups, with its current value](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/settings.png)
 
+![Music playing behind the list: covers, tags, the spectrum, progress, volume and buttons](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/music.png)
+
+![Music playlists: made from marked songs, kept as .m3u files](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/music-lists.png)
+
+![The trash: what tubetui deleted, to bring back or delete for good](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/trash.png)
+
 ## The menu
 
 Six entries; each one's pages are **sub-tabs** above the list. `↑` `↓` choose
@@ -51,7 +57,7 @@ an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
 | **Channels** | Subscriptions · My channels · Discover channels |
 | **Search** | Search videos · Search channels |
 | **Library** | Watch later · History · My playlists |
-| **On this computer** | My videos · My music · Downloads |
+| **On this computer** | My videos · My music · Music playlists · Downloads · Trash |
 | **Settings** | Settings · About |
 
 ## What it does
@@ -142,7 +148,20 @@ an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
 
 **On your computer**
 - **My videos** and **My music** list the files in the folders you choose
-  (several per kind); music plays from the chosen song to the end of the list
+  (several per kind). Music shows its **tags** (artist, album, track) and its
+  **cover** (embedded, or `cover.jpg` / `folder.jpg` in the folder; a video
+  file shows one of its frames). It plays from the chosen song to the end of
+  the list **behind the list**, in a **player** panel under it: a spectrum
+  visualizer, progress (click to seek), volume and previous / pause / next /
+  stop buttons. Without ffmpeg the player works, just without the spectrum
+- **Music playlists**: `p` adds the song (or the marked ones) to a list you
+  name; they are plain `.m3u` files in tubetui's data folder. `Enter` opens
+  one, `x` takes a song out of it (or deletes the list; the songs stay)
+- **Trash**: what tubetui sent to the system trash. `Enter` puts it back,
+  `x` deletes it for good, `E` empties it, `space` marks several. (Listing
+  the trash needs Linux or Windows; on macOS files still go to the trash)
+- Organize with the keyboard: `space` marks files, `m` moves them to a folder
+  (a new name creates it). `Ctrl+y r` reloads the list you are in
 - **Downloads**: what you download with `d`, with live progress, speed and
   time left, and its size. `x` cancels one (its half-downloaded pieces are
   deleted) or removes a finished one from the list (the file stays), `Enter`
@@ -196,6 +215,7 @@ is not detected on its own (it looks like any other st): run `TUBETUI_GRAPHICS=k
   off; English first if none is set). It mixes the translated voice over the video, with the original sound low. It uses Yandex's unofficial
   service, which only speaks English, Russian and Kazakh; it does not work on live streams. Use the binary from its
   releases page
+- Optional: `ffmpeg` for the music **spectrum** and the covers and frames of local files
 - Optional: `wmctrl` (X11) for window fullscreen
 
 tubetui checks this itself: when something needed is missing (or yt-dlp is
@@ -268,7 +288,8 @@ audio only. In **My playlists**, `x` takes a video out of the open list, after a
 the download (or forgets a finished one). In **My videos**
 and **My music**: `space` marks files, `x` / `Del` moves the marked ones (or
 the selected one) to the system trash, after asking. `o` sorts the files by
-folder, name or size (largest first).
+folder, name or size (largest first). With music playing: `;` pause,
+`,` previous, `.` next, `S` stop, `+` `-` volume.
 While watching: `space` pause, `←→` seek, `↑↓` volume, `m` mute, `j`
 subtitles, `i` original / subtitles / dubbed, `o` language and subtitles menu, `M` more options, `T` voice translation, `v` quality
 (360p–1440p), `b` codec (H.264 / VP9 / AV1 / any), `f` fullscreen, `.` `,`
@@ -538,7 +559,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
-| 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse |
+| 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse, a music player with covers, spectrum and playlists, the trash bin |
 | 0.12 | history search, channel pictures, resizable columns |
 | 0.11 | thumbnails anywhere, YouTube's Watch later |
 | 0.10 | general search, channel pages, in-app updates |

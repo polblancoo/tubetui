@@ -37,6 +37,12 @@ Cada video se abre en su propia pestaña. La interfaz está en español e inglé
 
 ![Ajustes: todas las opciones en grupos, con su valor actual](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/settings.png)
 
+![Música sonando detrás de la lista: portadas, etiquetas, espectro, progreso, volumen y botones](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/music.png)
+
+![Listas de música: se arman con las canciones marcadas y quedan como archivos .m3u](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/music-lists.png)
+
+![La papelera: lo que borró tubetui, para devolver o borrar para siempre](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/trash.png)
+
 > Esta es una versión resumida. La referencia completa (modo overlay, bandeja del
 > sistema, tmux/zellij, configuración, proxy, Invidious…) está en el
 > [README en inglés](https://github.com/polblancoo/tubetui/blob/main/README.md).
@@ -53,7 +59,7 @@ vuelve.
 | **Canales** | Suscripciones · Mis canales · Descubrir canales |
 | **Buscar** | Buscar videos · Buscar canales |
 | **Biblioteca** | Ver después · Historial · Mis listas |
-| **En tu equipo** | Mis videos · Mi música · Descargas |
+| **En tu equipo** | Mis videos · Mi música · Listas de música · Descargas · Papelera |
 | **Ajustes** | Ajustes · Acerca de |
 
 ## Qué hace
@@ -106,7 +112,20 @@ vuelve.
   dice por qué y `Enter` lo reintenta
 
 **En tu equipo**
-- **Mis videos** y **Mi música** listan los archivos de las carpetas que elijas
+- **Mis videos** y **Mi música** listan los archivos de las carpetas que elijas.
+  La música muestra sus **etiquetas** (artista, álbum, pista) y su **portada**
+  (incrustada, o `cover.jpg` / `folder.jpg` en la carpeta; un archivo de video
+  muestra un fotograma). Suena **detrás de la lista**, en un **reproductor**
+  debajo: espectro animado, progreso (clic para saltar), volumen y botones
+  anterior / pausa / siguiente / parar. Sin ffmpeg funciona, sin el espectro
+- **Listas de música**: `p` agrega la canción (o las marcadas) a una lista con
+  el nombre que quieras; son archivos `.m3u` comunes. `Enter` la abre, `x`
+  saca una canción (o borra la lista; las canciones quedan)
+- **Papelera**: lo que tubetui mandó a la papelera del sistema. `Enter` lo
+  devuelve, `x` lo borra para siempre, `E` la vacía, `espacio` marca varios.
+  (Listarla requiere Linux o Windows; en macOS los archivos igual van a la papelera)
+- Ordená con el teclado: `espacio` marca, `m` mueve a una carpeta (un nombre
+  nuevo la crea). `Ctrl+y r` recarga la lista donde estés
 - **Descargas** con progreso, velocidad y tiempo restante; `x` cancela
 
 **Cuenta y ajustes**
@@ -140,8 +159,8 @@ Para forzar un protocolo: `TUBETUI_GRAPHICS=kitty|iterm2|sixel|none`.
 - [`mpv`](https://mpv.io) y [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) en el `PATH`
 - Para video embebido: la terminal [kitty](https://sw.kovidgoyal.net/kitty/)
 - Opcionales: [`streamlink`](https://streamlink.github.io) (en vivo),
-  [`vot-cli`](https://github.com/FOSWLY/vot-cli) (traducción de voz), `wmctrl`
-  (pantalla completa en X11)
+  [`vot-cli`](https://github.com/FOSWLY/vot-cli) (traducción de voz), `ffmpeg` (espectro de la música, portadas y
+  fotogramas de archivos locales), `wmctrl` (pantalla completa en X11)
 
 tubetui lo comprueba solo: si falta algo, abre un **chequeo del sistema** con lo
 que hay, lo que no y el comando para instalarlo con tu gestor de paquetes. También
@@ -225,7 +244,7 @@ están en la [página de releases](https://github.com/polblancoo/tubetui/release
 
 | Versión | Qué trajo |
 |---|---|
-| 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse |
+| 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse, reproductor de música con portadas, espectro y listas, papelera |
 | 0.12 | buscar en el historial, fotos de canales, columnas ajustables |
 | 0.11 | miniaturas en cualquier terminal, Ver más tarde de YouTube |
 | 0.10 | búsqueda general, páginas de canal, actualizar desde la app |

@@ -298,7 +298,7 @@ pub fn areas(area: Rect, menu_width: u16, tab_bar: bool) -> Areas {
 fn layout(state: &State, screen: Rect) -> (Areas, Option<Rect>) {
     let mut areas = areas(screen, state.menu_width(), state.tab_bar());
     let mut bar = None;
-    if state.sub_tab().is_some() {
+    if bar_hub(state).is_some() {
         let [top, content] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(areas.content);
         areas.content = content;
         bar = Some(top);
@@ -430,9 +430,19 @@ fn music_progress(line: Rect, info: &Info) -> Option<(Rect, f64)> {
     Some((Rect { x: line.x + before, width, height: 1, ..line }, duration))
 }
 
+/// The menu entry whose sub-tabs the bar shows: the open one over a list, and
+/// inside a tab the one the menu points at, so the way to the others stays in sight.
+fn bar_hub(state: &State) -> Option<Hub> {
+    match state.sub_tab() {
+        Some(section) => section.hub(),
+        None if state.active > 0 => Section::ALL[state.menu].hub(),
+        None => None,
+    }
+}
+
 /// The sub-tabs of the open menu entry: each with its section and its text.
 fn sub_tabs(state: &State) -> Vec<(Section, String)> {
-    let Some(hub) = state.sub_tab().and_then(Section::hub) else { return Vec::new() };
+    let Some(hub) = bar_hub(state) else { return Vec::new() };
     let icons = icons(state.config.ui.icons);
     hub.sections()
         .iter()
@@ -443,6 +453,10 @@ fn sub_tabs(state: &State) -> Vec<(Section, String)> {
 /// The tabs open, after the sub-tabs on the same bar: their number (as `Ctrl+y 1…`
 /// takes them) and the text of each. The music behind the list is not one.
 fn bar_tabs(state: &State) -> Vec<(usize, String)> {
+    // The bar of tabs on top, when it shows, already lists them.
+    if state.tab_bar() {
+        return Vec::new();
+    }
     let icons = icons(state.config.ui.icons);
     state
         .tabs
@@ -471,8 +485,13 @@ fn draw_sub_tabs(frame: &mut Frame, state: &State, area: Rect) {
     let open = bar_tabs(state);
     if !open.is_empty() {
         spans.push(Span::styled(BAR_DIVIDER, Style::new().fg(muted())));
-        for (_, text) in open {
-            spans.push(Span::styled(text, Style::new().fg(blue()).bg(highlight())));
+        for (n, text) in open {
+            let style = if n == state.active {
+                Style::new().fg(palette().background.unwrap_or(Color::Black)).bg(magenta()).bold()
+            } else {
+                Style::new().fg(blue()).bg(highlight())
+            };
+            spans.push(Span::styled(text, style));
             spans.push(Span::raw(" "));
         }
     }
@@ -664,7 +683,7 @@ pub fn video_area(state: &State, area: Rect) -> Option<Rect> {
         return None;
     }
     state.active_tab().filter(|t| !t.playback.audio_only)?;
-    let cells = if state.fullscreen { area } else { Block::bordered().inner(areas(area, state.menu_width(), state.tab_bar()).content) };
+    let cells = if state.fullscreen { area } else { Block::bordered().inner(layout(state, area).0.content) };
     under_context_menu(state, area, cells)
 }
 
@@ -1261,7 +1280,7 @@ pub fn thumbnail_area(state: &State, screen: Rect) -> Option<(String, Rect)> {
     }
     if let Some(tab) = state.active_tab() {
         let video = tab.playback.video.as_ref().filter(|_| state.details_shown(tab) && !state.fullscreen)?;
-        let inner = Block::bordered().inner(areas(screen, state.menu_width(), state.tab_bar()).content);
+        let inner = Block::bordered().inner(layout(state, screen).0.content);
         let cells = watch_layout(inner).thumbnail;
         return under_context_menu(state, screen, cells).filter(|c| c.height > 0).map(|c| (video.id.clone(), c));
     }
@@ -3042,7 +3061,9 @@ mod tests {
     fn video_area_only_for_video_tabs_without_dialogs() {
         let area = Rect::new(0, 0, 100, 30);
         let mut s = with_tab();
-        assert_eq!(video_area(&s, area), Some(Block::bordered().inner(areas(area, 26, false).content)));
+        // The bar of tabs and sub-tabs takes the first row of the page.
+        assert_eq!(video_area(&s, area), Some(Block::bordered().inner(layout(&s, area).0.content)));
+        assert_eq!(video_area(&s, area).map(|r| r.y), Some(2));
         s.update(Action::ToggleHelp);
         assert_eq!(video_area(&s, area), None);
         s.update(Action::ToggleHelp);
@@ -3260,7 +3281,8 @@ mod tests {
     fn tabs_appear_in_the_sidebar_and_in_a_bar_only_without_it() {
         let screen = render(&with_tab());
         assert!(screen.contains("PESTAÑAS"));
-        assert_eq!(screen.matches("1 ▶ title a").count(), 1, "{screen}");
+        // In the side list, and in the bar over the page (with the sub-tabs).
+        assert_eq!(screen.matches("1 ▶ title a").count(), 2, "{screen}");
         // And a way back to the list I came from: tab 0, a click or Ctrl+y 0.
         let s = with_tab();
         let at = find(&screen, "0 ⌂ La lista");
@@ -3284,6 +3306,23 @@ mod tests {
         assert_eq!(spot(&s, None, area, x, y), Some(Spot::Tab(1)), "{screen}");
         let (x, y) = find(&screen, "Suscripciones");
         assert_eq!(spot(&s, None, area, x, y), Some(Spot::Section(Section::Suscripciones.index())));
+    }
+
+    #[test]
+    fn the_bar_stays_inside_a_tab_so_the_others_can_be_clicked() {
+        let mut s = with_tab();
+        s.update(Action::Enter);
+        s.update(Action::GoTab(0));
+        s.update(Action::Down);
+        s.update(Action::Enter);
+        assert_eq!(s.active, 2);
+        let screen = render(&s);
+        let line = screen.lines().next().unwrap_or_default();
+        assert!(line.contains("Suscripciones") && line.contains("1 ▶ title a") && line.contains("2 ▶ title b"), "{screen}");
+        let (x, y) = find(&screen, "1 ▶ title a");
+        assert_eq!(spot(&s, None, Rect::new(0, 0, 150, 40), x, y), Some(Spot::Tab(1)), "{screen}");
+        let (x, y) = find(&screen, "Mis canales");
+        assert_eq!(spot(&s, None, Rect::new(0, 0, 150, 40), x, y), Some(Spot::Section(Section::Canales.index())));
     }
 
     #[test]

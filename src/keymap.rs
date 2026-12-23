@@ -103,7 +103,7 @@ pub const IN_TAB: &[(&str, Text)] = &[
     ("v", Text::new("calidad: 360p → 480p → 720p → 1080p …", "quality: 360p → 480p → 720p → 1080p …")),
     ("b", Text::new("compresión: H.264 → VP9 → AV1 → cualquiera", "codec: H.264 → VP9 → AV1 → any")),
     ("f  Esc", Text::new("pantalla completa / salir", "fullscreen / leave")),
-    ("← →", Text::new("retroceder / avanzar 5 s", "back / forward 5 s")),
+    ("← →  ⇧← ⇧→", Text::new("±5 s · con Shift: otra pestaña", "seek 5 s · with Shift: other tab")),
     ("[ ]", Text::new("capítulo anterior / siguiente", "previous / next chapter")),
     ("↑ ↓  m", Text::new("subir / bajar volumen · silenciar", "volume up / down · mute")),
     ("j", Text::new("subtítulos sí / no", "subtitles on / off")),
@@ -285,6 +285,14 @@ pub fn map(key: KeyEvent, ctx: KeyContext) -> Option<Action> {
     if ctx.typing {
         return typing(key.code);
     }
+    // Shift with the sideways arrows: the next tab, also where they seek.
+    if key.modifiers.contains(KeyModifiers::SHIFT) {
+        match key.code {
+            KeyCode::Left => return Some(Action::PrevTab),
+            KeyCode::Right => return Some(Action::NextTab),
+            _ => {}
+        }
+    }
     match key.code {
         KeyCode::Char('l') => return Some(Action::ToggleLater),
         KeyCode::Char('q') => return Some(Action::ToggleQueue),
@@ -461,6 +469,17 @@ mod tests {
                 assert_eq!(map(char(c), tab), Some(own), "{c:?} in a video tab is hidden by a shared key");
             }
         }
+    }
+
+    #[test]
+    fn shift_with_the_sideways_arrows_changes_tab_also_where_they_seek() {
+        let shifted = |code| KeyEvent::new(code, KeyModifiers::SHIFT);
+        let tab = KeyContext { in_tab: true, ..LISTS };
+        for ctx in [LISTS, tab] {
+            assert_eq!(map(shifted(KeyCode::Right), ctx), Some(Action::NextTab));
+            assert_eq!(map(shifted(KeyCode::Left), ctx), Some(Action::PrevTab));
+        }
+        assert_eq!(map(key(KeyCode::Right), tab), Some(Action::Seek(SEEK_SECONDS)));
     }
 
     #[test]

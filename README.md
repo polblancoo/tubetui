@@ -52,7 +52,9 @@ Six entries; each one's pages are **sub-tabs** above the list. `↑` `↓` choos
 an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
 The tabs you have open (videos) follow the sub-tabs on the same bar: `→` past the
 last sub-tab goes to the first of them, `←` before the first to the last one,
-and `Ctrl+y n` / `p` or `Ctrl+y 0`–`9` go round them from anywhere (0 is the list).
+and `Shift+←` / `Shift+→` (or `Ctrl+y n` / `p`) go round them from anywhere, also inside a
+video, where `←` `→` seek. `Ctrl+y 0`–`9` jump straight there (0 is the list). The bar
+stays on top inside a tab too, with the open one highlighted.
 
 | Menu | Sub-tabs |
 |---|---|

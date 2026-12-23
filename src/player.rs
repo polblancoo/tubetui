@@ -588,6 +588,8 @@ pub struct Info {
     pub chapters: Vec<(f64, String)>,
     /// The chapter playing, as an index of `chapters`.
     pub chapter: Option<usize>,
+    /// The file or address playing now.
+    pub path: Option<String>,
 }
 
 impl Info {
@@ -598,7 +600,8 @@ impl Info {
 }
 
 /// Properties mpv reports to [`Info`] whenever they change.
-const OBSERVED: [&str; 12] = [
+const OBSERVED: [&str; 13] = [
+    "path",
     "volume",
     "mute",
     "height",
@@ -619,6 +622,7 @@ impl Info {
     fn apply(&mut self, name: &str, data: &Value) -> bool {
         let before = self.clone();
         match name {
+            "path" => self.path = data.as_str().map(str::to_owned),
             "volume" => self.volume = data.as_f64(),
             "mute" => self.muted = data.as_bool().unwrap_or(false),
             "height" => self.height = data.as_i64(),
@@ -1420,6 +1424,7 @@ mod tests {
                 paused: false,
                 chapters: vec![(0.0, "Intro".into()), (200.0, "Fin".into())],
                 chapter: None,
+                path: None,
             }
         );
         info.apply("height", &Value::Null);

@@ -4,7 +4,7 @@ use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
 use crate::app::{Action, State};
 use crate::keymap::VOLUME_STEP;
-use crate::ui::Spot;
+use crate::ui::{MusicButton, Spot};
 
 /// Rows the wheel moves a list.
 const WHEEL_ROWS: isize = 3;
@@ -50,6 +50,15 @@ pub fn actions(
         (MouseEventKind::Down(MouseButton::Left), Spot::Divider(divider)) => vec![Action::StartDrag(divider)],
         (MouseEventKind::Down(MouseButton::Left), Spot::Section(i)) => vec![Action::OpenSection(i)],
         (MouseEventKind::Down(MouseButton::Left), Spot::Tab(i)) => vec![Action::GoTab(i)],
+        (MouseEventKind::Down(MouseButton::Left), Spot::Music(button)) => vec![match button {
+            MusicButton::Prev => Action::MusicPrev,
+            MusicButton::Pause => Action::MusicPause,
+            MusicButton::Next => Action::MusicNext,
+            MusicButton::Stop => Action::MusicStop,
+            MusicButton::VolumeDown => Action::MusicVolume(-5),
+            MusicButton::VolumeUp => Action::MusicVolume(5),
+        }],
+        (MouseEventKind::Down(MouseButton::Left), Spot::MusicSeek(second)) => vec![Action::MusicSeek(second)],
         (MouseEventKind::Down(MouseButton::Left), Spot::Row(i)) if double => vec![Action::Select(i), Action::Enter],
         (MouseEventKind::Down(MouseButton::Left), Spot::Row(i)) => vec![Action::Select(i)],
         // Two clicks pause and resume: the second one also toggles fullscreen.

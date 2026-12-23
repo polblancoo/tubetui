@@ -271,6 +271,8 @@ fn bouncing_bar(width: usize, elapsed: Duration) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Areas {
+    /// The music player, under the list, while music plays behind it.
+    pub player: Option<Rect>,
     pub sidebar: Option<Rect>,
     pub tabs: Rect,
     pub content: Rect,
@@ -286,18 +288,143 @@ pub fn areas(area: Rect, menu_width: u16) -> Areas {
     // The side menu lists the tabs; the bar is for when it is hidden.
     let bar = if menu_width > 0 { 0 } else { 1 };
     let [tabs, content] = Layout::vertical([Constraint::Length(bar), Constraint::Fill(1)]).areas(main);
-    Areas { sidebar: (menu_width > 0).then_some(side), tabs, content, status, hints }
+    Areas { player: None, sidebar: (menu_width > 0).then_some(side), tabs, content, status, hints }
 }
 
 /// [`areas`], with a line taken from the content for the sub-tabs when they show.
 fn layout(state: &State, screen: Rect) -> (Areas, Option<Rect>) {
     let mut areas = areas(screen, state.menu_width());
-    if state.sub_tab().is_none() {
-        return (areas, None);
+    let mut bar = None;
+    if state.sub_tab().is_some() {
+        let [top, content] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(areas.content);
+        areas.content = content;
+        bar = Some(top);
     }
-    let [bar, content] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(areas.content);
-    areas.content = content;
-    (areas, Some(bar))
+    // Music playing behind the list: its player under it, when there is room for both.
+    if state.music_panel() && areas.content.height >= PLAYER_HEIGHT + 8 {
+        let [content, player] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(PLAYER_HEIGHT)]).areas(areas.content);
+        areas.content = content;
+        areas.player = Some(player);
+    }
+    (areas, bar)
+}
+
+/// Rows of the music player: its border, the title, three of bars, the progress and the buttons.
+const PLAYER_HEIGHT: u16 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MusicButton {
+    Prev,
+    Pause,
+    Next,
+    Stop,
+    VolumeDown,
+    VolumeUp,
+}
+
+/// The buttons of the player's last line: where each is and what it does.
+fn music_buttons(line: Rect, paused: bool) -> Vec<(Rect, MusicButton, &'static str)> {
+    let all = [
+        (MusicButton::Prev, "◀◀"),
+        (MusicButton::Pause, if paused { "▶ " } else { "▮▮" }),
+        (MusicButton::Next, "▶▶"),
+        (MusicButton::Stop, "■ "),
+        (MusicButton::VolumeDown, "− "),
+        (MusicButton::VolumeUp, "+ "),
+    ];
+    all.iter()
+        .enumerate()
+        .map(|(i, (button, glyph))| {
+            let gap = if i >= 4 { 3 } else { 0 };
+            (Rect { x: line.x + 1 + i as u16 * 5 + gap, width: 4, height: 1, ..line }, *button, *glyph)
+        })
+        .filter(|(rect, ..)| rect.right() <= line.right())
+        .collect()
+}
+
+/// The music player under the list: the song, the bars of its spectrum, how far it is and the buttons.
+fn draw_player(frame: &mut Frame, state: &State, area: Rect) {
+    let lang = state.lang();
+    let info = state.music_info.clone().unwrap_or_default();
+    let block = panel(lang.pick(" Reproductor ", " Player "), blue());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.height < 6 || inner.width < 24 {
+        return;
+    }
+    let row = |n: u16| Rect { y: inner.y + n, height: 1, ..inner };
+    let song = if state.now.is_empty() { lang.pick("…", "…").to_owned() } else { state.now.clone() };
+    let line = Line::from(vec![
+        Span::styled(if info.paused { "⏸ " } else { "♪ " }, Style::new().fg(magenta()).bold()),
+        Span::styled(truncate(&song, usize::from(inner.width).saturating_sub(3)), Style::new().fg(fg()).bold()),
+    ]);
+    frame.render_widget(Paragraph::new(line), row(0));
+    // The bars: three rows of eighths, green at the bottom to red at the top.
+    let bars = Rect { y: inner.y + 1, height: 3, ..inner };
+    let columns = usize::from(bars.width) / 2;
+    if state.vis.is_empty() || columns == 0 {
+        let note = lang.pick("analizando el audio (hace falta ffmpeg)…", "analysing the audio (needs ffmpeg)…");
+        let middle = Rect { y: bars.y + 1, height: 1, ..bars };
+        frame.render_widget(Paragraph::new(note).fg(muted()).alignment(Alignment::Center), middle);
+    } else {
+        const EIGHTHS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+        let colors = [red(), yellow(), green()];
+        for column in 0..columns {
+            let value = state.vis[column * state.vis.len() / columns].clamp(0.0, 1.0);
+            let level = (value * 24.0).round() as usize;
+            for line in 0..3usize {
+                let from_bottom = 2 - line;
+                let fill = level.saturating_sub(from_bottom * 8).min(8);
+                let x = bars.x + (column * 2) as u16;
+                frame.buffer_mut().set_string(x, bars.y + line as u16, EIGHTHS[fill], Style::new().fg(colors[line]));
+            }
+        }
+    }
+    // Progress: where it is, the bar, how long it is, and the volume.
+    let (position, duration) = (info.position.unwrap_or(0.0), info.duration.unwrap_or(0.0));
+    let progress = row(4);
+    let volume = format!(" vol {:>3}%", info.volume.unwrap_or(100.0).round() as i64);
+    let mut spans = vec![Span::styled(format!(" {} ", clock(position as u32)), muted())];
+    if let Some((bar, _)) = music_progress(progress, &info) {
+        let filled = ((position / duration.max(1.0)) * f64::from(bar.width)).round() as usize;
+        let filled = filled.min(usize::from(bar.width));
+        spans.push(Span::styled("━".repeat(filled), Style::new().fg(blue())));
+        spans.push(Span::styled("─".repeat(usize::from(bar.width) - filled), Style::new().fg(muted())));
+        spans.push(Span::styled(format!(" {} ", clock(duration as u32)), muted()));
+    }
+    spans.push(Span::styled(volume, Style::new().fg(if info.muted { red() } else { cyan() })));
+    frame.render_widget(Paragraph::new(Line::from(spans)), progress);
+    // The buttons.
+    for (rect, button, glyph) in music_buttons(row(5), info.paused) {
+        let style = match button {
+            MusicButton::Pause => Style::new().fg(fg()).bg(highlight()).bold(),
+            _ => Style::new().fg(blue()).bg(highlight()),
+        };
+        frame.render_widget(Paragraph::new(format!(" {glyph} ")).style(style), rect);
+    }
+    let keys = lang.pick(
+        "  ; pausa · , anterior · . siguiente · S parar · + − volumen",
+        "  ; pause · , previous · . next · S stop · + − volume",
+    );
+    let used = music_buttons(row(5), info.paused).last().map_or(0, |(r, ..)| r.right() - inner.x);
+    if inner.width > used + 8 {
+        frame.render_widget(
+            Paragraph::new(truncate(keys, usize::from(inner.width - used))).fg(muted()),
+            Rect { x: inner.x + used, width: inner.width - used, ..row(5) },
+        );
+    }
+}
+
+/// The progress line's bar: where it is, and the seconds the song lasts.
+fn music_progress(line: Rect, info: &Info) -> Option<(Rect, f64)> {
+    info.position?;
+    let duration = info.duration.filter(|d| *d > 0.0)?;
+    let clock_width = clock(duration as u32).len() as u16;
+    let before = 1 + clock_width + 1;
+    let after = 1 + clock_width + 1 + 9;
+    let width = line.width.checked_sub(before + after).filter(|w| *w >= 4)?;
+    Some((Rect { x: line.x + before, width, height: 1, ..line }, duration))
 }
 
 /// The sub-tabs of the open menu entry: each with its section and its text.
@@ -338,6 +465,10 @@ pub enum Spot {
     Video,
     /// A second on the progress bar.
     Progress(u32),
+    /// A button of the music player under the list.
+    Music(MusicButton),
+    /// A second on the music player's progress bar.
+    MusicSeek(u32),
     /// A line of the right-click menu.
     MenuItem(usize),
     /// A border between panels, to drag.
@@ -386,6 +517,23 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
         let inner = Block::bordered().inner(side);
         let line = usize::from(y.checked_sub(inner.y)?);
         return sidebar_items(state, icons(state.config.ui.icons)).get(line)?.1;
+    }
+    if let Some(player) = areas.player.filter(|p| p.contains(at)) {
+        let inner = Block::bordered().inner(player);
+        let paused = state.music_info.as_ref().is_some_and(|i| i.paused);
+        let buttons = Rect { y: inner.y + 5, height: 1, ..inner };
+        if let Some((_, button, _)) = music_buttons(buttons, paused).into_iter().find(|(r, ..)| r.contains(at)) {
+            return Some(Spot::Music(button));
+        }
+        let line = Rect { y: inner.y + 4, height: 1, ..inner };
+        if let Some(info) = &state.music_info
+            && let Some((bar, duration)) = music_progress(line, info)
+            && bar.contains(at)
+        {
+            let fraction = (f64::from(x - bar.x) + 0.5) / f64::from(bar.width);
+            return Some(Spot::MusicSeek((fraction * duration) as u32));
+        }
+        return None;
     }
     if areas.tabs.contains(at) {
         // Tabs draws ` title ` and a one-cell divider after each.
@@ -557,6 +705,9 @@ pub fn draw(frame: &mut Frame, state: &State, view: &View) {
     }
     if !areas.tabs.is_empty() {
         draw_tabs(frame, state, icons, areas.tabs);
+    }
+    if let Some(player) = areas.player {
+        draw_player(frame, state, player);
     }
     match state.active_tab() {
         None => draw_inicio(frame, state, icons, view, areas.content),
@@ -3198,8 +3349,36 @@ mod tests {
         assert!(screen.contains("escuchar desde esta canción"));
         s.update(Action::Enter);
         let screen = render(&s);
-        assert!(screen.contains("2 canciones en la cola"), "{screen}");
+        // The song plays behind the list, with its player under it.
+        assert!(screen.contains("Reproductor"), "{screen}");
+        assert!(screen.contains("Tema uno") && screen.contains("◀◀") && screen.contains("▮▮"), "{screen}");
         assert_eq!(video_area(&s, Rect::new(0, 0, 100, 30)), None);
+    }
+
+    #[test]
+    fn the_player_buttons_are_clickable_and_the_bar_seeks() {
+        let file =
+            |n: &str| LocalFile { path: format!("/m/{n}.mp3").into(), name: n.into(), folder: "Disco".into(), size: 0 };
+        let mut s = with_items(Items::Files(vec![file("uno"), file("dos")], MediaKind::Music));
+        s.update(Action::Enter);
+        s.music_info = Some(Info { position: Some(30.0), duration: Some(200.0), volume: Some(80.0), ..Info::default() });
+        let screen = render(&s);
+        let area = Rect::new(0, 0, 130, 40);
+        let at = |needle: &str| {
+            let (x, y) = find(&screen, needle);
+            spot(&s, None, area, x, y)
+        };
+        assert_eq!(at("◀◀"), Some(Spot::Music(MusicButton::Prev)), "{screen}");
+        assert_eq!(at("▮▮"), Some(Spot::Music(MusicButton::Pause)));
+        assert_eq!(at("▶▶"), Some(Spot::Music(MusicButton::Next)));
+        assert!(screen.contains("vol  80%") && screen.contains("0:30"), "{screen}");
+        // A click on the bar seeks to that part of the song.
+        let (x, y) = find(&screen, "━");
+        assert!(matches!(spot(&s, None, area, x, y), Some(Spot::MusicSeek(_))));
+        // No player when the screen is too short for it, or inside a tab.
+        assert!(layout(&s, Rect::new(0, 0, 130, 14)).0.player.is_none());
+        s.update(Action::GoTab(1));
+        assert!(layout(&s, area).0.player.is_none());
     }
 
     #[test]

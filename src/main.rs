@@ -43,6 +43,8 @@ const LATE_FRAME: Duration = Duration::from_millis(300);
 const THUMBS_AHEAD: usize = 10;
 /// Time between animation frames.
 const FRAME: Duration = Duration::from_millis(33);
+/// The visualizer redraws this often while a song plays.
+const VIS_FRAME: Duration = Duration::from_millis(50);
 /// How often an overlay follows the terminal window when it moves.
 const OVERLAY_FOLLOW: Duration = Duration::from_millis(500);
 /// How long the opening logo stays (a key skips it).
@@ -415,6 +417,17 @@ struct Runtime {
     closing: Vec<std::thread::JoinHandle<()>>,
     animations: Animations,
     thumbs: Thumbnails,
+    /// The decoded audio of the song the visualizer follows, and which song it is.
+    pcm: Option<(String, Arc<tubetui::spectrum::Pcm>)>,
+    /// The song last sent to be decoded (so a failure is not tried again).
+    pcm_asked: String,
+    pcm_tx: mpsc::Sender<(String, Option<tubetui::spectrum::Pcm>)>,
+    pcm_rx: mpsc::Receiver<(String, Option<tubetui::spectrum::Pcm>)>,
+    /// The last position mpv reported and when: the player's clock runs between reports.
+    music_clock: Option<(f64, Instant)>,
+    music_path: String,
+    /// The visualizer is moving: redraw often.
+    music_animating: bool,
     /// The terminal sends us mouse events (follows `ui.mouse`).
     mouse_on: bool,
     /// The last left click, to tell double clicks.
@@ -472,6 +485,7 @@ impl Runtime {
         state.restore_tabs(store::load_tabs(&paths.tabs));
         let kept_tabs = state.tabs_to_keep();
         let (tx, rx) = mpsc::channel();
+        let (pcm_tx, pcm_rx) = mpsc::channel();
         let runtime = Self {
             config_path,
             paths,
@@ -501,6 +515,13 @@ impl Runtime {
             closing: Vec::new(),
             animations: Animations::default(),
             thumbs: Thumbnails::default(),
+            pcm: None,
+            pcm_asked: String::new(),
+            pcm_tx,
+            pcm_rx,
+            music_clock: None,
+            music_path: String::new(),
+            music_animating: false,
             mouse_on: false,
             last_click: None,
             // As it was at startup: after an update Linux would call it deleted.
@@ -589,6 +610,10 @@ impl Runtime {
             if self.players.values().filter(|p| p.info_changed()).count() > 0 {
                 dirty = true;
             }
+            self.update_music();
+            if self.music_animating {
+                dirty = true;
+            }
             // Redraw only on change: every redraw competes with mpv for the terminal.
             if dirty || self.animations.running() {
                 let erased;
@@ -661,7 +686,13 @@ impl Runtime {
             }
             let mut pending = Vec::new();
             // Animations want about 30 frames a second; otherwise wait longer.
-            let wait = if self.animations.running() { FRAME } else { Duration::from_millis(100) };
+            let wait = if self.animations.running() {
+                FRAME
+            } else if self.music_animating {
+                VIS_FRAME
+            } else {
+                Duration::from_millis(100)
+            };
             if event::poll(wait).context("reading terminal events")? {
                 let event = event::read()?;
                 if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_)) {
@@ -1784,6 +1815,53 @@ impl Runtime {
     }
 
     /// Configured folders for `kind`, or the system's videos / music folder.
+    /// The music playing behind the list: its clock, its title and the
+    /// visualizer's bars for this frame.
+    fn update_music(&mut self) {
+        self.music_animating = false;
+        let player = self.state.music.filter(|_| self.state.music_panel()).and_then(|id| self.players.get(&id));
+        let Some(mut info) = player.map(Player::info) else {
+            self.state.music_info = None;
+            return;
+        };
+        while let Ok((path, pcm)) = self.pcm_rx.try_recv() {
+            if let Some(pcm) = pcm {
+                self.pcm = Some((path, Arc::new(pcm)));
+            }
+        }
+        // mpv reports the position a few times a second: the clock runs in between.
+        if let Some(position) = info.position {
+            if self.music_clock.is_none_or(|(last, _)| (last - position).abs() > 1e-6) {
+                self.music_clock = Some((position, Instant::now()));
+            }
+            if let (false, Some((last, at))) = (info.paused, self.music_clock) {
+                info.position = Some(last + at.elapsed().as_secs_f64().min(1.0));
+            }
+        }
+        if let Some(path) = info.path.clone().filter(|p| *p != self.music_path) {
+            self.state.now = tubetui::media::local_file(Path::new(&path))
+                .map_or_else(|| path.clone(), |f| format!("{} · {}", f.folder, f.name));
+            self.music_path = path.clone();
+            self.state.vis.clear();
+            if self.pcm_asked != path {
+                self.pcm_asked = path.clone();
+                let tx = self.pcm_tx.clone();
+                std::thread::spawn(move || {
+                    let pcm = tubetui::spectrum::decode(Path::new(&path));
+                    let _ = tx.send((path, pcm));
+                });
+            }
+        }
+        if let (Some((path, pcm)), Some(position), false) = (&self.pcm, info.position, info.paused)
+            && info.path.as_ref() == Some(path)
+        {
+            let bars = tubetui::spectrum::bands(pcm, position, 48);
+            self.state.vis = tubetui::spectrum::smooth(&self.state.vis, &bars);
+        }
+        self.music_animating = !info.paused && !self.state.vis.is_empty();
+        self.state.music_info = Some(info);
+    }
+
     fn media_dirs(&self, kind: MediaKind) -> Vec<PathBuf> {
         let media = &self.state.config.media;
         let dirs = match kind {

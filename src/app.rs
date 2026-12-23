@@ -877,6 +877,13 @@ pub enum Action {
     CycleSubtitles,
     /// `Ctrl+y r`: reload the video, or the list, wherever I am.
     Reload,
+    /// The player panel's buttons: pause or resume, previous, next, stop, volume, a second to seek to.
+    MusicPause,
+    MusicPrev,
+    MusicNext,
+    MusicStop,
+    MusicVolume(i32),
+    MusicSeek(u32),
     /// `p`: the marked songs (or the selected one) go to a playlist.
     AddToList,
     /// A music playlist changed: what to say, or why not.
@@ -1441,6 +1448,14 @@ pub struct State {
     /// Feeds show the watched videos too (`v`).
     pub show_watched: bool,
     pub tabs: Vec<Tab>,
+    /// The tab playing local music behind the list (the player panel's).
+    pub music: Option<TabId>,
+    /// The visualizer's bars as they are drawn now, 0 to 1.
+    pub vis: Vec<f32>,
+    /// What mpv says about that music (the runtime sets it before each frame).
+    pub music_info: Option<crate::player::Info>,
+    /// The song playing, as `Artist - Album · 01 Title`.
+    pub now: String,
     /// 0 = Inicio, n = `tabs[n - 1]`.
     pub active: usize,
     pub status: String,
@@ -1468,6 +1483,10 @@ impl State {
             focus: if config.ui.sidebar { Focus::Menu } else { Focus::List },
             config,
             prefix: false,
+            music: None,
+            vis: Vec::new(),
+            music_info: None,
+            now: String::new(),
             help: false,
             fullscreen: false,
             drag: None,
@@ -2243,6 +2262,12 @@ impl State {
             Action::Trashed(result) => self.trashed(result),
             Action::EmptyTrash => self.ask_empty_trash(),
             Action::AddToList => self.ask_add_to_list(),
+            Action::MusicPause => return self.music_pause(),
+            Action::MusicPrev => return self.music_command(PlayerCommand::PrevTrack),
+            Action::MusicNext => return self.music_command(PlayerCommand::NextTrack),
+            Action::MusicStop => return self.music_stop(),
+            Action::MusicVolume(delta) => return self.music_command(PlayerCommand::Volume(delta)),
+            Action::MusicSeek(second) => return self.music_command(PlayerCommand::SeekTo(second)),
             Action::MusicListChanged(result) => return self.music_list_changed(result),
             Action::TrashChanged(result) => return self.trash_changed(result),
             Action::SubscriptionDone { channel_id, name, result } => {
@@ -4614,13 +4639,22 @@ impl State {
     }
 
     fn play(&mut self, mut playback: Playback) -> Vec<Effect> {
+        // Local music plays behind the list, in the player panel: no tab to go to.
+        let music = playback.video.is_none() && playback.audio_only;
         if let Some(i) = self.tabs.iter().position(|t| t.playback.queue.first() == playback.queue.first()) {
-            self.active = i + 1;
+            if !music {
+                self.active = i + 1;
+            }
             return Vec::new();
         }
         // Like a TV: the new video takes the place of whatever was playing.
         let mut closed = Vec::new();
-        if self.config.player.one_video {
+        if music && let Some(old) = self.music.take() {
+            self.remove_tab(old);
+            closed.push(Effect::Close(old));
+        }
+        let before = self.active_tab().map(|t| t.id);
+        if self.config.player.one_video && !music {
             for id in self.tabs.iter().map(|t| t.id).collect::<Vec<_>>() {
                 self.remove_tab(id);
                 closed.push(Effect::Close(id));
@@ -4646,6 +4680,10 @@ impl State {
         }
         self.tabs.push(Tab::new(id, playback.clone()));
         self.active = self.tabs.len();
+        if music {
+            self.music = Some(id);
+            self.active = before.and_then(|b| self.tabs.iter().position(|t| t.id == b)).map_or(0, |i| i + 1);
+        }
         let mut effects = closed;
         effects.push(Effect::Open(id, playback.clone()));
         // Details fetched ahead while the selection rested on the video.
@@ -4686,6 +4724,42 @@ impl State {
             }
         }
         effects
+    }
+
+    /// The tab of the music playing behind the list, if it is still there.
+    fn music_tab(&self) -> Option<&Tab> {
+        let id = self.music?;
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    /// The player panel shows: music is playing and the list is what is on screen.
+    pub fn music_panel(&self) -> bool {
+        self.active == 0 && self.music_tab().is_some()
+    }
+
+    fn music_command(&mut self, command: PlayerCommand) -> Vec<Effect> {
+        self.music_tab().map(|t| Effect::Command(t.id, command)).into_iter().collect()
+    }
+
+    /// Pause or resume; a finished queue starts again from the top.
+    fn music_pause(&mut self) -> Vec<Effect> {
+        let Some(tab) = self.music_tab() else { return Vec::new() };
+        if tab.ended {
+            let (id, playback) = (tab.id, tab.playback.clone());
+            if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                tab.ended = false;
+            }
+            return vec![Effect::Open(id, playback)];
+        }
+        self.music_command(PlayerCommand::TogglePause)
+    }
+
+    /// Stop: the music ends and the panel goes away.
+    fn music_stop(&mut self) -> Vec<Effect> {
+        let Some(id) = self.music_tab().map(|t| t.id) else { return Vec::new() };
+        self.remove_tab(id);
+        self.vis.clear();
+        vec![Effect::Close(id)]
     }
 
     /// `Ctrl+y r`: the video of the tab starts again at the same second, or the
@@ -5049,6 +5123,9 @@ impl State {
             return;
         };
         self.tabs.remove(i);
+        if self.music == Some(id) {
+            self.music = None;
+        }
         let index = i + 1;
         if self.active > index {
             self.active -= 1;

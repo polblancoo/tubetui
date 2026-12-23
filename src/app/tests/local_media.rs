@@ -165,8 +165,14 @@ fn music_plays_from_the_chosen_song_to_the_end() {
     assert_eq!(playback.queue, ["/m/b.mp3", "/m/c.mp3"]);
     assert!(playback.audio_only);
     assert_eq!((playback.title.as_str(), playback.video), ("b", None));
-    let tab = s.active_tab().unwrap().id;
-    assert_eq!(s.update(Action::NextTrack), [Effect::Command(tab, PlayerCommand::NextTrack)]);
+    // The song plays behind the list: no tab to go to.
+    assert_eq!(s.active, 0, "the list stays on screen");
+    let tab = s.music.expect("the music tab");
+    assert_eq!(s.update(Action::MusicNext), [Effect::Command(tab, PlayerCommand::NextTrack)]);
+    assert_eq!(s.update(Action::MusicPrev), [Effect::Command(tab, PlayerCommand::PrevTrack)]);
+    assert_eq!(s.update(Action::MusicPause), [Effect::Command(tab, PlayerCommand::TogglePause)]);
+    assert_eq!(s.update(Action::MusicVolume(5)), [Effect::Command(tab, PlayerCommand::Volume(5))]);
+    assert_eq!(s.update(Action::MusicSeek(30)), [Effect::Command(tab, PlayerCommand::SeekTo(30))]);
     // No YouTube video: watch later / subscribe do nothing.
     assert!(s.update(Action::ToggleLater).is_empty());
 }
@@ -359,22 +365,19 @@ fn a_playlist_opens_in_its_own_order_and_x_takes_a_song_out_of_it() {
 }
 
 #[test]
-fn ctrl_y_then_m_in_a_music_tab_goes_to_the_menu_and_does_not_mute() {
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+fn a_new_song_replaces_the_one_playing_and_stop_closes_it() {
     let mut s = state();
     open_music_for_keys(&mut s);
-    s.update(Action::Enter); // plays the first song in a tab
-    assert!(s.active_tab().is_some());
-    let press = |s: &mut State, key: KeyEvent| {
-        if let Some(action) = s.press(key) {
-            s.update(action);
-        }
-    };
-    press(&mut s, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
-    assert!(s.prefix, "Ctrl+y waits for a key");
-    press(&mut s, KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
-    assert!(s.active_tab().is_none(), "back to the menu");
-    assert_eq!(s.focus, Focus::Menu);
+    s.update(Action::Enter);
+    let first = s.music.unwrap();
+    s.update(Action::Down);
+    let effects = s.update(Action::Enter);
+    assert!(effects.contains(&Effect::Close(first)), "{effects:?}");
+    assert_eq!(s.tabs.len(), 1, "one music tab at a time");
+    let second = s.music.unwrap();
+    assert_ne!(first, second);
+    assert_eq!(s.update(Action::MusicStop), [Effect::Close(second)]);
+    assert!(s.music.is_none() && s.tabs.is_empty() && !s.music_panel());
 }
 
 fn open_music_for_keys(s: &mut State) {

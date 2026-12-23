@@ -22,6 +22,7 @@ pub mod playlists;
 pub mod relocate;
 pub mod session;
 pub mod sponsorblock;
+pub mod spectrum;
 pub mod store;
 pub mod theme;
 pub mod trashbin;

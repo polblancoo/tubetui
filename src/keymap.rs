@@ -384,6 +384,13 @@ fn lists(code: KeyCode) -> Option<Action> {
         KeyCode::Char('x') | KeyCode::Delete => Some(Action::Trash),
         KeyCode::Char('E') => Some(Action::EmptyTrash),
         KeyCode::Char('p') => Some(Action::AddToList),
+        // The music playing behind the list.
+        KeyCode::Char(';') => Some(Action::MusicPause),
+        KeyCode::Char(',') => Some(Action::MusicPrev),
+        KeyCode::Char('.') => Some(Action::MusicNext),
+        KeyCode::Char('S') => Some(Action::MusicStop),
+        KeyCode::Char('+') | KeyCode::Char('=') => Some(Action::MusicVolume(5)),
+        KeyCode::Char('-') => Some(Action::MusicVolume(-5)),
         KeyCode::Char('v') => Some(Action::ToggleWatched),
         KeyCode::Char('t') => Some(Action::ToggleHomeAll),
         KeyCode::Char('o') => Some(Action::CycleSort),

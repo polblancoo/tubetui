@@ -2361,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "tubetui"
-version = "0.13.22"
+version = "0.13.23"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

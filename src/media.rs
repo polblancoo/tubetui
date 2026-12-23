@@ -83,6 +83,25 @@ fn walk(root: &Path, dir: &Path, kind: MediaKind, depth: usize, files: &mut Vec<
     }
 }
 
+/// A music file on its own (a playlist's song): named by its tags when it has them.
+pub fn local_file(path: &Path) -> Option<LocalFile> {
+    let size = std::fs::metadata(path).ok()?.len();
+    let folder = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut file = LocalFile {
+        path: path.to_owned(),
+        name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        folder,
+        size,
+    };
+    if let Some(tags) = read_tags(path) {
+        file.name = tags.title_line(&file.name);
+        if let Some(place) = tags.place() {
+            file.folder = place;
+        }
+    }
+    Some(file)
+}
+
 /// What a music file says about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tags {

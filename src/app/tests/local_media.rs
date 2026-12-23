@@ -297,3 +297,61 @@ fn marked_things_in_the_trash_go_back_or_go_for_good_together() {
     s.update(Action::Trash);
     assert!(matches!(&s.confirm, Some(Confirm::PurgeTrash { ids, .. }) if ids.len() == 2));
 }
+
+fn open_music(s: &mut State) {
+    let id = match open(s, Section::MiMusica).as_slice() {
+        [Effect::ScanMedia { id, .. }] => *id,
+        other => panic!("{other:?}"),
+    };
+    s.update(Action::Loaded(id, Ok(Items::Files(files(&["a", "b", "c"]), MediaKind::Music))));
+}
+
+#[test]
+fn p_asks_for_a_playlist_and_adds_the_marked_songs() {
+    let mut s = state();
+    open_music(&mut s);
+    s.update(Action::ToggleMark);
+    s.update(Action::ToggleMark);
+    s.update(Action::AddToList);
+    assert!(matches!(&s.prompt, Some(Prompt::AddToList(f)) if f.len() == 2));
+    for c in "Cena".chars() {
+        s.update(Action::Input(c));
+    }
+    let effects = s.update(Action::Enter);
+    assert!(matches!(effects.as_slice(), [Effect::AddToMusicList { name, files }] if name == "Cena" && files.len() == 2), "{effects:?}");
+}
+
+#[test]
+fn p_without_songs_says_what_to_do() {
+    let mut s = state();
+    s.update(Action::AddToList);
+    assert!(s.prompt.is_none());
+    assert!(s.status.contains("p:"), "{}", s.status);
+}
+
+#[test]
+fn a_playlist_opens_in_its_own_order_and_x_takes_a_song_out_of_it() {
+    let mut s = state();
+    let id = match open(&mut s, Section::ListasMusica).as_slice() {
+        [Effect::ListMusicLists { id }] => *id,
+        other => panic!("{other:?}"),
+    };
+    let list = crate::domain::Playlist { id: "/p/Cena.m3u".into(), title: "Cena".into(), count: Some("2 canciones".into()), thumbnail: None };
+    s.update(Action::Loaded(id, Ok(Items::Playlists(vec![list]))));
+    let id = match s.update(Action::Enter).as_slice() {
+        [Effect::ReadMusicList { id, path }] if path.ends_with("Cena.m3u") => *id,
+        other => panic!("{other:?}"),
+    };
+    s.update(Action::Loaded(id, Ok(Items::Files(files(&["z", "a"]), MediaKind::Music))));
+    let names: Vec<_> = match &s.listing().unwrap().items {
+        Items::Files(f, _) => f.iter().map(|f| f.name.clone()).collect(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(names, ["z", "a"], "the list's order, not sorted");
+    let effects = s.update(Action::Trash);
+    assert!(matches!(effects.as_slice(), [Effect::RemoveFromMusicList { file, .. }] if file.ends_with("z.mp3")), "{effects:?}");
+    // From the list of lists, x asks before deleting one.
+    s.update(Action::Back);
+    s.update(Action::Trash);
+    assert!(matches!(s.confirm, Some(Confirm::DeleteMusicList { .. })));
+}

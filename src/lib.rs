@@ -18,6 +18,7 @@ pub mod keymap;
 pub mod media;
 pub mod mouse;
 pub mod player;
+pub mod playlists;
 pub mod relocate;
 pub mod session;
 pub mod sponsorblock;

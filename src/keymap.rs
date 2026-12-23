@@ -383,6 +383,7 @@ fn lists(code: KeyCode) -> Option<Action> {
         KeyCode::Char(' ') => Some(Action::ToggleMark),
         KeyCode::Char('x') | KeyCode::Delete => Some(Action::Trash),
         KeyCode::Char('E') => Some(Action::EmptyTrash),
+        KeyCode::Char('p') => Some(Action::AddToList),
         KeyCode::Char('v') => Some(Action::ToggleWatched),
         KeyCode::Char('t') => Some(Action::ToggleHomeAll),
         KeyCode::Char('o') => Some(Action::CycleSort),

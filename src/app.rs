@@ -74,6 +74,8 @@ pub enum Section {
     BuscarListas,
     MisVideos,
     MiMusica,
+    /// Music playlists, one `.m3u` each.
+    ListasMusica,
     /// Running and finished downloads.
     Descargas,
     /// The system trash: put things back, or free the disk for good.
@@ -102,7 +104,7 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
@@ -119,6 +121,7 @@ impl Section {
         Self::BuscarListas,
         Self::MisVideos,
         Self::MiMusica,
+        Self::ListasMusica,
         Self::Descargas,
         Self::Papelera,
         Self::Configuracion,
@@ -138,7 +141,7 @@ impl Section {
 
     pub fn group(self) -> Group {
         match self {
-            Self::MisVideos | Self::MiMusica | Self::Descargas | Self::Papelera => Group::Local,
+            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::Papelera => Group::Local,
             Self::Configuracion | Self::AcercaDe | Self::Salir => Group::App,
             _ => Group::YouTube,
         }
@@ -164,6 +167,7 @@ impl Section {
             Self::MiMusica => ("Mi música", "My music"),
             Self::Descargas => ("Descargas", "Downloads"),
             Self::Papelera => ("Papelera", "Trash"),
+            Self::ListasMusica => ("Listas de música", "Music playlists"),
             Self::Configuracion => ("Configuración", "Settings"),
             Self::AcercaDe => ("Acerca de", "About"),
             Self::Salir => ("Salir", "Quit"),
@@ -196,7 +200,7 @@ impl Hub {
             Self::Channels => &[Suscripciones, Canales, DescubrirCanales],
             Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
             Self::Library => &[VerDespues, Cola, Historial, MisListas],
-            Self::Local => &[MisVideos, MiMusica, Descargas, Papelera],
+            Self::Local => &[MisVideos, MiMusica, ListasMusica, Descargas, Papelera],
             Self::Settings => &[Configuracion, AcercaDe],
         }
     }
@@ -488,6 +492,8 @@ pub enum Prompt {
     Move(Vec<PathBuf>),
     /// The new name of this file.
     Rename(PathBuf),
+    /// The playlist these songs go to (made if new).
+    AddToList(Vec<PathBuf>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -501,6 +507,10 @@ pub enum ListKind {
     History,
     /// "Descargas", kept in sync with `State::downloads`.
     Downloads,
+    /// My music playlists (`.m3u` files).
+    MusicLists,
+    /// The songs of one of them: `x` takes one out of the list.
+    MusicList(PathBuf),
     /// A channel's videos; `/` searches inside it.
     Channel(ChannelRef),
     /// The videos of one of my YouTube playlists, by id: `x` takes one out.
@@ -657,6 +667,8 @@ pub enum Confirm {
     Trash(Vec<PathBuf>),
     /// Things in the system trash to delete for good; `what` says which.
     PurgeTrash { ids: Vec<String>, what: String, bytes: u64 },
+    /// A music playlist, deleted (its songs stay).
+    DeleteMusicList { path: PathBuf, name: String },
     /// Quitting stops this many downloads.
     Quit(usize),
     /// One of my YouTube playlists, deleted for good.
@@ -865,6 +877,10 @@ pub enum Action {
     CycleSubtitles,
     /// `Ctrl+y r`: reload the video, or the list, wherever I am.
     Reload,
+    /// `p`: the marked songs (or the selected one) go to a playlist.
+    AddToList,
+    /// A music playlist changed: what to say, or why not.
+    MusicListChanged(Result<String, String>),
     /// `E` in the trash: delete everything in it for good (asks first).
     EmptyTrash,
     /// Something was restored or purged from the trash: what to say, or why not.
@@ -1047,6 +1063,24 @@ pub enum Effect {
         source: Source,
         limit: u32,
     },
+    /// My music playlists.
+    ListMusicLists {
+        id: u64,
+    },
+    /// The songs of one playlist.
+    ReadMusicList {
+        id: u64,
+        path: PathBuf,
+    },
+    AddToMusicList {
+        name: String,
+        files: Vec<PathBuf>,
+    },
+    RemoveFromMusicList {
+        path: PathBuf,
+        file: PathBuf,
+    },
+    DeleteMusicList(PathBuf),
     /// Read what the system trash holds.
     ListTrash {
         id: u64,
@@ -1860,6 +1894,8 @@ impl State {
                 Effect::Load { id, .. }
                 | Effect::ScanMedia { id, .. }
                 | Effect::ListTrash { id }
+                | Effect::ListMusicLists { id }
+                | Effect::ReadMusicList { id, .. }
                 | Effect::Search { id, next: None, .. }
                     if *id == pending.id =>
                 {
@@ -2070,6 +2106,7 @@ impl State {
                     self.status = format!("🗑 {} {}…", self.tr("A la papelera:", "To the trash:"), paths.len());
                     return vec![Effect::Trash(paths)];
                 }
+                Some(Confirm::DeleteMusicList { path, .. }) => return vec![Effect::DeleteMusicList(path)],
                 Some(Confirm::PurgeTrash { ids, .. }) => {
                     self.status = self.tr("Borrando para siempre…", "Deleting for good…").into();
                     return vec![Effect::PurgeTrash(ids)];
@@ -2184,6 +2221,12 @@ impl State {
             }
             Action::SelfUpdated(Err(why)) | Action::RolledBack(Err(why)) => self.status = why,
             Action::ToggleMark => return self.toggle_mark(),
+            Action::Trash if self.active == 0 && self.listing().is_some_and(|l| l.kind == ListKind::MusicLists) => {
+                self.ask_delete_music_list()
+            }
+            Action::Trash if self.active == 0 && self.listing().is_some_and(|l| matches!(l.kind, ListKind::MusicList(_))) => {
+                return self.remove_from_music_list();
+            }
             Action::Trash if self.active == 0 && self.listing().is_some_and(|l| matches!(l.items, Items::Trash(_))) => {
                 self.ask_purge_selected()
             }
@@ -2199,6 +2242,8 @@ impl State {
             Action::PlaylistDeleted { id, title, result } => self.playlist_deleted(id, title, result),
             Action::Trashed(result) => self.trashed(result),
             Action::EmptyTrash => self.ask_empty_trash(),
+            Action::AddToList => self.ask_add_to_list(),
+            Action::MusicListChanged(result) => return self.music_list_changed(result),
             Action::TrashChanged(result) => return self.trash_changed(result),
             Action::SubscriptionDone { channel_id, name, result } => {
                 return self.subscription_done(channel_id, name, result);
@@ -2601,6 +2646,14 @@ impl State {
                 Some(c) => self.open_channel_list(c.name, c.url),
                 None => Vec::new(),
             },
+            Items::Playlists(playlists) if listing.kind == ListKind::MusicLists => match playlists.get(selected) {
+                Some(list) => {
+                    let (path, title) = (PathBuf::from(&list.id), list.title.clone());
+                    let id = self.request(title, Filter::None, true, ListKind::MusicList(path.clone()));
+                    vec![Effect::ReadMusicList { id, path }]
+                }
+                None => Vec::new(),
+            },
             Items::Playlists(playlists) => match playlists.get(selected).cloned() {
                 Some(p) => self.open_playlist(p),
                 None => Vec::new(),
@@ -2816,6 +2869,10 @@ impl State {
             Section::BuscarListas => {
                 self.start_prompt(Prompt::Playlists, String::new());
                 Vec::new()
+            }
+            Section::ListasMusica => {
+                let id = self.request(title, Filter::None, false, ListKind::MusicLists);
+                vec![Effect::ListMusicLists { id }]
             }
             Section::Papelera => {
                 let id = self.request(title, Filter::None, false, ListKind::Plain);
@@ -3329,6 +3386,7 @@ impl State {
                 vec![Effect::MoveFiles { files, dir: query }]
             }
             Prompt::Rename(from) => vec![Effect::RenameFile { from, name: query }],
+            Prompt::AddToList(files) => vec![Effect::AddToMusicList { name: query, files }],
             Prompt::Topics => {
                 let topics = parse_dirs(&query);
                 self.config.search.topics = topics.clone();
@@ -3467,7 +3525,10 @@ impl State {
             // Most watched first; the rest keep their order.
             channels.sort_by_key(|c| std::cmp::Reverse(self.channel_views.get(&c.id).copied().unwrap_or(0)));
         }
-        if let Items::Files(files, _) = &mut items {
+        if let Items::Files(files, _) = &mut items
+            && !matches!(pending.kind, ListKind::MusicList(_))
+        {
+            // A playlist keeps its own order.
             self.file_sort.sort(files);
         }
         self.status = if items.is_empty() {
@@ -4189,6 +4250,56 @@ impl State {
         Vec::new()
     }
 
+    /// `p` on songs: asks which playlist they go to.
+    fn ask_add_to_list(&mut self) {
+        let mut files = self.marked_files();
+        if files.is_empty() {
+            files.extend(self.selected_file().map(|f| f.path.clone()));
+        }
+        let music = matches!(self.listing(), Some(Listing { items: Items::Files(_, MediaKind::Music), .. }));
+        if files.is_empty() || !music || self.active != 0 {
+            self.status = self.tr("p: elegí canciones de Mi música", "p: pick songs in My music").into();
+            return;
+        }
+        self.start_prompt(Prompt::AddToList(files), String::new());
+    }
+
+    fn ask_delete_music_list(&mut self) {
+        if let Some(Listing { items: Items::Playlists(lists), selected, .. }) = self.stack.last()
+            && let Some(list) = lists.get(*selected)
+        {
+            self.confirm = Some(Confirm::DeleteMusicList { path: PathBuf::from(&list.id), name: list.title.clone() });
+        }
+    }
+
+    /// `x` inside a playlist: the song leaves the list (its file stays).
+    fn remove_from_music_list(&mut self) -> Vec<Effect> {
+        let Some(Listing { kind: ListKind::MusicList(path), items: Items::Files(files, _), selected, .. }) = self.stack.last()
+        else {
+            return Vec::new();
+        };
+        match files.get(*selected) {
+            Some(file) => vec![Effect::RemoveFromMusicList { path: path.clone(), file: file.path.clone() }],
+            None => Vec::new(),
+        }
+    }
+
+    fn music_list_changed(&mut self, result: Result<String, String>) -> Vec<Effect> {
+        match result {
+            Ok(done) => {
+                let shown = self.active == 0
+                    && self.stack.last().is_some_and(|l| matches!(l.kind, ListKind::MusicLists | ListKind::MusicList(_)));
+                let again = if shown { self.reload() } else { Vec::new() };
+                self.status = format!("✓ {done}");
+                again
+            }
+            Err(error) => {
+                self.status = format!("❌ {error}");
+                Vec::new()
+            }
+        }
+    }
+
     /// `x` in the trash: the selected thing, for good (asks first).
     fn ask_purge_selected(&mut self) {
         let Some(Listing { items: Items::Trash(entries), selected, .. }) = self.stack.last() else { return };
@@ -4604,6 +4715,8 @@ impl State {
             Some(Effect::Load { source, limit, .. }) => Effect::Load { id, source, limit },
             Some(Effect::ScanMedia { kind, .. }) => Effect::ScanMedia { id, kind },
             Some(Effect::ListTrash { .. }) => Effect::ListTrash { id },
+            Some(Effect::ListMusicLists { .. }) => Effect::ListMusicLists { id },
+            Some(Effect::ReadMusicList { path, .. }) => Effect::ReadMusicList { id, path },
             Some(Effect::Search { query, .. }) => Effect::Search { id, query, next: None },
             _ => return Vec::new(),
         };

@@ -1088,6 +1088,64 @@ impl Runtime {
                     })
                 });
             }
+            Effect::ListMusicLists { id } => {
+                let (dir, lang) = (self.paths.playlists.clone(), self.state.lang());
+                self.background(move || {
+                    let lists = tubetui::playlists::all(&dir)
+                        .into_iter()
+                        .map(|l| tubetui::domain::Playlist {
+                            id: l.path.display().to_string(),
+                            title: l.name,
+                            count: Some(format!("{} {}", l.count, lang.pick("canciones", "songs"))),
+                            thumbnail: None,
+                        })
+                        .collect();
+                    Action::Loaded(id, Ok(Items::Playlists(lists)))
+                });
+            }
+            Effect::ReadMusicList { id, path } => {
+                self.background(move || {
+                    let files = tubetui::playlists::read(&path)
+                        .iter()
+                        .filter_map(|song| tubetui::media::local_file(song))
+                        .collect();
+                    Action::Loaded(id, Ok(Items::Files(files, tubetui::media::MediaKind::Music)))
+                });
+            }
+            Effect::AddToMusicList { name, files } => {
+                let (dir, lang) = (self.paths.playlists.clone(), self.state.lang());
+                self.background(move || {
+                    Action::MusicListChanged(match tubetui::playlists::add(&dir, &name, &files) {
+                        Ok(total) => Ok(format!(
+                            "{} {} · {total} {}",
+                            lang.pick("Añadido a", "Added to"),
+                            tubetui::playlists::clean_name(&name),
+                            lang.pick("canciones en la lista", "songs in the playlist")
+                        )),
+                        Err(e) => Err(e.to_string()),
+                    })
+                });
+            }
+            Effect::RemoveFromMusicList { path, file } => {
+                let lang = self.state.lang();
+                self.background(move || {
+                    Action::MusicListChanged(
+                        tubetui::playlists::remove(&path, &file)
+                            .map(|()| lang.pick("Quitada de la lista (el archivo queda)", "Taken off the list (the file stays)").to_owned())
+                            .map_err(|e| e.to_string()),
+                    )
+                });
+            }
+            Effect::DeleteMusicList(path) => {
+                let lang = self.state.lang();
+                self.background(move || {
+                    Action::MusicListChanged(
+                        std::fs::remove_file(&path)
+                            .map(|()| lang.pick("Lista borrada (las canciones quedan)", "Playlist deleted (the songs stay)").to_owned())
+                            .map_err(|e| e.to_string()),
+                    )
+                });
+            }
             Effect::ListTrash { id } => {
                 let file = self.paths.trashed.clone();
                 self.background(move || {

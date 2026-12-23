@@ -84,7 +84,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 21],
+    pub sections: [&'static str; 22],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -116,7 +116,7 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "📥", "🗑", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🗑", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝", "🕘", "🎞", "🔎", "🔢",
@@ -155,6 +155,7 @@ const NERD: Icons = Icons {
         "\u{f03a}",
         "\u{f03d}",
         "\u{f001}",
+        "\u{f0ca}",
         "\u{f019}",
         "\u{f1f8}",
         "\u{f013}",
@@ -184,7 +185,7 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "⇩", "✗", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "✗", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎", "◔", "▶", "⌕", "#",
@@ -207,7 +208,7 @@ const UNICODE: Icons = Icons {
 
 /// `icons = "off"`: no pictures at all; the few marks that carry meaning are plain ASCII.
 const OFF: Icons = Icons {
-    sections: [""; 21],
+    sections: [""; 22],
     settings: [""; Setting::ALL.len()],
     logo: "",
     tab: "",
@@ -1155,6 +1156,11 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                         many => format!("({} {})", many.len(), lang.pick("archivos", "files")),
                     }
                 )),
+                Prompt::AddToList(files) => Line::from(format!(
+                    " {} {} ",
+                    lang.pick("Añadir a la lista (nombre nuevo o existente):", "Add to the playlist (new or existing name):"),
+                    files.len()
+                )),
                 Prompt::Rename(from) => Line::from(format!(
                     " {} {} ",
                     lang.pick("Nuevo nombre de", "New name for"),
@@ -1996,6 +2002,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Confirm::Unsubscribe { .. } => key(lang.pick("s", "y"), "sí, desuscribirme", "yes, unsubscribe"),
             Confirm::Trash(_) => key(lang.pick("s", "y"), "sí, a la papelera", "yes, to the trash"),
             Confirm::PurgeTrash { .. } => key(lang.pick("s", "y"), "sí, borrar para siempre", "yes, delete for good"),
+            Confirm::DeleteMusicList { .. } => key(lang.pick("s", "y"), "sí, borrar la lista", "yes, delete the list"),
             Confirm::Quit(_) => key(lang.pick("s", "y"), "sí, salir y cortarlas", "yes, quit and stop them"),
             Confirm::DeletePlaylist { .. } => key(lang.pick("s", "y"), "sí, borrarla", "yes, delete it"),
             Confirm::RemoveFromPlaylist { .. } => key(lang.pick("s", "y"), "sí, quitarlo", "yes, remove it"),
@@ -2120,12 +2127,24 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Some(Items::Playlists(_)) if !state.my_playlists_shown() => {
                 vec![key("Enter", "ver sus videos", "its videos"), back]
             }
+            Some(Items::Playlists(_)) if state.listing().is_some_and(|l| l.kind == ListKind::MusicLists) => vec![
+                key("Enter", "abrir la lista", "open the playlist"),
+                key("x", "borrar la lista (las canciones quedan)", "delete the list (the songs stay)"),
+                back,
+            ],
             Some(Items::Playlists(_)) => vec![
                 key("Enter", "ver sus videos", "its videos"),
                 key("x", "borrar la lista (pide confirmar)", "delete the playlist (asks first)"),
                 back,
             ],
-            Some(Items::Files(_, kind)) => vec![
+            Some(Items::Files(..)) if state.listing().is_some_and(|l| matches!(l.kind, ListKind::MusicList(_))) => vec![
+                key("Enter", "escuchar desde esta canción", "play from this song"),
+                key("x", "quitar de la lista (el archivo queda)", "take off the list (the file stays)"),
+                key("p", "añadir a otra lista", "add to another playlist"),
+                back,
+            ],
+            Some(Items::Files(_, kind)) => {
+                let mut keys = vec![
                 match kind {
                     MediaKind::Music => key("Enter", "escuchar desde esta canción", "play from this song"),
                     MediaKind::Video => key("Enter", "ver", "play"),
@@ -2146,7 +2165,12 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                     key("x", "los marcados a la papelera (pide confirmar)", "the marked ones to the trash (asks first)")
                 },
                 back,
-            ],
+            ];
+                if *kind == MediaKind::Music {
+                    keys.insert(1, key("p", "añadir a una lista de música", "add to a music playlist"));
+                }
+                keys
+            }
             Some(Items::Trash(_)) => vec![
                 key("espacio", "marcar varios", "mark several"),
                 key("Enter", "devolver a su lugar", "put back where it was"),
@@ -2367,6 +2391,11 @@ fn draw_confirm(frame: &mut Frame, state: &State, confirm: &Confirm, lang: Lang)
             Span::raw(lang.pick("¿Quitar de la lista ", "Remove from the list ")),
             Span::styled(truncate(title, 24), Style::new().fg(magenta()).bold()),
             Span::raw("?"),
+        ]),
+        Confirm::DeleteMusicList { name, .. } => Line::from(vec![
+            Span::raw(lang.pick("¿Borrar la lista ", "Delete the playlist ")),
+            Span::styled(truncate(name, 30), Style::new().fg(magenta()).bold()),
+            Span::raw(lang.pick(" (las canciones quedan)?", " (the songs stay)?")),
         ]),
         Confirm::PurgeTrash { what, bytes, .. } => Line::from(vec![
             Span::raw(lang.pick("¿Borrar para siempre ", "Delete for good ")),

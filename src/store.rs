@@ -29,6 +29,8 @@ pub struct Paths {
     pub groups: PathBuf,
     /// What tubetui sent to the system trash (the system's ids), one per line.
     pub trashed: PathBuf,
+    /// `playlists/`: one `.m3u` per music playlist.
+    pub playlists: PathBuf,
 }
 
 impl Paths {
@@ -50,6 +52,7 @@ impl Paths {
             downloads: data.join("downloads.json"),
             groups: data.join("groups.json"),
             trashed: data.join("trashed.txt"),
+            playlists: data.join("playlists"),
         }
     }
 }

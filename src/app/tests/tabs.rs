@@ -197,3 +197,31 @@ fn a_closed_video_keeps_its_details_and_up_next() {
     s.update(Action::PlayerClosed(r1, None, false));
     assert!(s.tabs.is_empty(), "embedded: nothing left to show");
 }
+
+#[test]
+fn a_full_set_of_tabs_makes_room_by_closing_the_oldest_ended_one() {
+    let ids: Vec<String> = (0..11).map(|n| format!("v{n}")).collect();
+    let mut s = with_videos(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+    let max = s.config.ui.max_tabs;
+    for n in 0..max {
+        if n > 0 {
+            s.update(Action::GoTab(0));
+            s.update(Action::Down);
+        }
+        s.update(Action::Enter);
+    }
+    assert_eq!(s.tabs.len(), max);
+    // Everything open and playing: no room, and it says so.
+    s.update(Action::GoTab(0));
+    s.update(Action::Down);
+    assert!(s.update(Action::Enter).is_empty());
+    assert_eq!(s.tabs.len(), max);
+    // The window of the second one was closed: its tab ended and makes room.
+    let ended = s.tabs[1].id;
+    s.tabs[1].ended = true;
+    let effects = s.update(Action::Enter);
+    assert!(effects.contains(&Effect::Close(ended)), "{effects:?}");
+    assert!(effects.iter().any(|e| matches!(e, Effect::Open(..))));
+    assert_eq!(s.tabs.len(), max);
+    assert!(s.tabs.iter().all(|t| t.id != ended));
+}

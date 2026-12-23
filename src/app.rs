@@ -4660,6 +4660,14 @@ impl State {
                 closed.push(Effect::Close(id));
             }
         }
+        // Full of tabs: one that already ended (its window was closed, or it
+        // reached the end) makes room, the oldest first.
+        if self.tabs.len() >= self.config.ui.max_tabs
+            && let Some(old) = self.tabs.iter().find(|t| t.ended && Some(t.id) != self.music).map(|t| t.id)
+        {
+            self.remove_tab(old);
+            closed.push(Effect::Close(old));
+        }
         if self.tabs.len() >= self.config.ui.max_tabs {
             let (max, close) = (
                 self.tr("Máximo de", "At most"),

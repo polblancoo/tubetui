@@ -20,6 +20,7 @@ use crate::doctor::{Manager, Tool};
 use crate::domain::{Hit, Channel, Download, DownloadState, Live, Playlist, Size, Video, bytes_label, clock, date_labels};
 use crate::i18n::Lang;
 use crate::media::{LocalFile, MediaKind};
+use crate::thumbs::Picture;
 use crate::player::Info;
 use crate::sponsorblock::Segment;
 use crate::theme::{self, border, palette};
@@ -243,6 +244,8 @@ pub struct View {
     pub opening: Option<Duration>,
     /// The preview panel leaves room for a thumbnail (the runtime draws it).
     pub thumbnails: bool,
+    /// How the selected picture is doing: a logo stands in until it is here.
+    pub picture: Picture,
     /// What mpv reports about the video of the active tab.
     pub playing: Option<Info>,
 }
@@ -664,8 +667,7 @@ fn draw_watch(frame: &mut Frame, state: &State, icons: &Icons, view: &View, tab:
     let Some(video) = &tab.playback.video else { return };
     let layout = watch_layout(inner);
     let details = if view.thumbnails {
-        let middle = Rect { y: layout.thumbnail.y + layout.thumbnail.height / 2, height: 1, ..layout.thumbnail };
-        frame.render_widget(Paragraph::new("⏳").fg(muted()).alignment(Alignment::Center), middle);
+        draw_placeholder(frame, view, layout.thumbnail, lang, lang.pick("sin imagen", "no picture"));
         layout.details
     } else {
         Rect { x: inner.x, width: inner.width, ..layout.details }
@@ -1444,7 +1446,7 @@ fn draw_preview(frame: &mut Frame, state: &State, icons: &Icons, view: &View, vi
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(v) = video else { return };
-    let text_area = if view.thumbnails { under_picture(frame, thumbnail_cells(area), inner) } else { inner };
+    let text_area = if view.thumbnails { under_picture(frame, view, thumbnail_cells(area), inner, lang, lang.pick("sin imagen", "no picture")) } else { inner };
     let mut details = vec![length_label(state, v)];
     if let Some(views) = v.views {
         details.push(format!("{} {}", compact(views), lang.pick("vistas", "views")));
@@ -1480,13 +1482,39 @@ fn draw_preview(frame: &mut Frame, state: &State, icons: &Icons, view: &View, vi
 }
 
 /// Marks where the runtime draws a picture, and gives what is left of the
-/// panel below it.
-fn under_picture(frame: &mut Frame, picture: Rect, inner: Rect) -> Rect {
-    frame.render_widget(
-        Paragraph::new("⏳").fg(muted()).alignment(Alignment::Center),
-        Rect { y: picture.y + picture.height / 2, height: 1, ..picture },
-    );
+/// panel below it. Until the picture is here the tubetui mark stands in, with
+/// a line saying whether it is coming or there is none (`missing`).
+fn under_picture(frame: &mut Frame, view: &View, picture: Rect, inner: Rect, lang: Lang, missing: &str) -> Rect {
+    draw_placeholder(frame, view, picture, lang, missing);
     Rect { y: picture.bottom() + 1, height: inner.bottom().saturating_sub(picture.bottom() + 1), ..inner }
+}
+
+fn draw_placeholder(frame: &mut Frame, view: &View, picture: Rect, lang: Lang, missing: &str) {
+    if view.picture != Picture::Ready {
+        let mark = mark();
+        let (mark_height, mark_width) = (mark.len() as u16, 20);
+        let fits = picture.height > mark_height + 1 && picture.width >= mark_width;
+        let note = match view.picture {
+            Picture::Missing => missing.to_owned(),
+            _ => format!("{}…", lang.pick("cargando", "loading")),
+        };
+        let note = Line::from(note).fg(muted()).centered();
+        if fits {
+            let top = picture.y + (picture.height - mark_height - 1) / 2;
+            let logo = Rect { y: top, height: mark_height, ..picture };
+            frame.render_widget(Paragraph::new(mark).alignment(Alignment::Center), logo);
+            frame.render_widget(Paragraph::new(note), Rect { y: logo.bottom(), height: 1, ..picture });
+        } else {
+            // Too small for the whole mark: its short form and the line.
+            let short = Line::from(vec![
+                Span::styled(" ❯_ ", Style::new().fg(Color::White).bg(magenta())),
+                Span::raw(" tubetui").bold(),
+            ]);
+            let mid = picture.y + picture.height.saturating_sub(2) / 2;
+            frame.render_widget(Paragraph::new(short).centered(), Rect { y: mid, height: 1, ..picture });
+            frame.render_widget(Paragraph::new(note), Rect { y: (mid + 1).min(picture.bottom().saturating_sub(1)), height: 1, ..picture });
+        }
+    }
 }
 
 /// The selected playlist: the thumbnail of its first video, name and size.
@@ -1497,7 +1525,7 @@ fn draw_playlist_preview(frame: &mut Frame, state: &State, view: &View, playlist
     frame.render_widget(block, area);
     let Some(p) = playlist else { return };
     let pictured = view.thumbnails && p.thumbnail.is_some();
-    let text_area = if pictured { under_picture(frame, thumbnail_cells(area), inner) } else { inner };
+    let text_area = if pictured { under_picture(frame, view, thumbnail_cells(area), inner, lang, lang.pick("sin imagen", "no picture")) } else { inner };
     let mut lines = vec![Line::from(p.name(lang)).fg(fg()).bold(), Line::from("")];
     if let Some(count) = &p.count {
         lines.push(Line::from(count.as_str()).fg(muted()));
@@ -1520,7 +1548,7 @@ fn draw_file_preview(
     frame.render_widget(block, area);
     let Some(f) = file else { return };
     let cells = if kind == MediaKind::Music { avatar_cells(area) } else { thumbnail_cells(area) };
-    let text_area = if view.thumbnails { under_picture(frame, cells, inner) } else { inner };
+    let text_area = if view.thumbnails { under_picture(frame, view, cells, inner, lang, lang.pick(if kind == MediaKind::Music { "sin portada" } else { "sin imagen" }, if kind == MediaKind::Music { "no cover" } else { "no picture" })) } else { inner };
     let mut lines = vec![Line::from(f.name.as_str()).fg(fg()).bold(), Line::from(""), Line::from(f.folder.as_str()).fg(magenta())];
     if f.size > 0 {
         lines.push(Line::from(bytes_label(f.size)).fg(muted()));
@@ -1555,7 +1583,7 @@ fn draw_channel_preview(
     frame.render_widget(block, area);
     let Some(c) = channel else { return };
     let pictured = view.thumbnails && c.avatar.is_some();
-    let inner = if pictured { under_picture(frame, avatar_cells(area), inner) } else { inner };
+    let inner = if pictured { under_picture(frame, view, avatar_cells(area), inner, lang, lang.pick("sin imagen", "no picture")) } else { inner };
     let mut lines = vec![Line::from(c.name.as_str()).fg(magenta()).bold()];
     if let Some(handle) = &c.handle {
         lines.push(Line::from(handle.as_str()).fg(cyan()));
@@ -2669,7 +2697,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     const VIEW: View =
-        View { embedded: true, now: 1_791_590_400, loading: None, opening: None, thumbnails: true, playing: None };
+        View { embedded: true, now: 1_791_590_400, loading: None, opening: None, thumbnails: true, picture: Picture::Loading, playing: None };
 
     fn render_with(state: &State, view: &View) -> String {
         render_sized(state, view, 130)

@@ -138,8 +138,21 @@ pub struct Thumb {
     pub rgb: Vec<u8>,
 }
 
+/// How a picture is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Picture {
+    /// On its way (or not asked for yet).
+    #[default]
+    Loading,
+    /// The file has none, or ffmpeg could not take one.
+    Missing,
+    Ready,
+}
+
 pub struct Thumbnails {
     cache: HashMap<String, Thumb>,
+    /// Local pictures that could not be had: not asked for again.
+    failed: HashSet<String>,
     order: VecDeque<String>,
     requested: HashSet<String>,
     jobs: mpsc::Sender<String>,
@@ -168,7 +181,7 @@ impl Thumbnails {
                 }
             }
         });
-        Self { cache: HashMap::new(), order: VecDeque::new(), requested: HashSet::new(), jobs, done, shown: None, graphics, cell }
+        Self { cache: HashMap::new(), failed: HashSet::new(), order: VecDeque::new(), requested: HashSet::new(), jobs, done, shown: None, graphics, cell }
     }
 
     pub fn set_graphics(&mut self, graphics: Graphics, cell: (u16, u16)) {
@@ -182,9 +195,19 @@ impl Thumbnails {
     /// Downloads these thumbnails, in order, unless they are here or on the way.
     pub fn want<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
         for id in ids {
-            if !self.cache.contains_key(id) && self.requested.insert(id.to_owned()) {
+            if !self.cache.contains_key(id) && !self.failed.contains(id) && self.requested.insert(id.to_owned()) {
                 let _ = self.jobs.send(id.to_owned());
             }
+        }
+    }
+
+    pub fn picture(&self, id: &str) -> Picture {
+        if self.cache.contains_key(id) {
+            Picture::Ready
+        } else if self.failed.contains(id) {
+            Picture::Missing
+        } else {
+            Picture::Loading
         }
     }
 
@@ -196,6 +219,10 @@ impl Thumbnails {
             if let Some(thumb) = thumb {
                 self.order.push_back(id.clone());
                 self.cache.insert(id, thumb);
+                any = true;
+            } else if id.starts_with(COVER) || id.starts_with(FRAME) {
+                // A file with no picture stays so: say it, instead of waiting.
+                self.failed.insert(id);
                 any = true;
             }
         }

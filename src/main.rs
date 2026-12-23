@@ -598,7 +598,9 @@ impl Runtime {
                 let graphics = self.graphics;
                 let thumbnails = graphics.is_some() && self.state.config.ui.thumbnails;
                 let playing = self.state.active_tab().and_then(|t| self.players.get(&t.id)).map(Player::info);
-                let view = ui::View { embedded, now: now(), loading, opening, thumbnails, playing };
+                let picture = ui::thumbnail_area(&self.state, terminal.size()?.into())
+                    .map_or_else(Default::default, |(id, _)| self.thumbs.picture(&id));
+                let view = ui::View { embedded, now: now(), loading, opening, thumbnails, picture, playing };
                 let t = Instant::now();
                 self.animations.observe(&self.state, terminal.size()?.into());
                 let painted = (thumbnails && graphics == Some(Graphics::Blocks))

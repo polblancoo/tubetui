@@ -357,3 +357,30 @@ fn a_playlist_opens_in_its_own_order_and_x_takes_a_song_out_of_it() {
     s.update(Action::Trash);
     assert!(matches!(s.confirm, Some(Confirm::DeleteMusicList { .. })));
 }
+
+#[test]
+fn ctrl_y_then_m_in_a_music_tab_goes_to_the_menu_and_does_not_mute() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut s = state();
+    open_music_for_keys(&mut s);
+    s.update(Action::Enter); // plays the first song in a tab
+    assert!(s.active_tab().is_some());
+    let press = |s: &mut State, key: KeyEvent| {
+        if let Some(action) = s.press(key) {
+            s.update(action);
+        }
+    };
+    press(&mut s, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    assert!(s.prefix, "Ctrl+y waits for a key");
+    press(&mut s, KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+    assert!(s.active_tab().is_none(), "back to the menu");
+    assert_eq!(s.focus, Focus::Menu);
+}
+
+fn open_music_for_keys(s: &mut State) {
+    let id = match open(s, Section::MiMusica).as_slice() {
+        [Effect::ScanMedia { id, .. }] => *id,
+        other => panic!("{other:?}"),
+    };
+    s.update(Action::Loaded(id, Ok(Items::Files(files(&["a", "b"]), MediaKind::Music))));
+}

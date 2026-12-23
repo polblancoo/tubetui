@@ -533,6 +533,8 @@ pub struct Listing {
     pub channel_tab: ChannelTab,
     /// In which order YouTube gives that page (`o`).
     pub channel_order: ChannelOrder,
+    /// How it was loaded: what `Ctrl+y r` asks again.
+    origin: Option<Pending>,
     /// The group of channels a feed is narrowed to (`U`), with its channel ids.
     pub group: Option<(String, HashSet<String>)>,
     /// How its videos are ordered (`o`), and the ids in the order YouTube gave them.
@@ -548,6 +550,7 @@ impl Listing {
             rank: Vec::new(),
             channel_tab: ChannelTab::default(),
             channel_order: ChannelOrder::default(),
+            origin: None,
             title,
             items,
             selected: 0,
@@ -854,6 +857,8 @@ pub enum Action {
     Volume(i32),
     ToggleMute,
     CycleSubtitles,
+    /// `Ctrl+y r`: reload the video, or the list, wherever I am.
+    Reload,
     NextTrack,
     PrevTrack,
     /// Next language mode (subtitles → original → dubbed) for this and later videos.
@@ -1282,9 +1287,11 @@ enum Filter {
     NotMine,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Pending {
     id: u64,
+    /// What was asked for, to ask again (`Ctrl+y r`).
+    effect: Option<Effect>,
     title: String,
     filter: Filter,
     push: bool,
@@ -1829,6 +1836,17 @@ impl State {
             return effects;
         }
         let mut effects = self.apply(action);
+        // What the list on its way was asked with, for `Ctrl+y r`.
+        if let Some(pending) = self.pending.as_mut().filter(|p| p.effect.is_none()) {
+            pending.effect = effects.iter().find_map(|effect| match effect {
+                Effect::Load { id, .. } | Effect::ScanMedia { id, .. } | Effect::Search { id, next: None, .. }
+                    if *id == pending.id =>
+                {
+                    Some(effect.clone())
+                }
+                _ => None,
+            });
+        }
         effects.extend(self.wake_tab());
         // Fullscreen belongs to a video tab; leaving it ends fullscreen.
         if self.active_tab().is_none() {
@@ -1851,6 +1869,7 @@ impl State {
                 self.sidebar = true;
                 self.focus = Focus::Menu;
             }
+            Action::Reload => return self.reload(),
             Action::AskBrowser => {
                 let session = &self.config.session;
                 if session.asked || !session.browser.is_empty() || !session.cookies_file.is_empty() {
@@ -3295,7 +3314,7 @@ impl State {
         self.next_request += 1;
         self.status = format!("{} {title}…", self.tr("Cargando", "Loading"));
         self.loading = Some(title.clone());
-        self.pending = Some(Pending { id, title, filter, push, kind, favorites_first: false, home: false, tab: None, order: ChannelOrder::Latest, keep_shorts: false });
+        self.pending = Some(Pending { id, effect: None, title, filter, push, kind, favorites_first: false, home: false, tab: None, order: ChannelOrder::Latest, keep_shorts: false });
         id
     }
 
@@ -3428,7 +3447,8 @@ impl State {
         } else {
             format!("{} · {}", pending.title, items.len())
         };
-        let mut listing = Listing { next, home: pending.home, ..Listing::new(pending.title, items, pending.kind) };
+        let origin = pending.effect.is_some().then(|| pending.clone());
+        let mut listing = Listing { next, home: pending.home, origin, ..Listing::new(pending.title, items, pending.kind) };
         if listing.kind == ListKind::Feed
             && let Items::Videos(videos) = &listing.items
         {
@@ -4435,6 +4455,40 @@ impl State {
             }
         }
         effects
+    }
+
+    /// `Ctrl+y r`: the video of the tab starts again at the same second, or the
+    /// list on screen is asked for again.
+    fn reload(&mut self) -> Vec<Effect> {
+        if self.active_tab().is_some() {
+            if self.active_tab().is_some_and(|t| t.ended) {
+                return self.replay();
+            }
+            self.status = self.tr("Recargando el video…", "Reloading the video…").into();
+            return self.command(PlayerCommand::Quality(self.config.player.max_height));
+        }
+        let Some(listing) = self.stack.last() else {
+            self.status = self.tr("No hay nada que recargar", "Nothing to reload").into();
+            return Vec::new();
+        };
+        let Some(origin) = listing.origin.clone() else {
+            self.status = self.tr("Esta vista no se recarga", "This view cannot be reloaded").into();
+            return Vec::new();
+        };
+        let (tab, order) = (listing.channel_tab, listing.channel_order);
+        let id = self.next_request;
+        self.next_request += 1;
+        self.status = format!("{} {}…", self.tr("Recargando", "Reloading"), origin.title);
+        self.loading = Some(origin.title.clone());
+        // `tab` makes the new list take the place of this one, with the stack under it kept.
+        self.pending = Some(Pending { id, tab: Some(tab), order, push: false, ..origin.clone() });
+        let effect = match origin.effect {
+            Some(Effect::Load { source, limit, .. }) => Effect::Load { id, source, limit },
+            Some(Effect::ScanMedia { kind, .. }) => Effect::ScanMedia { id, kind },
+            Some(Effect::Search { query, .. }) => Effect::Search { id, query, next: None },
+            _ => return Vec::new(),
+        };
+        vec![effect]
     }
 
     /// Plays the closed video of the active tab again, from where it was left.

@@ -45,6 +45,7 @@ pub const PREFIX: &[(char, Action, Text)] = &[
     ('n', Action::NextTab, Text::new("pestaña siguiente", "next tab")),
     ('p', Action::PrevTab, Text::new("pestaña anterior", "previous tab")),
     ('x', Action::CloseTab, Text::new("cerrar la pestaña", "close the tab")),
+    ('r', Action::Reload, Text::new("recargar la lista o el video", "reload the list or the video")),
     ('/', Action::FocusSearch, Text::new("buscar en YouTube", "search YouTube")),
     ('l', Action::ToggleUiLang, Text::new("idioma: pasar a English", "language: switch to español")),
     ('?', Action::ToggleHelp, Text::new("esta ayuda", "this help")),
@@ -152,8 +153,16 @@ fn space_key(keys: &str, lang: Lang) -> String {
 
 /// `Ctrl+y` commands plus the digits, in `lang`.
 pub fn prefix_rows(lang: Lang) -> Vec<(String, &'static str)> {
-    let mut commands: Vec<_> = PREFIX.iter().map(|(k, _, d)| (k.to_string(), d.get(lang))).collect();
-    commands.insert(6, ("0-9".into(), lang.pick("ir a la pestaña (0 = Inicio)", "go to tab (0 = Home)")));
+    // Next and previous tab share a row: the help has to fit a screen.
+    let mut commands: Vec<_> = PREFIX
+        .iter()
+        .filter(|(k, ..)| *k != 'p')
+        .map(|(k, _, d)| match k {
+            'n' => ("n  p".to_string(), lang.pick("pestaña siguiente · anterior", "next · previous tab")),
+            _ => (k.to_string(), d.get(lang)),
+        })
+        .collect();
+    commands.insert(5, ("0-9".into(), lang.pick("ir a la pestaña (0 = Inicio)", "go to tab (0 = Home)")));
     commands
 }
 
@@ -425,7 +434,7 @@ mod tests {
         check(tab, " vbfmjioMT.,[]lsgGdac", &[Up, Down, Left, Right, Esc, Tab, PageUp, PageDown, Enter]);
         check(KeyContext { related: true, ..tab }, "jk", &[Up, Down, Enter, Esc, Tab]);
         check(KeyContext { typing: true, ..LISTS }, "a", &[Enter, Esc, Tab, Backspace]);
-        check(KeyContext { prefix: true, ..LISTS }, "bmfnpx/l?q0123456789", &[]);
+        check(KeyContext { prefix: true, ..LISTS }, "bmfnpxr/l?q0123456789", &[]);
     }
 
     #[test]
@@ -622,7 +631,7 @@ mod tests {
             let help = help(lang);
             let (_, commands) = &help[0];
             for (c, ..) in PREFIX {
-                assert!(commands.iter().any(|(k, _)| *k == c.to_string()), "{c} missing from help");
+                assert!(commands.iter().any(|(k, _)| k.split_whitespace().any(|part| part == c.to_string())), "{c} missing from help");
             }
             assert!(commands.iter().any(|(k, _)| k == "0-9"));
         }

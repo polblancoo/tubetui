@@ -192,6 +192,29 @@ fn music_says_once_that_there_is_no_login() {
 }
 
 #[test]
+fn reload_asks_for_the_list_on_screen_again() {
+    let mut s = state();
+    assert!(s.update(Action::Reload).is_empty(), "nothing is open");
+    let id = match open(&mut s, Section::MiMusica).as_slice() {
+        [Effect::ScanMedia { id, .. }] => *id,
+        other => panic!("{other:?}"),
+    };
+    s.update(Action::Loaded(id, Ok(Items::Files(files(&["a", "b"]), MediaKind::Music))));
+    let again = match s.update(Action::Reload).as_slice() {
+        [Effect::ScanMedia { id, kind: MediaKind::Music }] => *id,
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(again, id);
+    s.update(Action::Loaded(again, Ok(Items::Files(files(&["a", "b", "c"]), MediaKind::Music))));
+    assert_eq!(s.stack.len(), 1, "it takes the place of the old one");
+    assert!(matches!(&s.stack[0].items, Items::Files(f, _) if f.len() == 3));
+    // Settings and the like have nothing to ask again.
+    s.update(Action::OpenSection(Section::ALL.iter().position(|x| *x == Section::Configuracion).unwrap()));
+    s.update(Action::Reload);
+    assert!(s.status.contains("recarga") || s.status.contains("Recargando"), "{}", s.status);
+}
+
+#[test]
 fn a_local_video_plays_alone() {
     let playback = Playback::local(&files(&["a", "b"]), 0, MediaKind::Video).unwrap();
     assert_eq!(playback.queue, ["/m/a.mp3"]);

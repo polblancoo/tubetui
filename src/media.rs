@@ -6,7 +6,15 @@ use std::path::{Path, PathBuf};
 const MAX_DEPTH: usize = 6;
 
 const VIDEO: &[&str] = &["mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "wmv", "flv", "ts"];
-const MUSIC: &[&str] = &["mp3", "flac", "ogg", "opus", "m4a", "wav", "aac", "wma", "alac", "aiff"];
+/// Audio files, and the video containers music is often saved in (a video
+/// downloaded from YouTube, a concert): in the music folder they are music.
+const MUSIC: &[&str] =
+    &["mp3", "flac", "ogg", "opus", "m4a", "wav", "aac", "wma", "alac", "aiff", "mka", "webm", "mkv", "mp4", "m4v"];
+
+/// A container that holds video too: its picture is a frame, not a cover.
+pub fn has_video_container(path: &Path) -> bool {
+    has_extension(path, &["webm", "mkv", "mp4", "m4v"])
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKind {
@@ -178,8 +186,9 @@ mod tests {
         let root_name = root.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(names, [("Serie/T1", "e01"), (root_name.as_str(), "a"), (root_name.as_str(), "b")]);
         let music = scan(&[root], MediaKind::Music);
-        assert_eq!(music.len(), 1);
-        assert_eq!((music[0].folder.as_str(), music[0].name.as_str()), ("Disco", "01 Tema"));
+        let found: Vec<_> = music.iter().map(|f| f.name.as_str()).collect();
+        // A music folder takes the video containers too; notes and hidden folders stay out.
+        assert_eq!(found, ["01 Tema", "e01", "a", "b"], "{found:?}");
     }
 
     #[test]

@@ -313,6 +313,10 @@ fn cover(path: &std::path::Path) -> Result<Thumb, String> {
             }
         }
     }
+    // A music video has no cover: a frame of it will do.
+    if crate::media::has_video_container(path) {
+        return frame(path);
+    }
     Err("no cover".into())
 }
 

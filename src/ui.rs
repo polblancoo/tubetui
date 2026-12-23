@@ -1126,6 +1126,16 @@ fn sidebar_items(state: &State, icons: &Icons) -> Vec<(ListItem<'static>, Option
     if !state.tabs.is_empty() {
         items.push((ListItem::new(""), None));
         items.push((ListItem::new(Line::from(lang.pick(" PESTAÑAS", " TABS")).fg(muted()).bold()), None));
+        // Tab 0: the list I came from, as it was (Ctrl+y 0). The menu's "Inicio" starts the section again.
+        let active = state.active == 0;
+        let style = if active { Style::new().fg(magenta()).bg(highlight()).bold() } else { Style::new().fg(fg()) };
+        let line = format!(
+            "{}0 {} {}",
+            if active { "▌" } else { " " },
+            icons.section(Section::Inicio),
+            lang.pick("La lista", "The list")
+        );
+        items.push((ListItem::new(line).style(style), Some(Spot::Tab(0))));
         for (i, tab) in state.tabs.iter().enumerate() {
             let active = state.active == i + 1;
             let style = if active { Style::new().fg(magenta()).bg(highlight()).bold() } else { Style::new().fg(fg()) };
@@ -3216,6 +3226,10 @@ mod tests {
         let screen = render(&with_tab());
         assert!(screen.contains("PESTAÑAS"));
         assert_eq!(screen.matches("1 ▶ title a").count(), 1, "{screen}");
+        // And a way back to the list I came from: tab 0, a click or Ctrl+y 0.
+        let s = with_tab();
+        let at = find(&screen, "0 ⌂ La lista");
+        assert_eq!(spot(&s, None, Rect::new(0, 0, 130, 40), at.0, at.1), Some(Spot::Tab(0)), "{screen}");
     }
 
     #[test]

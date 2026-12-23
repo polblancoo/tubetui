@@ -319,6 +319,8 @@ fn p_asks_for_a_playlist_and_adds_the_marked_songs() {
     }
     let effects = s.update(Action::Enter);
     assert!(matches!(effects.as_slice(), [Effect::AddToMusicList { name, files }] if name == "Cena" && files.len() == 2), "{effects:?}");
+    s.update(Action::MusicListChanged(Ok("done".into())));
+    assert!(s.marked.is_empty(), "the marks go once the songs are in the list");
 }
 
 #[test]

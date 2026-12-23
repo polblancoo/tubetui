@@ -4287,6 +4287,8 @@ impl State {
     fn music_list_changed(&mut self, result: Result<String, String>) -> Vec<Effect> {
         match result {
             Ok(done) => {
+                // The songs that were marked are done with.
+                self.marked.clear();
                 let shown = self.active == 0
                     && self.stack.last().is_some_and(|l| matches!(l.kind, ListKind::MusicLists | ListKind::MusicList(_)));
                 let again = if shown { self.reload() } else { Vec::new() };

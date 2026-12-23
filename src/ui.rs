@@ -2124,14 +2124,14 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Some(Items::Channels(_)) => vec![key("Enter", "ver sus videos", "its videos"), subscribe, back],
             Some(Items::Results(_)) => vec![key("Enter", "abrir", "open"), subscribe, back],
             Some(Items::Profiles(_)) => vec![key("Enter", "usar esta sesión", "use this login"), back],
-            Some(Items::Playlists(_)) if !state.my_playlists_shown() => {
-                vec![key("Enter", "ver sus videos", "its videos"), back]
-            }
             Some(Items::Playlists(_)) if state.listing().is_some_and(|l| l.kind == ListKind::MusicLists) => vec![
                 key("Enter", "abrir la lista", "open the playlist"),
                 key("x", "borrar la lista (las canciones quedan)", "delete the list (the songs stay)"),
                 back,
             ],
+            Some(Items::Playlists(_)) if !state.my_playlists_shown() => {
+                vec![key("Enter", "ver sus videos", "its videos"), back]
+            }
             Some(Items::Playlists(_)) => vec![
                 key("Enter", "ver sus videos", "its videos"),
                 key("x", "borrar la lista (pide confirmar)", "delete the playlist (asks first)"),

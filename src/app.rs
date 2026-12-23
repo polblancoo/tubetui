@@ -891,6 +891,10 @@ pub enum Action {
     AddToList,
     /// A music playlist changed: what to say, or why not.
     MusicListChanged(Result<String, String>),
+    /// The playlists there are (name, songs), for the prompt that adds to one.
+    MusicListNames(Vec<(String, usize)>),
+    /// `↑` `↓` in the prompt that adds to a playlist: the list before or after.
+    PromptStep(i32),
     /// `E` in the trash: delete everything in it for good (asks first).
     EmptyTrash,
     /// Something was restored or purged from the trash: what to say, or why not.
@@ -1073,6 +1077,8 @@ pub enum Effect {
         source: Source,
         limit: u32,
     },
+    /// The names of my music playlists, to offer when adding songs to one.
+    MusicListNames,
     /// My music playlists.
     ListMusicLists {
         id: u64,
@@ -1457,6 +1463,8 @@ pub struct State {
     pub vis: Vec<f32>,
     /// What mpv says about that music (the runtime sets it before each frame).
     pub music_info: Option<crate::player::Info>,
+    /// The music playlists there are and their songs, shown by the `p` prompt.
+    pub music_lists: Vec<(String, usize)>,
     /// The song playing, as `Artist - Album · 01 Title`.
     pub now: String,
     /// 0 = Inicio, n = `tabs[n - 1]`.
@@ -1489,6 +1497,7 @@ impl State {
             music: None,
             vis: Vec::new(),
             music_info: None,
+            music_lists: Vec::new(),
             now: String::new(),
             help: false,
             fullscreen: false,
@@ -2273,7 +2282,9 @@ impl State {
             Action::PlaylistDeleted { id, title, result } => self.playlist_deleted(id, title, result),
             Action::Trashed(result) => self.trashed(result),
             Action::EmptyTrash => self.ask_empty_trash(),
-            Action::AddToList => self.ask_add_to_list(),
+            Action::AddToList => return self.ask_add_to_list(),
+            Action::MusicListNames(names) => self.music_lists = names,
+            Action::PromptStep(delta) => self.step_music_list(delta),
             Action::MusicPause => return self.music_pause(),
             Action::MusicPrev => return self.music_command(PlayerCommand::PrevTrack),
             Action::MusicNext => return self.music_command(PlayerCommand::NextTrack),
@@ -3316,6 +3327,9 @@ impl State {
     }
 
     fn cycle_scope(&mut self) {
+        if matches!(self.prompt, Some(Prompt::AddToList(_))) {
+            return self.step_music_list(1);
+        }
         // Narrowing a general search means looking for videos among my channels.
         if self.prompt == Some(Prompt::Everything) {
             self.prompt = Some(Prompt::Videos { scope: Scope::Mine, channel: None });
@@ -4314,7 +4328,23 @@ impl State {
     }
 
     /// `p` on songs: asks which playlist they go to.
-    fn ask_add_to_list(&mut self) {
+    /// `↑` `↓` / `Tab` in the prompt that adds to a playlist: take the name of the one
+    /// before or after the one written (the first, or the last, when none is).
+    fn step_music_list(&mut self, delta: i32) {
+        if !matches!(self.prompt, Some(Prompt::AddToList(_))) || self.music_lists.is_empty() {
+            return;
+        }
+        let count = self.music_lists.len() as i32;
+        let current = self.music_lists.iter().position(|(n, _)| n.eq_ignore_ascii_case(self.query.trim()));
+        let next = match current {
+            Some(i) => (i as i32 + delta).rem_euclid(count),
+            None if delta > 0 => 0,
+            None => count - 1,
+        };
+        self.query = self.music_lists[next as usize].0.clone();
+    }
+
+    fn ask_add_to_list(&mut self) -> Vec<Effect> {
         let mut files = self.marked_files();
         if files.is_empty() {
             files.extend(self.selected_file().map(|f| f.path.clone()));
@@ -4322,9 +4352,10 @@ impl State {
         let music = matches!(self.listing(), Some(Listing { items: Items::Files(_, MediaKind::Music), .. }));
         if files.is_empty() || !music || self.active != 0 {
             self.status = self.tr("p: elegí canciones de Mi música", "p: pick songs in My music").into();
-            return;
+            return Vec::new();
         }
         self.start_prompt(Prompt::AddToList(files), String::new());
+        vec![Effect::MusicListNames]
     }
 
     fn ask_delete_music_list(&mut self) {

@@ -387,3 +387,44 @@ fn open_music_for_keys(s: &mut State) {
     };
     s.update(Action::Loaded(id, Ok(Items::Files(files(&["a", "b"]), MediaKind::Music))));
 }
+
+#[test]
+fn p_offers_the_playlists_there_are_and_arrows_or_tab_pick_one() {
+    let mut s = state();
+    open_music(&mut s);
+    let effects = s.update(Action::AddToList);
+    assert_eq!(effects, [Effect::MusicListNames], "it asks which lists there are");
+    s.update(Action::MusicListNames(vec![("Cena".into(), 3), ("Correr".into(), 5), ("Fiesta".into(), 1)]));
+    // Down takes the first, then the next; Up goes back; Tab goes forward and round.
+    s.update(Action::PromptStep(1));
+    assert_eq!(s.query, "Cena");
+    s.update(Action::PromptStep(1));
+    assert_eq!(s.query, "Correr");
+    s.update(Action::PromptStep(-1));
+    assert_eq!(s.query, "Cena");
+    s.update(Action::PromptStep(-1));
+    assert_eq!(s.query, "Fiesta", "round the end");
+    s.update(Action::CycleScope);
+    assert_eq!(s.query, "Cena");
+    // Enter adds to the one chosen.
+    let effects = s.update(Action::Enter);
+    assert!(matches!(effects.as_slice(), [Effect::AddToMusicList { name, .. }] if name == "Cena"), "{effects:?}");
+}
+
+#[test]
+fn a_new_name_is_still_a_new_list_and_up_starts_from_the_last() {
+    let mut s = state();
+    open_music(&mut s);
+    s.update(Action::AddToList);
+    s.update(Action::MusicListNames(vec![("Cena".into(), 3), ("Correr".into(), 5)]));
+    s.update(Action::PromptStep(-1));
+    assert_eq!(s.query, "Correr", "up from nothing is the last one");
+    for _ in 0.."Correr".len() {
+        s.update(Action::Backspace);
+    }
+    for c in "Nueva".chars() {
+        s.update(Action::Input(c));
+    }
+    let effects = s.update(Action::Enter);
+    assert!(matches!(effects.as_slice(), [Effect::AddToMusicList { name, .. }] if name == "Nueva"), "{effects:?}");
+}

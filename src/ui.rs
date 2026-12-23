@@ -1236,7 +1236,13 @@ fn draw_tabs(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
 fn split_prompt(state: &State, area: Rect) -> (Option<Rect>, Rect) {
     match state.prompt {
         Some(_) => {
-            let [input, rest] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(area);
+            // Adding to a playlist: the ones there are, under the box.
+            let options = match state.prompt {
+                Some(Prompt::AddToList(_)) => state.music_lists.len().clamp(1, 6) as u16 + 2,
+                _ => 0,
+            };
+            let [input, rest] =
+                Layout::vertical([Constraint::Length(3 + options), Constraint::Fill(1)]).areas(area);
             (Some(input), rest)
         }
         None => (None, area),
@@ -1296,6 +1302,7 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
     let (input, rest) = split_prompt(state, area);
     let area = match (&state.prompt, input) {
         (Some(prompt), Some(input)) => {
+            let [input, options] = Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(input);
             let title = match prompt {
                 Prompt::Videos { scope, .. } => Line::from(vec![
                     Span::raw(format!(
@@ -1403,6 +1410,9 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
             frame.render_widget(Paragraph::new(state.query.as_str()).block(panel(title, cyan())), input);
             let x = input.x + 1 + state.query.chars().count() as u16;
             frame.set_cursor_position(Position::new(x.min(input.right().saturating_sub(2)), input.y + 1));
+            if matches!(prompt, Prompt::AddToList(_)) && options.height > 2 {
+                draw_music_list_options(frame, state, options);
+            }
             if *prompt == Prompt::CookiesFile {
                 draw_cookies_help(frame, rest, lang);
                 return;
@@ -1415,6 +1425,45 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
         Some(listing) => draw_listing(frame, state, icons, view, listing, area),
         None => draw_welcome(frame, state, icons, view, area),
     }
+}
+
+/// The playlists there are, under the box that asks which one to add to; the one written is marked.
+fn draw_music_list_options(frame: &mut Frame, state: &State, area: Rect) {
+    let lang = state.lang();
+    let title = lang.pick(" Listas que ya hay · ↑ ↓ Tab eligen ", " Lists you have · ↑ ↓ Tab pick ");
+    let typed = state.query.trim();
+    let rows = usize::from(area.height.saturating_sub(2));
+    let items: Vec<ListItem> = if state.music_lists.is_empty() {
+        let none = lang.pick("(ninguna todavía: escribí un nombre y se crea)", "(none yet: type a name to create one)");
+        vec![ListItem::new(none).fg(muted())]
+    } else {
+        let on = state.music_lists.iter().position(|(n, _)| n.eq_ignore_ascii_case(typed));
+        let offset = on.map_or(0, |i| i.saturating_sub(rows.saturating_sub(1)));
+        state
+            .music_lists
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(rows)
+            .map(|(i, (name, count))| {
+                let marked = on == Some(i);
+                let line = format!(
+                    "{}{} · {} {}",
+                    if marked { "▌" } else { " " },
+                    name,
+                    count,
+                    lang.pick("canciones", "songs")
+                );
+                let style = if marked {
+                    Style::new().fg(magenta()).bg(highlight()).bold()
+                } else {
+                    Style::new().fg(fg())
+                };
+                ListItem::new(line).style(style)
+            })
+            .collect()
+    };
+    frame.render_widget(List::new(items).block(panel(title, muted())), area);
 }
 
 fn draw_cookies_help(frame: &mut Frame, area: Rect, lang: Lang) {
@@ -3323,6 +3372,23 @@ mod tests {
         assert_eq!(spot(&s, None, Rect::new(0, 0, 150, 40), x, y), Some(Spot::Tab(1)), "{screen}");
         let (x, y) = find(&screen, "Mis canales");
         assert_eq!(spot(&s, None, Rect::new(0, 0, 150, 40), x, y), Some(Spot::Section(Section::Canales.index())));
+    }
+
+    #[test]
+    fn the_prompt_to_add_songs_lists_the_playlists_and_marks_the_one_written() {
+        let file =
+            |n: &str| LocalFile { path: format!("/m/{n}.mp3").into(), name: n.into(), folder: "Disco".into(), size: 0 };
+        let mut s = with_items(Items::Files(vec![file("uno"), file("dos")], MediaKind::Music));
+        s.update(Action::AddToList);
+        let screen = render(&s);
+        assert!(screen.contains("ninguna todavía"), "{screen}");
+        s.update(Action::MusicListNames(vec![("Cena".into(), 3), ("Correr".into(), 5)]));
+        s.update(Action::PromptStep(1));
+        s.update(Action::PromptStep(1));
+        let screen = render(&s);
+        assert!(screen.contains("Cena · 3 canciones") && screen.contains("▌Correr · 5 canciones"), "{screen}");
+        // The songs list is still there under it.
+        assert!(screen.contains("uno"), "{screen}");
     }
 
     #[test]

@@ -159,8 +159,8 @@ stays on top inside a tab too, with the open one highlighted.
   the list **behind the list**, in a **player** panel under it: a spectrum
   visualizer, progress (click to seek), volume and previous / pause / next /
   stop buttons. Without ffmpeg the player works, just without the spectrum
-- **Music playlists**: `p` adds the song (or the marked ones) to a list you
-  name; they are plain `.m3u` files in tubetui's data folder. `Enter` opens
+- **Music playlists**: `p` adds the song (or the marked ones) to a list: a panel
+  shows the lists you have (`↑` `↓` or `Tab` pick one), or type a new name; they are plain `.m3u` files in tubetui's data folder. `Enter` opens
   one, `x` takes a song out of it (or deletes the list; the songs stay)
 - **Trash**: what tubetui sent to the system trash. `Enter` puts it back,
   `x` deletes it for good, `E` empties it, `space` marks several. (Listing

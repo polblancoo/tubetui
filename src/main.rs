@@ -1119,6 +1119,14 @@ impl Runtime {
                     })
                 });
             }
+            Effect::MusicListNames => {
+                let dir = self.paths.playlists.clone();
+                self.background(move || {
+                    Action::MusicListNames(
+                        tubetui::playlists::all(&dir).into_iter().map(|l| (l.name, l.count)).collect(),
+                    )
+                });
+            }
             Effect::ListMusicLists { id } => {
                 let (dir, lang) = (self.paths.playlists.clone(), self.state.lang());
                 self.background(move || {

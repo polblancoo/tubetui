@@ -336,6 +336,8 @@ fn typing(code: KeyCode) -> Option<Action> {
         KeyCode::Enter => Some(Action::Enter),
         KeyCode::Esc => Some(Action::Back),
         KeyCode::Tab => Some(Action::CycleScope),
+        KeyCode::Up => Some(Action::PromptStep(-1)),
+        KeyCode::Down => Some(Action::PromptStep(1)),
         KeyCode::Left => Some(Action::SubTab(-1)),
         KeyCode::Right => Some(Action::SubTab(1)),
         _ => None,

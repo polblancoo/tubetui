@@ -75,11 +75,11 @@ pub const IN_LISTS: &[(&str, Text)] = &[
     ("↑ ↓  j k", Text::new("moverse", "move")),
     ("Enter", Text::new("ver video · abrir canal · cambiar opción", "play · open channel · change option")),
     ("Esc h  ← →", Text::new("volver · ← → cambian de solapa", "back · ← → switch sub-tabs")),
-    ("Tab  < > { }", Text::new("ir al menú · ancho de columnas", "go to the menu · column widths")),
-    ("/", Text::new("buscar · en archivos e historial: filtrar", "search · in files and history: filter")),
+    ("Tab  /  < > { }", Text::new("menú · buscar · ancho de columnas", "menu · search · column widths")),
     ("v  t  o", Text::new("vistos · t: todo o lo mío · o: ordenar", "watched · t: all or mine · o: sort")),
-    ("espacio m r", Text::new("marcar · mover · renombrar archivos", "mark · move · rename files")),
-    ("x  Supr", Text::new("papelera (pide s) · Historial: quitarlo", "trash (asks y) · History: remove it")),
+    ("espacio m r p", Text::new("marcar · mover · renombrar · p: lista", "mark · move · rename · p: to a list")),
+    ("; , . S + -", Text::new("pausa · ant · sig · parar · volumen", "pause · prev · next · stop · volume")),
+    ("x  Supr  E", Text::new("papelera o quitar · E: vaciarla", "trash or remove · E: empty it")),
 ];
 
 pub const WITH_MOUSE: &[(&str, Text)] = &[
@@ -140,6 +140,7 @@ fn space_key(keys: &str, lang: Lang) -> String {
     let english = match keys {
         "espacio" => "space",
         "espacio m r" => "space m r",
+        "espacio m r p" => "space m r p",
         "clic" => "click",
         "doble clic" => "double click",
         "rueda" => "wheel",
@@ -444,6 +445,31 @@ mod tests {
         check(KeyContext { related: true, ..tab }, "jk", &[Up, Down, Enter, Esc, Tab]);
         check(KeyContext { typing: true, ..LISTS }, "a", &[Enter, Esc, Tab, Backspace]);
         check(KeyContext { prefix: true, ..LISTS }, "bmfnpxr/l?q0123456789", &[]);
+    }
+
+    /// A key that means one thing in a table must mean it on screen: the keys
+    /// every context shares (`l`, `s`, `d`…) must not hide a list's or a tab's own.
+    #[test]
+    fn no_shared_key_hides_one_of_a_list_or_a_video_tab() {
+        let tab = KeyContext { in_tab: true, ..LISTS };
+        for c in (0x20u8..0x7f).map(char::from) {
+            let code = KeyCode::Char(c);
+            if let Some(own) = lists(code) {
+                assert_eq!(map(char(c), LISTS), Some(own), "{c:?} in lists is hidden by a shared key");
+            }
+            if let Some(own) = player(code) {
+                assert_eq!(map(char(c), tab), Some(own), "{c:?} in a video tab is hidden by a shared key");
+            }
+        }
+    }
+
+    #[test]
+    fn the_prefix_commands_have_one_key_each_and_none_is_a_digit() {
+        let mut seen = std::collections::HashSet::new();
+        for (key, ..) in PREFIX {
+            assert!(seen.insert(*key), "{key:?} twice in Ctrl+y commands");
+            assert!(!key.is_ascii_digit(), "{key:?} is the tab number");
+        }
     }
 
     #[test]

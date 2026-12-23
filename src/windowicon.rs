@@ -13,6 +13,14 @@ pub(crate) const ICON: &[u8] = include_bytes!("../assets/icon-48.png");
 #[cfg(target_os = "linux")]
 pub fn set() {
     let _ = try_set();
+    // The terminal may put its own icon on the window after ours (kitty does,
+    // when it is slower to start than we are): say it again a few times.
+    std::thread::spawn(|| {
+        for wait in [300, 700, 1500, 3000] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let _ = try_set();
+        }
+    });
 }
 
 #[cfg(not(target_os = "linux"))]

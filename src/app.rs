@@ -4104,7 +4104,7 @@ impl State {
         }
         let marked = self.marked_files().len();
         self.status =
-            format!("{marked} {}", self.tr("marcados · x o Supr: a la papelera", "marked · x or Del: to the trash"));
+            format!("{marked} {}", self.tr("marcados · m: mover a una carpeta · x: a la papelera", "marked · m: move to a folder · x: to the trash"));
         self.move_selection(1)
     }
 

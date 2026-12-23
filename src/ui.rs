@@ -1155,7 +1155,7 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                         [one] => one.file_name().map_or_else(String::new, |n| truncate(&n.to_string_lossy(), 40)),
                         many => format!("({} {})", many.len(), lang.pick("archivos", "files")),
                     }
-                )),
+                ) + lang.pick("· un nombre nuevo crea la carpeta ", "· a new name creates the folder ")),
                 Prompt::AddToList(files) => Line::from(format!(
                     " {} {} ",
                     lang.pick("Añadir a la lista (nombre nuevo o existente):", "Add to the playlist (new or existing name):"),

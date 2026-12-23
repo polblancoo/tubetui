@@ -2328,8 +2328,8 @@ impl State {
             Action::OpenChannel => return self.open_channel(),
             Action::Listen => return self.listen(),
             Action::Status(text) => self.status = text,
-            Action::NextTab => self.active = (self.active + 1) % (self.tabs.len() + 1),
-            Action::PrevTab => self.active = self.active.checked_sub(1).unwrap_or(self.tabs.len()),
+            Action::NextTab => self.step_tab(1),
+            Action::PrevTab => self.step_tab(-1),
             Action::GoTab(n) if n <= self.tabs.len() => self.active = n,
             Action::GoTab(_) => {}
             Action::CloseTab => {
@@ -2777,6 +2777,17 @@ impl State {
     }
 
     /// `←` / `→`: the sub-tab beside this one. Without sub-tabs, `←` goes back.
+    /// The next tab round the ring (the list is 0), without the music's, which has no page.
+    fn step_tab(&mut self, delta: isize) {
+        let count = self.tabs.len() as isize + 1;
+        for _ in 0..count {
+            self.active = (self.active as isize + delta).rem_euclid(count) as usize;
+            if self.active == 0 || self.active_tab().is_some_and(|t| Some(t.id) != self.music) {
+                return;
+            }
+        }
+    }
+
     fn switch_sub_tab(&mut self, delta: isize) -> Vec<Effect> {
         // Typing: the arrows switch only an empty search, and never close a box.
         if self.prompt.is_some() && (self.sub_tab().is_none() || !self.query.is_empty()) {
@@ -2800,6 +2811,17 @@ impl State {
         };
         let sections = hub.sections();
         let at = sections.iter().position(|s| *s == current).unwrap_or(0);
+        // The bar goes round: past the last sub-tab are the tabs open, and back.
+        let open: Vec<usize> =
+            self.tabs.iter().enumerate().filter(|(_, t)| Some(t.id) != self.music).map(|(i, _)| i + 1).collect();
+        if self.active == 0 && !open.is_empty() {
+            if delta > 0 && at == sections.len() - 1 {
+                return self.apply(Action::GoTab(open[0]));
+            }
+            if delta < 0 && at == 0 {
+                return self.apply(Action::GoTab(open[open.len() - 1]));
+            }
+        }
         let next = sections[(at as isize + delta).rem_euclid(sections.len() as isize) as usize];
         self.apply(Action::OpenSection(next.index()))
     }

@@ -50,6 +50,9 @@ own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 
 Six entries; each one's pages are **sub-tabs** above the list. `↑` `↓` choose
 an entry, `←` `→` (or a click) switch sub-tabs, `Esc` goes back.
+The tabs you have open (videos) follow the sub-tabs on the same bar: `→` past the
+last sub-tab goes to the first of them, `←` before the first to the last one,
+and `Ctrl+y n` / `p` or `Ctrl+y 0`–`9` go round them from anywhere (0 is the list).
 
 | Menu | Sub-tabs |
 |---|---|

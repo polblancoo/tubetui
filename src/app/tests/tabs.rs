@@ -225,3 +225,40 @@ fn a_full_set_of_tabs_makes_room_by_closing_the_oldest_ended_one() {
     assert_eq!(s.tabs.len(), max);
     assert!(s.tabs.iter().all(|t| t.id != ended));
 }
+
+#[test]
+fn the_arrows_go_round_the_sub_tabs_and_the_tabs_open() {
+    let mut s = with_videos(&["a", "b", "c"]);
+    s.update(Action::Enter);
+    s.update(Action::GoTab(0));
+    s.update(Action::Down);
+    s.update(Action::Enter);
+    s.update(Action::GoTab(0));
+    assert_eq!(s.tabs.len(), 2);
+    let section = s.sub_tab().expect("sub-tabs over the list");
+    let hub = section.hub().expect("a menu entry");
+    let (first, last) = (hub.sections()[0], *hub.sections().last().unwrap());
+    // Past the last sub-tab: the first tab open.
+    s.update(Action::OpenSection(last.index()));
+    s.update(Action::SubTab(1));
+    assert_eq!(s.active, 1);
+    // Before the first sub-tab: the last tab open.
+    s.update(Action::GoTab(0));
+    s.update(Action::OpenSection(first.index()));
+    s.update(Action::SubTab(-1));
+    assert_eq!(s.active, 2);
+    // In the middle they still only switch the sub-tab.
+    s.update(Action::GoTab(0));
+    let next = hub.sections()[1];
+    s.update(Action::OpenSection(first.index()));
+    s.update(Action::SubTab(1));
+    assert_eq!((s.active, s.sub_tab()), (0, Some(next)));
+    // Ctrl+y n goes round the tabs and back to the list.
+    s.update(Action::NextTab);
+    assert_eq!(s.active, 1);
+    s.update(Action::NextTab);
+    s.update(Action::NextTab);
+    assert_eq!(s.active, 0);
+    s.update(Action::PrevTab);
+    assert_eq!(s.active, 2);
+}

@@ -440,6 +440,22 @@ fn sub_tabs(state: &State) -> Vec<(Section, String)> {
         .collect()
 }
 
+/// The tabs open, after the sub-tabs on the same bar: their number (as `Ctrl+y 1…`
+/// takes them) and the text of each. The music behind the list is not one.
+fn bar_tabs(state: &State) -> Vec<(usize, String)> {
+    let icons = icons(state.config.ui.icons);
+    state
+        .tabs
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| Some(t.id) != state.music)
+        .map(|(i, t)| (i + 1, format!(" {} {} {} ", i + 1, tab_icon(&icons, t), truncate(&t.playback.title, 16))))
+        .collect()
+}
+
+/// Between the sub-tabs and the tabs open.
+const BAR_DIVIDER: &str = "│ ";
+
 fn draw_sub_tabs(frame: &mut Frame, state: &State, area: Rect) {
     let mut spans = Vec::new();
     for (section, text) in sub_tabs(state) {
@@ -451,6 +467,14 @@ fn draw_sub_tabs(frame: &mut Frame, state: &State, area: Rect) {
         };
         spans.push(Span::styled(text, style));
         spans.push(Span::raw(" "));
+    }
+    let open = bar_tabs(state);
+    if !open.is_empty() {
+        spans.push(Span::styled(BAR_DIVIDER, Style::new().fg(muted())));
+        for (_, text) in open {
+            spans.push(Span::styled(text, Style::new().fg(blue()).bg(highlight())));
+            spans.push(Span::raw(" "));
+        }
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -498,6 +522,17 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
             let end = start + Span::raw(text.as_str()).width() as u16;
             if x < end {
                 return (x >= start).then_some(Spot::Section(section.index()));
+            }
+            start = end + 1;
+        }
+        let divider = Span::raw(BAR_DIVIDER).width() as u16;
+        if !bar_tabs(state).is_empty() {
+            start += divider;
+        }
+        for (n, text) in bar_tabs(state) {
+            let end = start + Span::raw(text.as_str()).width() as u16;
+            if x < end {
+                return (x >= start).then_some(Spot::Tab(n));
             }
             start = end + 1;
         }
@@ -3230,6 +3265,25 @@ mod tests {
         let s = with_tab();
         let at = find(&screen, "0 ⌂ La lista");
         assert_eq!(spot(&s, None, Rect::new(0, 0, 130, 40), at.0, at.1), Some(Spot::Tab(0)), "{screen}");
+    }
+
+    #[test]
+    fn the_bar_over_the_list_has_the_sub_tabs_and_then_the_tabs_open() {
+        let mut s = with_items(Items::Videos(vec![]));
+        s.update(Action::OpenSection(Section::Suscripciones.index()));
+        let area = Rect::new(0, 0, 150, 40);
+        assert!(!render(&s).contains("│ 1"), "no tabs open: only the sub-tabs");
+        let mut s = with_tab();
+        s.update(Action::GoTab(0));
+        s.update(Action::OpenSection(Section::Suscripciones.index()));
+        let screen = render(&s);
+        let line = screen.lines().next().unwrap_or_default();
+        assert!(line.contains("Suscripciones") && line.contains("│ ") && line.contains("1 ▶ title a"), "{screen}");
+        // A click on it goes to that tab; one on a sub-tab to its section.
+        let (x, y) = find(&screen, "1 ▶ title a");
+        assert_eq!(spot(&s, None, area, x, y), Some(Spot::Tab(1)), "{screen}");
+        let (x, y) = find(&screen, "Suscripciones");
+        assert_eq!(spot(&s, None, area, x, y), Some(Spot::Section(Section::Suscripciones.index())));
     }
 
     #[test]

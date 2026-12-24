@@ -339,3 +339,11 @@ fn tab_in_a_video_goes_video_then_related_then_the_menu() {
     assert_eq!((s.active, s.focus), (0, Focus::Menu), "Tab again: to the menu");
     assert!(!s.tabs[0].on_related);
 }
+
+#[test]
+fn y_in_a_list_copies_the_link_of_what_is_selected() {
+    let mut s = with_videos(&["abc", "def"]);
+    s.update(Action::Down);
+    let effects = s.update(Action::CopyLink);
+    assert_eq!(effects, vec![Effect::CopyText(video("def").url())]);
+}

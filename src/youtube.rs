@@ -309,6 +309,12 @@ pub fn fetch(source: &Source, limit: u32, cookies: Option<&Path>) -> Result<Item
     if cookies.is_none() && source == &Source::Subscriptions {
         return Err(YoutubeError::NoSession);
     }
+    if let Source::ChannelTab { tab: ChannelTab::Playlists, url } = source
+        && let Ok(playlists) = channel_playlists(url, limit)
+        && !playlists.is_empty()
+    {
+        return Ok(Items::Playlists(playlists));
+    }
     let copy = cookies.map(JarCopy::new).transpose()?;
     let json = run_yt_dlp(&fetch_args(source, limit, copy.as_ref().map(JarCopy::path)));
     let json = match (source, json) {
@@ -340,6 +346,36 @@ pub fn fetch(source: &Source, limit: u32, cookies: Option<&Path>) -> Result<Item
     }
 }
 
+/// The `UC…` id of a channel's URL (`/channel/UC…` or an @handle).
+fn channel_id(client: &InnerTube, url: &str) -> Result<String, YoutubeError> {
+    match url.split("/channel/").nth(1).map(|rest| rest.split(['/', '?']).next().unwrap_or_default()) {
+        Some(id) if id.starts_with("UC") => Ok(id.to_owned()),
+        _ => {
+            let reply = client.call("navigation/resolve_url", json!({ "url": url }))?;
+            let id = reply["endpoint"]["browseEndpoint"]["browseId"].as_str();
+            Ok(id.ok_or_else(|| YoutubeError::Failed("channel not found".into()))?.to_owned())
+        }
+    }
+}
+
+/// A channel's playlists with how many videos each has (yt-dlp does not say).
+fn channel_playlists(url: &str, limit: u32) -> Result<Vec<Playlist>, YoutubeError> {
+    let client = InnerTube::anonymous();
+    let id = channel_id(&client, url)?;
+    // The channel's "Playlists" page.
+    let mut page = client.call("browse", json!({ "browseId": id, "params": "EglwbGF5bGlzdHPyBgQKAkIA" }))?;
+    let (mut found, mut seen) = (Vec::new(), HashSet::new());
+    loop {
+        found.extend(collect_playlists(&page).into_iter().filter(|p| seen.insert(p.id.clone())));
+        match next_page_token(&page) {
+            Some(token) if found.len() < limit as usize => page = client.call("browse", json!({ "continuation": token }))?,
+            _ => break,
+        }
+    }
+    found.truncate(limit as usize);
+    Ok(found)
+}
+
 /// A channel page in the order YouTube sorts it: InnerTube gives the other orders as
 /// continuations of the page, and the next pages of each.
 fn channel_sorted(url: &str, tab: ChannelTab, order: ChannelOrder, limit: u32) -> Result<Vec<Video>, YoutubeError> {
@@ -350,14 +386,7 @@ fn channel_sorted(url: &str, tab: ChannelTab, order: ChannelOrder, limit: u32) -
         ChannelTab::Playlists => return Err(YoutubeError::Failed("playlists have no such order".into())),
     };
     let client = InnerTube::anonymous();
-    let id = match url.split("/channel/").nth(1).map(|rest| rest.split(['/', '?']).next().unwrap_or_default()) {
-        Some(id) if id.starts_with("UC") => id.to_owned(),
-        _ => {
-            let reply = client.call("navigation/resolve_url", json!({ "url": url }))?;
-            let id = reply["endpoint"]["browseEndpoint"]["browseId"].as_str();
-            id.ok_or_else(|| YoutubeError::Failed("channel not found".into()))?.to_owned()
-        }
-    };
+    let id = channel_id(&client, url)?;
     let first = client.call("browse", json!({ "browseId": id, "params": params }))?;
     let meta = &first["metadata"]["channelMetadataRenderer"];
     let (name, channel_url) = (meta["title"].as_str().unwrap_or_default(), meta["channelUrl"].as_str());
@@ -865,7 +894,7 @@ fn parse_invidious(reply: &Value) -> Option<Vec<Video>> {
             live,
             short: false,
             exact: v["published"].as_i64().is_some_and(|t| t > 0),
-            views: None,
+            views: v["viewCount"].as_u64(),
             id,
         })
     };
@@ -1726,6 +1755,7 @@ struct VideoEntry {
     duration: Option<f64>,
     timestamp: Option<i64>,
     live_status: Option<String>,
+    view_count: Option<u64>,
     /// `https://www.youtube.com/shorts/…` for Shorts.
     url: Option<String>,
 }
@@ -1765,7 +1795,7 @@ fn video_from_entry(e: VideoEntry) -> Option<Video> {
         short: e.url.as_deref().is_some_and(|url| url.contains("/shorts/")),
         // A flat listing dates its entries from "3 weeks ago" too.
         exact: false,
-        views: None,
+        views: e.view_count,
         id: e.id,
     })
 }
@@ -2066,6 +2096,14 @@ mod tests {
         ] {
             assert_eq!(video_id_from_link(query), None, "{query}");
         }
+    }
+
+    #[test]
+    fn a_flat_listing_keeps_the_views_it_gives() {
+        let json = r#"{"entries":[{"id":"a","title":"A","view_count":36414},{"id":"b","title":"B","view_count":null}]}"#;
+        let videos = parse_videos(json).unwrap();
+        assert_eq!(videos[0].views, Some(36414));
+        assert_eq!(videos[1].views, None);
     }
 
     #[test]

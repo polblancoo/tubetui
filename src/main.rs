@@ -1416,6 +1416,11 @@ impl Runtime {
                     self.send(Action::Status(note));
                 }
             }
+            Effect::CopyText(link) => {
+                let note = self.state.lang().pick("Link copiado", "Link copied");
+                let note = if copy_to_clipboard(&link) { format!("📋 {note}: {link}") } else { format!("🔗 {link}") };
+                self.send(Action::Status(note));
+            }
             Effect::OriginalHeight(video) => {
                 let cookies = self.cookies.clone();
                 self.background(move || {

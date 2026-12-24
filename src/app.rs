@@ -1174,6 +1174,8 @@ pub enum Effect {
     ClipPoint(TabId),
     /// Copy the link of the video at the second it is at.
     CopyLink(TabId),
+    /// Copy a link (or any text) as it is.
+    CopyText(String),
     /// Stop a running download.
     CancelDownload(u64),
     /// A desktop notification (best effort).
@@ -2475,6 +2477,9 @@ impl State {
             Action::LanguageMenu => self.open_language_menu(),
             Action::ChaptersMenu => self.open_chapters_menu(),
             Action::ClipMark => return self.active_tab().map(|t| Effect::ClipPoint(t.id)).into_iter().collect(),
+            Action::CopyLink if self.active_tab().is_none() => {
+                return self.link_under_cursor().map(Effect::CopyText).into_iter().collect();
+            }
             Action::CopyLink => return self.active_tab().map(|t| Effect::CopyLink(t.id)).into_iter().collect(),
             Action::ClipPoint(id, point) => return self.clip_point(id, point),
             Action::TranscriptSearch => return self.transcript_search(),
@@ -3856,6 +3861,17 @@ impl State {
             return None;
         }
         Some(video)
+    }
+
+    /// The link of the video, channel or playlist the list is pointing at.
+    fn link_under_cursor(&self) -> Option<String> {
+        if let Some(video) = self.selected_video() {
+            return Some(video.url());
+        }
+        if let Some(playlist) = self.selected_playlist() {
+            return Some(format!("https://www.youtube.com/playlist?list={}", playlist.id));
+        }
+        self.selected_channel().and_then(|(id, _, url)| url.or_else(|| Some(format!("https://www.youtube.com/channel/{id}"))))
     }
 
     /// `(id, name, url)` of the channel the user is pointing at.

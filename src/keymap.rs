@@ -79,7 +79,7 @@ pub const IN_LISTS: &[(&str, Text)] = &[
     ("v  t  o", Text::new("vistos · t: todo o lo mío · o: ordenar", "watched · t: all or mine · o: sort")),
     ("espacio m r p", Text::new("marcar · mover · renombrar · p: lista", "mark · move · rename · p: to a list")),
     ("; , . S + -", Text::new("pausa · ant · sig · parar · volumen", "pause · prev · next · stop · volume")),
-    ("x  Supr  E", Text::new("papelera o quitar · E: vaciarla", "trash or remove · E: empty it")),
+    ("x  Supr  E  Y", Text::new("papelera · E vaciar · Y copia el link", "trash · E empty · Y copy the link")),
 ];
 
 pub const WITH_MOUSE: &[(&str, Text)] = &[
@@ -395,6 +395,7 @@ fn lists(code: KeyCode) -> Option<Action> {
         KeyCode::Char(' ') => Some(Action::ToggleMark),
         KeyCode::Char('x') | KeyCode::Delete => Some(Action::Trash),
         KeyCode::Char('E') => Some(Action::EmptyTrash),
+        KeyCode::Char('Y') => Some(Action::CopyLink),
         KeyCode::Char('p') => Some(Action::AddToList),
         // The music playing behind the list.
         KeyCode::Char(';') => Some(Action::MusicPause),

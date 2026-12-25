@@ -428,3 +428,17 @@ fn a_new_name_is_still_a_new_list_and_up_starts_from_the_last() {
     let effects = s.update(Action::Enter);
     assert!(matches!(effects.as_slice(), [Effect::AddToMusicList { name, .. }] if name == "Nueva"), "{effects:?}");
 }
+
+#[test]
+fn the_tab_of_the_song_playing_goes_to_my_music_with_its_player() {
+    let mut s = state();
+    open_music_for_keys(&mut s);
+    s.update(Action::Enter);
+    assert!(s.music.is_some());
+    // Wandering off to another section: the song's tab brings the music list back.
+    s.update(Action::OpenSection(Section::Historial.index()));
+    assert!(!matches!(s.listing().map(|l| &l.items), Some(Items::Files(_, MediaKind::Music))));
+    let effects = s.update(Action::GoTab(1));
+    assert_eq!(s.active, 0, "not an empty tab");
+    assert!(matches!(effects.as_slice(), [Effect::ScanMedia { .. }]), "{effects:?}");
+}

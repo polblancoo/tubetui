@@ -2362,6 +2362,13 @@ impl State {
             Action::Status(text) => self.status = text,
             Action::NextTab => self.step_tab(1),
             Action::PrevTab => self.step_tab(-1),
+            // The song behind the list has no screen of its own: its tab is the list, with the player.
+            Action::GoTab(n) if n > 0 && n <= self.tabs.len() && self.music == Some(self.tabs[n - 1].id) => {
+                self.active = 0;
+                if !matches!(self.listing().map(|l| &l.items), Some(Items::Files(_, MediaKind::Music))) {
+                    return self.open_section(Section::MiMusica);
+                }
+            }
             Action::GoTab(n) if n <= self.tabs.len() => self.active = n,
             Action::GoTab(_) => {}
             Action::CloseTab => {

@@ -3563,10 +3563,10 @@ mod tests {
         // A click on the bar seeks to that part of the song.
         let (x, y) = find(&screen, "━");
         assert!(matches!(spot(&s, None, area, x, y), Some(Spot::MusicSeek(_))));
-        // No player when the screen is too short for it, or inside a tab.
+        // No player when the screen is too short for it, or inside a video tab.
         assert!(layout(&s, Rect::new(0, 0, 130, 14)).0.player.is_none());
         s.update(Action::GoTab(1));
-        assert!(layout(&s, area).0.player.is_none());
+        assert!(s.active == 0 && layout(&s, area).0.player.is_some(), "the song's tab is the list with its player");
         // Nor in My videos, where the song plays on out of sight.
         let mut v = with_items(Items::Files(vec![], MediaKind::Video));
         v.music = s.music;

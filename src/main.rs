@@ -1187,9 +1187,10 @@ impl Runtime {
             }
             Effect::ListTrash { id } => {
                 let file = self.paths.trashed.clone();
+                let whole = self.state.config.ui.whole_trash;
                 self.background(move || {
                     let known = store::load_trashed(&file);
-                    Action::Loaded(id, tubetui::trashbin::list(&known).map(Items::Trash))
+                    Action::Loaded(id, tubetui::trashbin::list((!whole).then_some(&known)).map(Items::Trash))
                 });
             }
             Effect::RestoreTrash(ids) => {

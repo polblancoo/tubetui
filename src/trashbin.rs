@@ -42,11 +42,11 @@ mod system {
             .collect())
     }
 
-    pub fn list(known: &std::collections::HashSet<String>) -> Result<Vec<Entry>, String> {
+    pub fn list(known: Option<&std::collections::HashSet<String>>) -> Result<Vec<Entry>, String> {
         let items = os_limited::list().map_err(|e| e.to_string())?;
         let mut entries: Vec<Entry> = items
             .iter()
-            .filter(|item| known.contains(&id(item)))
+            .filter(|item| known.is_none_or(|known| known.contains(&id(item))))
             .map(|item| {
                 let size = match os_limited::metadata(item).map(|m| m.size) {
                     Ok(trash::TrashItemSize::Bytes(bytes)) => bytes,
@@ -96,7 +96,7 @@ mod system {
         trash::delete_all(paths).map_err(|e| e.to_string())?;
         Ok(Vec::new())
     }
-    pub fn list(_: &std::collections::HashSet<String>) -> Result<Vec<Entry>, String> {
+    pub fn list(_: Option<&std::collections::HashSet<String>>) -> Result<Vec<Entry>, String> {
         Err(NO.into())
     }
     pub fn restore(_: &[String]) -> Result<usize, String> {
@@ -112,8 +112,8 @@ pub fn delete(paths: &[std::path::PathBuf]) -> Result<Vec<String>, String> {
     system::delete(paths)
 }
 
-/// What tubetui put in the trash (`known`: their ids) and is still there, the heaviest first.
-pub fn list(known: &std::collections::HashSet<String>) -> Result<Vec<Entry>, String> {
+/// What is in the trash, the heaviest first: all of it, or only what tubetui put there (`known`: their ids).
+pub fn list(known: Option<&std::collections::HashSet<String>>) -> Result<Vec<Entry>, String> {
     system::list(known)
 }
 

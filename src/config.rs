@@ -253,6 +253,8 @@ pub struct UiConfig {
     pub restore_tabs: bool,
     /// The bar of tabs on top shows even with the side menu, which lists them too.
     pub tabs_bar: bool,
+    /// The trash lists all the system has, not only what tubetui put in it.
+    pub whole_trash: bool,
     /// While the app is open, tell when my channels publish something new.
     pub notify_new: bool,
     /// The channels I watch most go first in Suscripciones and Mis canales.
@@ -544,6 +546,7 @@ impl Default for UiConfig {
             hide_comments: None,
             restore_tabs: true,
             tabs_bar: false,
+            whole_trash: true,
             notify_new: true,
             home_all: false,
             favorites_first: true,

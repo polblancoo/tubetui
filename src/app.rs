@@ -237,6 +237,7 @@ pub enum Setting {
     OneVideo,
     RestoreTabs,
     TabsBar,
+    WholeTrash,
     SyncYoutubeHistory,
     AppLang,
     Icons,
@@ -274,7 +275,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -325,6 +326,7 @@ impl Setting {
         Self::SearchStart,
         Self::Results,
         Self::TabsBar,
+        Self::WholeTrash,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -347,6 +349,7 @@ impl Setting {
             Self::OneVideo => ("Un solo video a la vez, como un televisor", "One video at a time, like a TV"),
             Self::RestoreTabs => ("Recuperar las pestañas al abrir", "Restore tabs on startup"),
             Self::TabsBar => ("Barra de pestañas arriba, también con el menú", "Tab bar on top, also with the menu"),
+            Self::WholeTrash => ("Papelera: mostrar todo lo del sistema", "Trash: show everything the system has"),
             Self::Keys => ("Atajos propios (se escriben en config.toml)", "Your own shortcuts (written in config.toml)"),
             Self::SyncYoutubeHistory => {
                 ("Marcar como vistos en YouTube los videos terminados", "Mark finished videos watched on YouTube")
@@ -427,7 +430,7 @@ impl SettingsGroup {
             ],
             Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious, SearchStart, Results],
             Self::Look => &[AppLang, Theme, Icons, Border, TabsBar, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
-            Self::Files => &[VideoDirs, MusicDirs, DownloadDir, Proxy],
+            Self::Files => &[VideoDirs, MusicDirs, DownloadDir, WholeTrash, Proxy],
             Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
         }
     }
@@ -1797,6 +1800,10 @@ impl State {
                 let (es, en) = on_off(self.config.ui.tabs_bar);
                 self.tr(es, en).into()
             }
+            Setting::WholeTrash => {
+                let (es, en) = on_off(self.config.ui.whole_trash);
+                self.tr(es, en).into()
+            }
             Setting::OneVideo => {
                 let (es, en) = on_off(player.one_video);
                 self.tr(es, en).into()
@@ -3108,6 +3115,10 @@ impl State {
                     .tr("Se aplica a los próximos videos (hace falta vot-cli)", "Applies to the next videos (needs vot-cli)")
                     .into();
                 save("player", "voice", SettingValue::Text(self.config.player.voice.clone()))
+            }
+            Setting::WholeTrash => {
+                self.config.ui.whole_trash = !self.config.ui.whole_trash;
+                save("ui", "whole_trash", SettingValue::Bool(self.config.ui.whole_trash))
             }
             Setting::TabsBar => {
                 self.config.ui.tabs_bar = !self.config.ui.tabs_bar;

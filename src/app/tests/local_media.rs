@@ -552,6 +552,10 @@ fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     assert_eq!(s.amule_tab(), Some(AmuleTab::Done));
     assert!(s.update(Action::Enter).is_empty(), "what is not video or music is only located");
     assert!(s.status.contains("/p2p/cap1.iso"), "{}", s.status);
+    // x asks, and sends it to the trash (where it is put back or deleted for good).
+    s.update(Action::Trash);
+    assert!(matches!(&s.confirm, Some(Confirm::Trash(paths)) if paths == &[std::path::PathBuf::from("/p2p/cap1.iso")]));
+    s.confirm = None;
     // → the search page, empty until something is looked for.
     s.update(Action::SubTab(1));
     assert_eq!(s.amule_tab(), Some(AmuleTab::Search));

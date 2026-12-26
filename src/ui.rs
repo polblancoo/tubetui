@@ -1761,7 +1761,7 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             format!("  {}", state.lang().pick("Todavía no hay nada terminado en la carpeta de descargas", "Nothing finished in the downloads folder yet")),
             muted(),
         ))],
-        Items::AmuleDone(files) => files.iter().map(|f| amule_done_row(f, state.lang())).collect(),
+        Items::AmuleDone(files) => files.iter().map(|f| amule_done_row(f, state.marked.contains(&f.path), state.lang())).collect(),
         Items::AmuleSearch(found) if found.is_empty() => vec![ListItem::new(Line::styled(
             format!("  {}", state.lang().pick("/ buscar archivos en la red eD2k/Kad · t: dónde buscar", "/ look for files in the eD2k/Kad network · t: where to look")),
             muted(),
@@ -2281,9 +2281,9 @@ fn amule_server_row(server: &crate::amule::Server, on: bool, lang: Lang) -> List
 
 /// A file a search found: how many have it, its size and name.
 /// A finished file: what kind it is, how big, and its name.
-fn amule_done_row(file: &crate::media::LocalFile, lang: Lang) -> ListItem<'static> {
+fn amule_done_row(file: &crate::media::LocalFile, marked: bool, lang: Lang) -> ListItem<'static> {
     ListItem::new(Line::from(vec![
-        Span::styled(" ✓ ", Style::new().fg(green()).bold()),
+        if marked { Span::styled(" ✗ ", Style::new().fg(red()).bold()) } else { Span::styled(" ✓ ", Style::new().fg(green()).bold()) },
         Span::styled(format!("{:>10}  ", bytes_label(file.size)), muted()),
         Span::styled(format!("{:<7}", crate::amule::FileType::of(&file.name).label(lang)), Style::new().fg(cyan())),
         Span::styled(file.name.clone(), fg()),
@@ -2705,6 +2705,8 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             }
             Some(Items::AmuleDone(_)) => vec![
                 key("Enter", "reproducirlo acá (video o música) o ver dónde está", "play it here (video or music), or see where it is"),
+                key("x", "mandarlo a la papelera (se rescata o se borra allá)", "send it to the trash (restore or delete it there)"),
+                key("espacio", "marcar varios", "mark several"),
                 back,
             ],
             Some(Items::AmuleSearch(_)) => vec![

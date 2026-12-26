@@ -57,7 +57,7 @@ impl Listing {
     /// `f` on the list of files shown and on the whole one behind the filter.
     pub(super) fn for_each_files(&mut self, mut f: impl FnMut(&mut Vec<LocalFile>)) {
         for items in std::iter::once(&mut self.items).chain(self.source.as_mut()) {
-            if let Items::Files(files, _) = items {
+            if let Items::Files(files, _) | Items::AmuleDone(files) = items {
                 f(files);
             }
         }

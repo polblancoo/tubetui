@@ -4606,7 +4606,7 @@ impl State {
     /// The selected file of a local files list.
     fn selected_file(&self) -> Option<&LocalFile> {
         match self.stack.last() {
-            Some(Listing { items: Items::Files(files, _), selected, .. }) if self.active == 0 => files.get(*selected),
+            Some(Listing { items: Items::Files(files, _) | Items::AmuleDone(files), selected, .. }) if self.active == 0 => files.get(*selected),
             _ => None,
         }
     }
@@ -4650,7 +4650,7 @@ impl State {
     /// The marked files of the shown list, in its order.
     pub(crate) fn marked_files(&self) -> Vec<PathBuf> {
         match self.stack.last() {
-            Some(Listing { items: Items::Files(files, _), .. }) if self.active == 0 => {
+            Some(Listing { items: Items::Files(files, _) | Items::AmuleDone(files), .. }) if self.active == 0 => {
                 files.iter().filter(|f| self.marked.contains(&f.path)).map(|f| f.path.clone()).collect()
             }
             _ => Vec::new(),

@@ -3125,8 +3125,8 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
             Span::styled(format!("  v{}", env!("CARGO_PKG_VERSION")), muted()),
         ]),
         Line::from(lang.pick(
-            "YouTube y tus videos y música, en la terminal",
-            "YouTube and your own videos and music, in the terminal",
+            "YouTube, tus videos y música y descargas P2P, en la terminal",
+            "YouTube, your own videos and music and P2P downloads, in the terminal",
         ))
         .fg(fg()),
         Line::from(""),
@@ -3209,8 +3209,8 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
 pub const RELEASES: &[(&str, &str, &str)] = &[
     (
         "0.14",
-        "Descargas P2P: un daemon de aMule (sin su ventana) con solapas de descargas, búsqueda, servidores y ajustes, configurado y arrancado desde tubetui, la papelera con todo lo del sistema",
-        "P2P downloads: an aMule daemon (no window) with tabs for downloads, search, servers and settings, set up and started from tubetui, a trash that lists everything the system has",
+        "Descargas P2P (eD2k): tubetui configura y arranca un daemon de aMule, sin su ventana, con solapas de descargas, búsqueda, servidores y ajustes, y reproduce lo terminado; la papelera con todo lo del sistema; la pestaña de la canción abre Mi música",
+        "P2P downloads (eD2k): tubetui sets up and starts an aMule daemon, no window, with tabs for downloads, search, servers and settings, and plays what finishes; a trash with everything the system has; the song's tab opens My music",
     ),
     (
         "0.13",

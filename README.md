@@ -7,7 +7,8 @@
 **YouTube and your own media, in your terminal.**
 
 A fast, keyboard-first TUI written in Rust: search, watch, download and
-organize videos and music without opening a browser.
+organize videos and music without opening a browser, and download from the
+eD2k network (P2P) through an aMule daemon it sets up for you.
 
 [![crates.io](https://img.shields.io/crates/v/tubetui?color=7aa2f7&logo=rust)](https://crates.io/crates/tubetui)
 [![Release](https://img.shields.io/github/v/release/polblancoo/tubetui?color=9ece6a)](https://github.com/polblancoo/tubetui/releases/latest)
@@ -595,7 +596,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
-| 0.14 | P2P downloads: an aMule daemon (no window) with tabs for downloads, search, servers and settings, set up and started from tubetui, a trash that lists everything the system has |
+| 0.14 | P2P downloads (eD2k): tubetui sets up and starts an aMule daemon, no window, with tabs for downloads, search, servers and settings, and plays what finishes; a trash with everything the system has; the song's tab opens My music |
 | 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse, a music player with covers, spectrum and playlists, the trash bin |
 | 0.12 | history search, channel pictures, resizable columns |
 | 0.11 | thumbnails anywhere, YouTube's Watch later |

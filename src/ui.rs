@@ -2297,7 +2297,7 @@ fn amule_setting_rows(state: &State, overview: Option<&crate::amule::Overview>) 
 /// A download of aMule: how far it is, a bar, size, speed and sources, then its name.
 fn amule_row(download: &crate::amule::Download, lang: Lang) -> ListItem<'static> {
     use crate::amule::DownloadStatus as S;
-    const BAR: usize = 12;
+    const BAR: usize = 24;
     let (icon, color) = match download.status {
         S::Complete => ("✓", green()),
         S::Paused => ("⏸", muted()),
@@ -2309,7 +2309,9 @@ fn amule_row(download: &crate::amule::Download, lang: Lang) -> ListItem<'static>
     let done = (download.progress() * BAR as f64) as usize;
     let eta = download.eta().map_or_else(String::new, |s| clock(s.min(359_999) as u32));
     let mut spans = vec![Span::styled(format!(" {icon} {:>5.1}% ", download.progress() * 100.0), Style::new().fg(color).bold())];
-    spans.extend(bar(done, BAR));
+    // A thick bar: full blocks for what is done, light ones for what is left.
+    spans.extend((0..done.min(BAR)).map(|i| Span::styled("█", gradient(i, BAR))));
+    spans.push(Span::styled("░".repeat(BAR - done.min(BAR)), rule()));
     spans.push(Span::styled(
         format!(
             " {:>9} {:>10} {:>8} {}{} ",

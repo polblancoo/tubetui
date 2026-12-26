@@ -177,7 +177,7 @@ stays on top inside a tab too, with the open one highlighted.
     or Kad), `o` sorts by sources, size, name or type, `Enter` downloads.
   - **Servers**: the eD2k servers with users, files and ping, the connected
     one marked; `Enter` connects to one, `n` adds one (`ip:port`), `x` removes
-    it, `R` downloads the list again.
+    it, `R` downloads the list again, `o` sorts (users, files, ping, name).
   - **Settings**: networks, speeds, and the download and temporary folders
     (`Enter` changes them).
 

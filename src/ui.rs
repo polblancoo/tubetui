@@ -1581,6 +1581,25 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         draw_system(frame, state, area);
         return;
     }
+    // The kinds of search as little tabs under the results (`t` goes round them).
+    let area = if matches!(listing.items, Items::AmuleSearch(_)) && area.height > 4 {
+        let strip = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
+        let mut spans = vec![Span::styled(format!(" {} ", state.lang().pick("Buscar en:", "Search in:")), muted())];
+        for kind in [crate::amule::SearchKind::Local, crate::amule::SearchKind::Global, crate::amule::SearchKind::Kad] {
+            let label = format!(" {} ", amule_kind_label(kind, state.lang()));
+            spans.push(if kind == state.amule_kind {
+                Span::styled(label, Style::new().fg(Color::Black).bg(purple()).bold())
+            } else {
+                Span::styled(label, muted())
+            });
+            spans.push(Span::raw(" "));
+        }
+        spans.push(Span::styled(format!("(t · {})", state.lang().pick("cambiar", "change")), muted()));
+        frame.render_widget(Paragraph::new(Line::from(spans)), strip);
+        Rect::new(area.x, area.y, area.width, area.height - 1)
+    } else {
+        area
+    };
     let breadcrumb: Vec<&str> = state.stack.iter().map(|l| l.title.as_str()).collect();
     let nothing_to_show = match &listing.items {
         Items::Amule(downloads) => downloads.is_empty(),
@@ -1642,11 +1661,11 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             }
             Items::Amule(downloads) => {
                 let speed = downloads.iter().map(|d| d.speed).sum::<u64>();
-                format!(" {} · {count} · ⬇ {}/s ", breadcrumb.join(" › "), bytes_label(speed))
+                format!(" {} · {count} · ⬇ {}/s · {}: {} ", breadcrumb.join(" › "), bytes_label(speed), state.lang().pick("orden", "sort"), state.amule_download_sort.label(state.lang()))
             }
             Items::AmuleServers(_, on) => {
                 let on = on.as_deref().unwrap_or("—");
-                format!(" {} · {count} · {}: {on} ", breadcrumb.join(" › "), state.lang().pick("conectado a", "connected to"))
+                format!(" {} · {count} · {}: {on} · {}: {} ", breadcrumb.join(" › "), state.lang().pick("conectado a", "connected to"), state.lang().pick("orden", "sort"), state.amule_server_sort.label(state.lang()))
             }
             Items::AmuleSearch(_) => {
                 let kind = amule_kind_label(state.amule_kind, state.lang());
@@ -2636,6 +2655,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Some(Items::AmuleServers(..)) if !state.amule_guide_showing() => vec![
                 key("Enter", "conectarse a este servidor", "connect to this server"),
                 key("R", "bajar la lista de servidores otra vez", "download the server list again"),
+                key("o", "ordenar: usuarios, archivos, ping o nombre", "sort: users, files, ping or name"),
                 key("n", "agregar un servidor (ip:puerto)", "add a server (ip:port)"),
                 key("x", "quitar el servidor de la lista", "remove the server from the list"),
                 back,
@@ -2653,6 +2673,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Some(Items::Amule(_)) => vec![
                 key("Enter", "pausar o reanudar; si terminó, la reproduce acá", "pause or resume; once finished, plays it here"),
                 key("n", "añadir un link ed2k://", "add an ed2k:// link"),
+                key("o", "ordenar: la cola, avance, velocidad o nombre", "sort: the queue, progress, speed or name"),
                 key("x", "cancelar la descarga (pide confirmar)", "cancel the download (asks first)"),
                 key("Ctrl+y r", "leerla otra vez (se refresca sola)", "read it again (it refreshes by itself)"),
                 back,

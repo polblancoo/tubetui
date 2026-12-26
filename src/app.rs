@@ -1584,6 +1584,8 @@ pub struct State {
     pub amule_kind: crate::amule::SearchKind,
     pub amule_query: String,
     pub amule_sort: crate::amule::ResultSort,
+    pub amule_server_sort: crate::amule::ServerSort,
+    pub amule_download_sort: crate::amule::DownloadSort,
     /// What to do when aMule does not answer (empty while it does).
     pub amule_help: Vec<String>,
     /// The song playing, as `Artist - Album · 01 Title`.
@@ -1622,6 +1624,8 @@ impl State {
             amule_kind: crate::amule::SearchKind::Global,
             amule_query: String::new(),
             amule_sort: crate::amule::ResultSort::default(),
+            amule_server_sort: Default::default(),
+            amule_download_sort: Default::default(),
             amule_help: Vec::new(),
             now: String::new(),
             help: false,
@@ -2346,6 +2350,22 @@ impl State {
                 let sort = self.amule_sort;
                 if let Some(Listing { items: Items::AmuleSearch(found), .. }) = self.stack.last_mut() {
                     crate::amule::sort_results(found, sort);
+                }
+                self.status = format!("{}: {}", self.tr("Orden", "Sort"), sort.label(self.lang()));
+            }
+            Action::CycleSort if self.amule_tab() == Some(AmuleTab::Servers) => {
+                self.amule_server_sort = self.amule_server_sort.next();
+                let sort = self.amule_server_sort;
+                if let Some(Listing { items: Items::AmuleServers(list, _), .. }) = self.stack.last_mut() {
+                    crate::amule::sort_servers(list, sort);
+                }
+                self.status = format!("{}: {}", self.tr("Orden", "Sort"), sort.label(self.lang()));
+            }
+            Action::CycleSort if self.amule_tab() == Some(AmuleTab::Downloads) => {
+                self.amule_download_sort = self.amule_download_sort.next();
+                let sort = self.amule_download_sort;
+                if let Some(Listing { items: Items::Amule(list), .. }) = self.stack.last_mut() {
+                    crate::amule::sort_downloads(list, sort);
                 }
                 self.status = format!("{}: {}", self.tr("Orden", "Sort"), sort.label(self.lang()));
             }
@@ -4761,7 +4781,8 @@ impl State {
     fn amule_servers_read(&mut self, result: Result<(Vec<crate::amule::Server>, Option<String>), String>) {
         let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::AmuleServers(..))) else { return };
         match result {
-            Ok((servers, on)) => {
+            Ok((mut servers, on)) => {
+                crate::amule::sort_servers(&mut servers, self.amule_server_sort);
                 self.amule_help.clear();
                 listing.selected = listing.selected.min(servers.len().saturating_sub(1));
                 listing.items = Items::AmuleServers(servers, on);
@@ -4907,7 +4928,8 @@ impl State {
     fn amule_polled(&mut self, result: Result<Vec<crate::amule::Download>, String>) {
         let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::Amule(_))) else { return };
         match result {
-            Ok(downloads) => {
+            Ok(mut downloads) => {
+                crate::amule::sort_downloads(&mut downloads, self.amule_download_sort);
                 self.amule_help.clear();
                 listing.selected = listing.selected.min(downloads.len().saturating_sub(1));
                 listing.items = Items::Amule(downloads);

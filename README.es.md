@@ -137,7 +137,7 @@ vuelve.
     `o` ordena por fuentes, tamaño, nombre o tipo, `Enter` descarga.
   - **Servidores**: los servidores eD2k con usuarios, archivos y ping, el
     conectado marcado; `Enter` se conecta a uno, `n` agrega uno (`ip:puerto`),
-    `x` lo quita, `R` baja la lista otra vez.
+    `x` lo quita, `R` baja la lista otra vez, `o` ordena (usuarios, archivos, ping, nombre).
   - **Ajustes**: redes, velocidades y las carpetas de descargas y temporales
     (`Enter` las cambia).
 

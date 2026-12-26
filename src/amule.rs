@@ -538,6 +538,157 @@ pub enum ServerOp {
 const SERVERS_URL: &str = "http://upd.emule-security.org/server.met";
 
 /// The servers the daemon knows, the busiest first, and the address of the one it is on.
+/// The server list of the eDonkey network (a `server.met` file).
+fn fetch_server_met() -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let agent: ureq::Agent = crate::http::config().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+    let reply = agent
+        .get(SERVERS_URL)
+        .header("User-Agent", concat!("tubetui/", env!("CARGO_PKG_VERSION")))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    reply.into_body().into_reader().take(5_000_000).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+/// The servers of a `server.met`: address (`ip:port`) and name. What cannot be read is left out.
+pub fn parse_server_met(bytes: &[u8]) -> Vec<(String, String)> {
+    struct Reader<'a>(&'a [u8]);
+    impl<'a> Reader<'a> {
+        fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+            (self.0.len() >= n).then(|| {
+                let (head, rest) = self.0.split_at(n);
+                self.0 = rest;
+                head
+            })
+        }
+        fn u16(&mut self) -> Option<u16> { Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?)) }
+        fn u32(&mut self) -> Option<u32> { Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?)) }
+    }
+    let mut r = Reader(bytes);
+    let mut out = Vec::new();
+    if !matches!(r.take(1), Some([0x0E | 0xE0])) {
+        return out;
+    }
+    let Some(count) = r.u32() else { return out };
+    'servers: for _ in 0..count {
+        let (Some(ip), Some(port), Some(tags)) = (r.take(4), r.u16(), r.u32()) else { break };
+        let mut name = String::new();
+        for _ in 0..tags {
+            let Some(&[kind]) = r.take(1) else { break 'servers };
+            // Bit 7: the tag's name is one byte, not a string.
+            let (kind, id) = if kind & 0x80 != 0 {
+                let Some(&[id]) = r.take(1) else { break 'servers };
+                (kind & 0x7F, Some(id))
+            } else {
+                let Some(len) = r.u16() else { break 'servers };
+                if r.take(len as usize).is_none() { break 'servers }
+                (kind, None)
+            };
+            let value: Option<Vec<u8>> = match kind {
+                0x02 => r.u16().and_then(|len| r.take(len as usize)).map(<[u8]>::to_vec),
+                0x11..=0x20 => r.take(kind as usize - 0x10).map(<[u8]>::to_vec),
+                0x01 => r.take(16).map(<[u8]>::to_vec),
+                0x03 | 0x04 => r.take(4).map(<[u8]>::to_vec),
+                0x05 | 0x09 => r.take(1).map(<[u8]>::to_vec),
+                0x08 => r.take(2).map(<[u8]>::to_vec),
+                0x0B => r.take(8).map(<[u8]>::to_vec),
+                _ => break 'servers,
+            };
+            let Some(value) = value else { break 'servers };
+            if kind != 0x01 && id == Some(0x01) && name.is_empty() {
+                name = String::from_utf8_lossy(&value).trim().to_owned();
+            }
+        }
+        if port != 0 && ip != [0, 0, 0, 0] {
+            let address = format!("{}.{}.{}.{}:{port}", ip[0], ip[1], ip[2], ip[3]);
+            out.push((address.clone(), if name.is_empty() { address } else { name }));
+        }
+    }
+    out
+}
+
+/// How the servers are ordered (`o` goes round them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServerSort {
+    #[default]
+    Users,
+    Files,
+    Ping,
+    Name,
+}
+
+impl ServerSort {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Users => Self::Files,
+            Self::Files => Self::Ping,
+            Self::Ping => Self::Name,
+            Self::Name => Self::Users,
+        }
+    }
+
+    pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
+        match self {
+            Self::Users => lang.pick("más usuarios", "most users"),
+            Self::Files => lang.pick("más archivos", "most files"),
+            Self::Ping => lang.pick("más rápido", "fastest"),
+            Self::Name => lang.pick("nombre", "name"),
+        }
+    }
+}
+
+pub fn sort_servers(servers: &mut [Server], sort: ServerSort) {
+    match sort {
+        ServerSort::Users => servers.sort_by_key(|s| std::cmp::Reverse(s.users)),
+        ServerSort::Files => servers.sort_by_key(|s| std::cmp::Reverse(s.files)),
+        // A server that has not answered (0 ms) goes last.
+        ServerSort::Ping => servers.sort_by_key(|s| (s.ping == 0, s.ping)),
+        ServerSort::Name => servers.sort_by_key(|s| s.name.to_lowercase()),
+    }
+}
+
+/// How the downloads are ordered (`o` goes round them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DownloadSort {
+    /// As aMule has them.
+    #[default]
+    Queue,
+    Progress,
+    Speed,
+    Name,
+}
+
+impl DownloadSort {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Queue => Self::Progress,
+            Self::Progress => Self::Speed,
+            Self::Speed => Self::Name,
+            Self::Name => Self::Queue,
+        }
+    }
+
+    pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
+        match self {
+            Self::Queue => lang.pick("la cola", "the queue"),
+            Self::Progress => lang.pick("avance", "progress"),
+            Self::Speed => lang.pick("velocidad", "speed"),
+            Self::Name => lang.pick("nombre", "name"),
+        }
+    }
+}
+
+pub fn sort_downloads(downloads: &mut [Download], sort: DownloadSort) {
+    match sort {
+        DownloadSort::Queue => {}
+        DownloadSort::Progress => downloads.sort_by(|a, b| b.progress().total_cmp(&a.progress())),
+        DownloadSort::Speed => downloads.sort_by_key(|d| std::cmp::Reverse(d.speed)),
+        DownloadSort::Name => downloads.sort_by_key(|d| d.name.to_lowercase()),
+    }
+}
+
 pub fn servers(config: &AmuleConfig) -> Result<(Vec<Server>, Option<String>), String> {
     let mut client = connect(config)?;
     let fail = |e: amule_ec::Error| format!("aMule: {e}");
@@ -551,22 +702,29 @@ pub fn server_op(config: &AmuleConfig, lang: crate::i18n::Lang, op: ServerOp) ->
     let fail = |e: amule_ec::Error| format!("aMule: {e}");
     match op {
         ServerOp::Update => {
-            // aMule 2.3 stops when it fetches the list itself.
-            let old = is_local(&effective(config).address)
-                && crate::doctor::find("amuled").is_some_and(|path| {
-                    std::process::Command::new(path)
-                        .arg("--version")
-                        .stderr(std::process::Stdio::null())
-                        .output()
-                        .ok()
-                        .and_then(|o| crate::doctor::parse_version(crate::doctor::Tool::Amuled, &String::from_utf8_lossy(&o.stdout)))
-                        .is_some_and(|v| v.starts_with("2."))
-                });
-            if old {
-                return Err(lang.pick("aMule 2.3 se cae al bajar la lista: con aMule 3.x anda (ver Descargas P2P)", "aMule 2.3 crashes when it downloads the list: it works with aMule 3.x (see P2P downloads)").into());
+            // tubetui downloads the list itself and adds the servers one by one: aMule 2.3 stops when
+            // it fetches a list on its own.
+            let met = fetch_server_met().map_err(|e| format!("{}: {e}", lang.pick("no pude bajar la lista", "could not download the list")))?;
+            let found = parse_server_met(&met);
+            if found.is_empty() {
+                return Err(lang.pick("la lista bajada no tiene servidores", "the downloaded list has no servers").into());
             }
-            connect(config)?.update_servers_from_url(SERVERS_URL).map_err(fail)?;
-            Ok(lang.pick("bajando la lista de servidores…", "downloading the server list…").into())
+            let mut client = connect(config)?;
+            let mut added = 0;
+            for (address, name) in found.iter().take(300) {
+                let result = client.add_server(address, name);
+                match result {
+                    Ok(()) => added += 1,
+                    // aMule drops the ones it already has, or that are not good; the rest go on.
+                    Err(_) => client = connect(config)?,
+                }
+            }
+            let known = client.servers().map_err(fail)?.len();
+            Ok(if added == 0 {
+                format!("{} ({known})", lang.pick("lista bajada: ya tenías todos esos servidores", "list downloaded: you already had all of those servers"))
+            } else {
+                format!("{} {added} {} ({known} {})", lang.pick("lista bajada:", "list downloaded:"), lang.pick("servidores nuevos", "new servers"), lang.pick("en total", "in all"))
+            })
         }
         ServerOp::Connect(server) => {
             connect(config)?.connect_server(&server).map_err(fail)?;
@@ -590,6 +748,35 @@ pub fn download_result(config: &AmuleConfig, hash: &[u8; 16]) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
+    /// A `server.met` as the network serves it: a header, a count, and per server an
+    /// address, a port and tags (the name is one of them).
+    #[test]
+    fn a_server_met_gives_the_address_and_name_of_each_server() {
+        let mut met = vec![0xE0, 2, 0, 0, 0];
+        // 1.2.3.4:4661, one tag: name (short id 1, string) "Uno".
+        met.extend([1, 2, 3, 4, 0x35, 0x12, 1, 0, 0, 0, 0x82, 0x01, 3, 0, b'U', b'n', b'o']);
+        // 5.6.7.8:4242, two tags: a number (id 0x0B) and the name by a long string tag.
+        met.extend([5, 6, 7, 8, 0x92, 0x10, 2, 0, 0, 0, 0x83, 0x0B, 9, 0, 0, 0, 0x82, 0x01, 3, 0, b'D', b'o', b's']);
+        assert_eq!(
+            parse_server_met(&met),
+            vec![("1.2.3.4:4661".to_owned(), "Uno".to_owned()), ("5.6.7.8:4242".to_owned(), "Dos".to_owned())]
+        );
+        assert!(parse_server_met(b"<html>").is_empty(), "a page that is not a list gives nothing");
+        assert_eq!(parse_server_met(&met[..30]).len(), 1, "a cut list gives the servers it has");
+    }
+
+    #[test]
+    fn servers_and_downloads_are_ordered_the_way_asked() {
+        let server = |name: &str, users, ping| Server { name: name.into(), users, ping, ..Default::default() };
+        let mut list = vec![server("b", 5, 0), server("a", 9, 300), server("c", 1, 40)];
+        sort_servers(&mut list, ServerSort::Users);
+        assert_eq!(list.iter().map(|s| s.name.as_str()).collect::<String>(), "abc");
+        sort_servers(&mut list, ServerSort::Ping);
+        assert_eq!(list.iter().map(|s| s.name.as_str()).collect::<String>(), "cab", "no answer goes last");
+        sort_servers(&mut list, ServerSort::Name);
+        assert_eq!(list.iter().map(|s| s.name.as_str()).collect::<String>(), "abc");
+    }
+
     use super::*;
 
     #[test]
@@ -605,6 +792,25 @@ mod tests {
     }
 
     /// Needs an `amuled` with its EC port on: `AMULE_EC_ADDR=127.0.0.1:4712 AMULE_EC_PASSWORD=test cargo test amule -- --ignored`.
+    #[test]
+    #[ignore]
+    fn updating_the_servers_downloads_the_list_and_adds_it_to_the_daemon() {
+        let addr = std::env::var("AMULE_EC_ADDR").unwrap_or("127.0.0.1:4712".into());
+        let password = std::env::var("AMULE_EC_PASSWORD").unwrap_or_default();
+        let config = AmuleConfig { address: addr, password, ..AmuleConfig::default() };
+        // The daemon may have them all: take three out, and the update has to bring them back.
+        let (all, _) = servers(&config).expect("servers");
+        for server in all.iter().take(3) {
+            server_op(&config, crate::i18n::Lang::En, ServerOp::Remove(server.clone())).expect("remove");
+        }
+        let (before, _) = servers(&config).expect("servers");
+        assert_eq!(before.len(), all.len().saturating_sub(3));
+        let said = server_op(&config, crate::i18n::Lang::En, ServerOp::Update).expect("update");
+        let (after, _) = servers(&config).expect("servers");
+        println!("{said}: {} -> {}", before.len(), after.len());
+        assert_eq!(after.len(), all.len(), "{said}");
+    }
+
     #[test]
     #[ignore]
     fn the_folders_of_the_config_reach_the_daemon_and_are_put_back() {

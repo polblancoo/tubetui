@@ -503,3 +503,44 @@ fn the_amule_list_keeps_its_place_when_the_queue_is_read_again() {
     s.update(Action::AddEd2kLink);
     assert!(matches!(s.prompt, Some(Prompt::AmuleLink)));
 }
+
+#[test]
+fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
+    use crate::amule::{Overview, SearchKind, SearchResult};
+    let mut s = state();
+    amule_open(&mut s, vec![amule_download("aa", false)]);
+    assert_eq!(s.amule_tab(), Some(AmuleTab::Downloads));
+    // → the search page, empty until something is looked for.
+    s.update(Action::SubTab(1));
+    assert_eq!(s.amule_tab(), Some(AmuleTab::Search));
+    s.update(Action::AddEd2kLink);
+    assert!(matches!(s.prompt, Some(Prompt::AmuleSearch)), "n asks what to look for here");
+    s.query = "ubuntu".into();
+    let effects = s.update(Action::Enter);
+    assert_eq!(effects, vec![Effect::AmuleSearch { text: "ubuntu".into(), kind: SearchKind::Global }]);
+    // t changes where to look.
+    s.update(Action::ToggleHomeAll);
+    assert_eq!(s.amule_kind, SearchKind::Local);
+    let found = |known| SearchResult { hash: [7; 16], name: "x.iso".into(), size: 10, sources: 3, complete_sources: 1, known };
+    s.update(Action::AmuleSearched(Ok(vec![found(false)])));
+    assert_eq!(s.update(Action::Enter), vec![Effect::AmuleGet([7; 16])], "Enter downloads what is selected");
+    s.update(Action::AmuleSearched(Ok(vec![found(true)])));
+    assert!(s.update(Action::Enter).is_empty(), "one aMule already has is not asked for twice");
+    // → the settings page reads aMule.
+    assert_eq!(s.update(Action::SubTab(1)), vec![Effect::AmuleOverview]);
+    assert_eq!(s.amule_tab(), Some(AmuleTab::Settings));
+    let overview = Overview { status: Default::default(), dirs: crate::amule::Directories { incoming: "/in".into(), temp: "/tmp".into() } };
+    s.update(Action::AmuleOverview(Ok(overview)));
+    for _ in 0..3 {
+        s.update(Action::Down);
+    }
+    s.update(Action::Enter);
+    assert!(matches!(s.prompt, Some(Prompt::AmuleIncoming)), "the 4th row changes the download folder");
+    assert_eq!(s.query, "/in", "with what aMule has now");
+    s.query = "/data/in".into();
+    let effects = s.update(Action::Enter);
+    assert_eq!(s.config.amule.incoming_dir, "/data/in");
+    assert!(effects.contains(&Effect::AmuleFolders));
+    // ← goes round to the downloads again.
+    assert!(matches!(s.update(Action::SubTab(1)).as_slice(), [Effect::ListAmule { .. }]));
+}

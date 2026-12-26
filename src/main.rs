@@ -1234,6 +1234,48 @@ impl Runtime {
                     }))
                 });
             }
+            Effect::AmuleSearch { text, kind } => {
+                let config = self.state.config.amule.clone();
+                self.background(move || Action::AmuleSearched(tubetui::amule::search(&config, &text, kind)));
+            }
+            Effect::AmuleGet(hash) => {
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || {
+                    Action::AmuleChanged(
+                        tubetui::amule::download_result(&config, &hash)
+                            .map(|_| lang.pick("descarga pedida: está en la solapa Descargas", "download asked for: it is in the Downloads tab").to_owned()),
+                    )
+                });
+            }
+            Effect::AmuleOverview => {
+                let config = self.state.config.amule.clone();
+                self.background(move || Action::AmuleOverview(tubetui::amule::overview(&config)));
+            }
+            Effect::AmuleFolders => {
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || {
+                    Action::AmuleChanged(
+                        tubetui::amule::send_folders(&config).map(|_| lang.pick("carpetas guardadas y enviadas a aMule", "folders saved and sent to aMule").to_owned()),
+                    )
+                });
+            }
+            Effect::AmuleNetworks(connect) => {
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || {
+                    Action::AmuleChanged(tubetui::amule::networks(&config, connect).map(|_| {
+                        if connect { lang.pick("conectando aMule a las redes…", "connecting aMule to the networks…") } else { lang.pick("aMule desconectado de las redes", "aMule disconnected from the networks") }
+                            .to_owned()
+                    }))
+                });
+            }
+            Effect::AmuleClear => {
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || {
+                    Action::AmuleChanged(
+                        tubetui::amule::clear_completed(&config).map(|_| lang.pick("terminadas quitadas de la lista", "finished ones taken off the list").to_owned()),
+                    )
+                });
+            }
             Effect::RestoreTrash(ids) => {
                 let lang = self.state.lang();
                 let file = self.paths.trashed.clone();

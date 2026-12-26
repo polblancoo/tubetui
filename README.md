@@ -165,7 +165,12 @@ stays on top inside a tab too, with the open one highlighted.
 - **aMule**: control an [aMule](https://www.amule.org/) or `amuled` (the eD2k
   network) from tubetui. It lists the queue with progress, speed, sources and
   a bar, and it refreshes by itself. `Enter` pauses or resumes, `n` adds an
-  `ed2k://` link, `x` cancels (asks first). tubetui does not download from
+  `ed2k://` link, `x` cancels (asks first). `←` `→` switch tabs: *Downloads*,
+  *Search* (`n` looks for files in the eD2k or Kad network, `t` picks where,
+  `Enter` downloads one) and *Settings* (networks, speeds, and the download
+  and temporary folders, which you change with `Enter` and are saved to
+  `config.toml`; also connect or disconnect and clear the finished ones).
+  Works with aMule 2.3 and 3.0. tubetui does not download from
   eD2k itself: aMule does, tubetui is its remote control, through the
   [`amule-ec`](https://crates.io/crates/amule-ec) crate. In aMule turn on
   *Preferences → Remote Controls → Accept external connections*, then in `config.toml`:
@@ -589,7 +594,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
-| 0.14 | aMule: a section to control aMule or amuled (downloads, pause, resume, ed2k:// links) from tubetui, a trash that lists everything the system has |
+| 0.14 | aMule: a section with tabs (downloads, network search, settings and folders) to control aMule or amuled from tubetui, a trash that lists everything the system has |
 | 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse, a music player with covers, spectrum and playlists, the trash bin |
 | 0.12 | history search, channel pictures, resizable columns |
 | 0.11 | thumbnails anywhere, YouTube's Watch later |

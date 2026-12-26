@@ -124,7 +124,12 @@ vuelve.
 - **aMule**: controlá un [aMule](https://www.amule.org/) o `amuled` (la red
   eD2k) desde tubetui. Lista la cola con progreso, velocidad, fuentes y una
   barra, y se actualiza sola. `Enter` pausa o reanuda, `n` agrega un link
-  `ed2k://`, `x` cancela (pide confirmar). tubetui no descarga de eD2k: lo
+  `ed2k://`, `x` cancela (pide confirmar). `←` `→` cambian de solapa:
+  *Descargas*, *Búsqueda* (`n` busca archivos en la red eD2k o Kad, `t` elige
+  dónde, `Enter` descarga uno) y *Ajustes* (redes, velocidades y las carpetas
+  de descargas y temporales, que se cambian con `Enter` y quedan en
+  `config.toml`; también conectar o desconectar y limpiar las terminadas).
+  Sirve con aMule 2.3 y 3.0. tubetui no descarga de eD2k: lo
   hace aMule, tubetui es su control remoto, con la crate
   [`amule-ec`](https://crates.io/crates/amule-ec). En aMule activá
   *Preferencias → Control remoto → Aceptar conexiones externas* y en `config.toml`:
@@ -265,7 +270,7 @@ están en la [página de releases](https://github.com/polblancoo/tubetui/release
 
 | Versión | Qué trajo |
 |---|---|
-| 0.14 | aMule: una sección para controlar aMule o amuled (descargas, pausar, reanudar, links ed2k://) desde tubetui, la papelera con todo lo del sistema |
+| 0.14 | aMule: una sección con solapas (descargas, búsqueda en la red, ajustes y carpetas) para controlar aMule o amuled desde tubetui, la papelera con todo lo del sistema |
 | 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse, reproductor de música con portadas, espectro y listas, papelera |
 | 0.12 | buscar en el historial, fotos de canales, columnas ajustables |
 | 0.11 | miniaturas en cualquier terminal, Ver más tarde de YouTube |

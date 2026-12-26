@@ -221,6 +221,10 @@ pub enum Items {
     Trash(Vec<crate::trashbin::Entry>),
     /// "aMule": the download queue of an aMule or `amuled`.
     Amule(Vec<crate::amule::Download>),
+    /// "aMule", Search tab: what a search of the eD2k network found.
+    AmuleSearch(Vec<crate::amule::SearchResult>),
+    /// "aMule", Settings tab: what aMule says (`None` while it is read).
+    AmuleSettings(Option<Box<crate::amule::Overview>>),
 }
 
 impl Items {
@@ -238,6 +242,8 @@ impl Items {
             Self::Downloads(downloads) => downloads.len(),
             Self::Trash(entries) => entries.len(),
             Self::Amule(downloads) => downloads.len(),
+            Self::AmuleSearch(found) => found.len(),
+            Self::AmuleSettings(_) => crate::app::AMULE_SETTING_ROWS,
         }
     }
 

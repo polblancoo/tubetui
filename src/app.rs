@@ -471,6 +471,29 @@ impl Scope {
 }
 
 /// What the text box is asking for.
+/// The pages of the aMule section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmuleTab {
+    Downloads,
+    Search,
+    Settings,
+}
+
+impl AmuleTab {
+    pub const ALL: [Self; 3] = [Self::Downloads, Self::Search, Self::Settings];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Downloads => lang.pick("Descargas", "Downloads"),
+            Self::Search => lang.pick("Búsqueda", "Search"),
+            Self::Settings => lang.pick("Ajustes", "Settings"),
+        }
+    }
+}
+
+/// What the "Settings" tab of aMule lists: address, networks, speeds, the two folders, connect, clear.
+pub const AMULE_SETTING_ROWS: usize = 7;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Prompt {
     /// The general search.
@@ -506,6 +529,12 @@ pub enum Prompt {
     AddToList(Vec<PathBuf>),
     /// An `ed2k://` link for aMule to download.
     AmuleLink,
+    /// What to look for in the eD2k network.
+    AmuleSearch,
+    /// The folder aMule puts finished downloads in.
+    AmuleIncoming,
+    /// The folder aMule keeps the parts of unfinished downloads in.
+    AmuleTemp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -916,6 +945,12 @@ pub enum Action {
     AmuleChanged(Result<String, String>),
     /// The queue read again in the background, for the list on screen.
     AmulePolled(Result<Vec<crate::amule::Download>, String>),
+    /// What a search of the eD2k network found.
+    AmuleSearched(Result<Vec<crate::amule::SearchResult>, String>),
+    /// What the Settings tab of aMule shows, read again.
+    AmuleOverview(Result<crate::amule::Overview, String>),
+    /// `t` in the aMule search: eD2k server, all servers or Kad.
+    CycleAmuleKind,
     NextTrack,
     PrevTrack,
     /// Next language mode (subtitles → original → dubbed) for this and later videos.
@@ -1132,6 +1167,18 @@ pub enum Effect {
     AmuleDo { op: crate::amule::Op, hashes: Vec<[u8; 16]> },
     /// Hand aMule an `ed2k://` link.
     AmuleAdd(String),
+    /// Look for this in the eD2k network.
+    AmuleSearch { text: String, kind: crate::amule::SearchKind },
+    /// Download a file a search found.
+    AmuleGet([u8; 16]),
+    /// Read what the Settings tab shows.
+    AmuleOverview,
+    /// Send the folders of `config.toml` to aMule now.
+    AmuleFolders,
+    /// Connect aMule to its networks, or disconnect it.
+    AmuleNetworks(bool),
+    /// Take the finished downloads off aMule's list.
+    AmuleClear,
     ScanBrowsers {
         id: u64,
     },
@@ -1494,6 +1541,9 @@ pub struct State {
     pub music_info: Option<crate::player::Info>,
     /// The music playlists there are and their songs, shown by the `p` prompt.
     pub music_lists: Vec<(String, usize)>,
+    /// Where an aMule search goes, and what it looked for last.
+    pub amule_kind: crate::amule::SearchKind,
+    pub amule_query: String,
     /// The song playing, as `Artist - Album · 01 Title`.
     pub now: String,
     /// 0 = Inicio, n = `tabs[n - 1]`.
@@ -1527,6 +1577,8 @@ impl State {
             vis: Vec::new(),
             music_info: None,
             music_lists: Vec::new(),
+            amule_kind: crate::amule::SearchKind::Global,
+            amule_query: String::new(),
             now: String::new(),
             help: false,
             fullscreen: false,
@@ -2227,6 +2279,7 @@ impl State {
                 self.watched.extend(ids);
                 self.refilter_watched();
             }
+            Action::ToggleHomeAll if self.amule_tab() == Some(AmuleTab::Search) => return self.apply(Action::CycleAmuleKind),
             Action::ToggleHomeAll if self.listing().is_some_and(|l| l.home) => {
                 self.config.ui.home_all = !self.config.ui.home_all;
                 self.home_cache = None;
@@ -2329,6 +2382,20 @@ impl State {
                 self.ask_cancel_amule()
             }
             Action::AddEd2kLink if self.amule_on_screen() => self.start_prompt(Prompt::AmuleLink, String::new()),
+            Action::AddEd2kLink if self.amule_tab() == Some(AmuleTab::Search) => {
+                self.start_prompt(Prompt::AmuleSearch, self.amule_query.clone())
+            }
+            Action::CycleAmuleKind if self.amule_tab() == Some(AmuleTab::Search) => {
+                use crate::amule::SearchKind as K;
+                self.amule_kind = match self.amule_kind {
+                    K::Global => K::Local,
+                    K::Local => K::Kad,
+                    K::Kad => K::Global,
+                };
+            }
+            Action::CycleAmuleKind => {}
+            Action::AmuleSearched(result) => self.amule_searched(result),
+            Action::AmuleOverview(result) => self.amule_overview(result),
             Action::AddEd2kLink => {}
             Action::AmuleChanged(result) => return self.amule_changed(result),
             Action::AmulePolled(result) => self.amule_polled(result),
@@ -2760,6 +2827,18 @@ impl State {
                 }
                 None => Vec::new(),
             },
+            Items::AmuleSearch(found) => match found.get(selected) {
+                Some(file) if file.known => {
+                    self.status = self.tr("aMule ya la tiene o la está bajando", "aMule already has it or is downloading it").into();
+                    Vec::new()
+                }
+                Some(file) => {
+                    self.status = format!("{} {}…", self.tr("Pidiéndole a aMule", "Asking aMule for"), file.name);
+                    vec![Effect::AmuleGet(file.hash)]
+                }
+                None => self.start_amule_search(),
+            },
+            Items::AmuleSettings(_) => self.amule_setting_enter(selected),
             Items::Trash(entries) => {
                 let marked = self.marked_trash();
                 let ids = match (marked.is_empty(), entries.get(selected)) {
@@ -2897,6 +2976,11 @@ impl State {
             let to = (at as isize + delta).rem_euclid(ChannelTab::ALL.len() as isize) as usize;
             let channel = channel.clone();
             return self.open_channel_tab(channel, ChannelTab::ALL[to]);
+        }
+        if let Some(tab) = self.amule_tab().filter(|_| self.focus == Focus::List) {
+            let at = AmuleTab::ALL.iter().position(|t| *t == tab).unwrap_or(0) as isize;
+            let to = AmuleTab::ALL[(at + delta).rem_euclid(AmuleTab::ALL.len() as isize) as usize];
+            return self.open_amule_tab(to);
         }
         let Some((current, hub)) = self.sub_tab().and_then(|s| Some((s, s.hub()?))) else {
             if delta < 0 {
@@ -3443,7 +3527,7 @@ impl State {
     fn submit(&mut self, prompt: Prompt) -> Vec<Effect> {
         let query = self.query.trim().to_owned();
         if query.is_empty()
-            && !matches!(prompt, Prompt::DownloadDir | Prompt::MediaDirs(_) | Prompt::Topics | Prompt::Proxy | Prompt::Invidious | Prompt::Filter)
+            && !matches!(prompt, Prompt::DownloadDir | Prompt::MediaDirs(_) | Prompt::Topics | Prompt::Proxy | Prompt::Invidious | Prompt::Filter | Prompt::AmuleIncoming | Prompt::AmuleTemp)
         {
             return Vec::new();
         }
@@ -3555,6 +3639,19 @@ impl State {
                 vec![Effect::MoveFiles { files, dir: query }]
             }
             Prompt::Rename(from) => vec![Effect::RenameFile { from, name: query }],
+            Prompt::AmuleSearch => {
+                self.amule_query = query.clone();
+                self.status = self.tr("Buscando en la red de aMule…", "Searching the aMule network…").into();
+                vec![Effect::AmuleSearch { text: query, kind: self.amule_kind }]
+            }
+            Prompt::AmuleIncoming | Prompt::AmuleTemp => {
+                let (key, field) = match prompt {
+                    Prompt::AmuleIncoming => ("incoming_dir", &mut self.config.amule.incoming_dir),
+                    _ => ("temp_dir", &mut self.config.amule.temp_dir),
+                };
+                *field = query.clone();
+                vec![Effect::SaveSetting { table: "amule", key, value: SettingValue::Text(query) }, Effect::AmuleFolders]
+            }
             Prompt::AmuleLink => {
                 self.status = self.tr("Pasándole el link a aMule…", "Handing the link to aMule…").into();
                 vec![Effect::AmuleAdd(query)]
@@ -4511,6 +4608,97 @@ impl State {
             && self.stack.last().is_some_and(|l| matches!(l.items, Items::Amule(_)))
     }
 
+    /// Which page of aMule is on screen, if any.
+    pub fn amule_tab(&self) -> Option<AmuleTab> {
+        if self.active != 0 || self.prompt.is_some() || self.confirm.is_some() {
+            return None;
+        }
+        match self.stack.last()?.items {
+            Items::Amule(_) => Some(AmuleTab::Downloads),
+            Items::AmuleSearch(_) => Some(AmuleTab::Search),
+            Items::AmuleSettings(_) => Some(AmuleTab::Settings),
+            _ => None,
+        }
+    }
+
+    fn open_amule_tab(&mut self, tab: AmuleTab) -> Vec<Effect> {
+        let title = Section::Amule.label(self.lang()).to_owned();
+        match tab {
+            AmuleTab::Downloads => self.open_section(Section::Amule),
+            AmuleTab::Search => {
+                self.show(Listing::new(title, Items::AmuleSearch(Vec::new()), ListKind::Plain));
+                self.status = self
+                    .tr("n: buscar · t: dónde buscar · ←/→: solapas", "n: search · t: where to look · ←/→: tabs")
+                    .into();
+                Vec::new()
+            }
+            AmuleTab::Settings => {
+                self.show(Listing::new(title, Items::AmuleSettings(None), ListKind::Plain));
+                self.status.clear();
+                vec![Effect::AmuleOverview]
+            }
+        }
+    }
+
+    fn start_amule_search(&mut self) -> Vec<Effect> {
+        self.start_prompt(Prompt::AmuleSearch, self.amule_query.clone());
+        Vec::new()
+    }
+
+    fn amule_searched(&mut self, result: Result<Vec<crate::amule::SearchResult>, String>) {
+        let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::AmuleSearch(_))) else { return };
+        match result {
+            Ok(found) => {
+                let n = found.len();
+                listing.selected = 0;
+                listing.items = Items::AmuleSearch(found);
+                self.status = if n == 0 {
+                    self.tr("aMule no encontró nada (¿está conectado a la red?)", "aMule found nothing (is it connected to the network?)").into()
+                } else {
+                    format!("{n} {}", self.tr("resultados · Enter descarga", "results · Enter downloads"))
+                };
+            }
+            Err(error) => self.status = format!("❌ {error}"),
+        }
+    }
+
+    fn amule_overview(&mut self, result: Result<crate::amule::Overview, String>) {
+        let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::AmuleSettings(_))) else { return };
+        match result {
+            Ok(overview) => listing.items = Items::AmuleSettings(Some(Box::new(overview))),
+            Err(error) => self.status = format!("❌ {error}"),
+        }
+    }
+
+    /// Enter on a row of the Settings tab: the two folders are typed, the last two rows act.
+    fn amule_setting_enter(&mut self, row: usize) -> Vec<Effect> {
+        let connected = match self.stack.last().map(|l| &l.items) {
+            Some(Items::AmuleSettings(Some(o))) => o.status.connection.ed2k_connected || o.status.connection.kad_connected,
+            _ => false,
+        };
+        match row {
+            3 => {
+                let now = match self.stack.last().map(|l| &l.items) {
+                    Some(Items::AmuleSettings(Some(o))) => o.dirs.incoming.clone(),
+                    _ => self.config.amule.incoming_dir.clone(),
+                };
+                self.start_prompt(Prompt::AmuleIncoming, now);
+                Vec::new()
+            }
+            4 => {
+                let now = match self.stack.last().map(|l| &l.items) {
+                    Some(Items::AmuleSettings(Some(o))) => o.dirs.temp.clone(),
+                    _ => self.config.amule.temp_dir.clone(),
+                };
+                self.start_prompt(Prompt::AmuleTemp, now);
+                Vec::new()
+            }
+            5 => vec![Effect::AmuleNetworks(!connected)],
+            6 => vec![Effect::AmuleClear],
+            _ => Vec::new(),
+        }
+    }
+
     /// `x` in the aMule list: the selected download, out of the queue (asks first).
     fn ask_cancel_amule(&mut self) {
         let Some(Listing { items: Items::Amule(downloads), selected, .. }) = self.stack.last() else { return };
@@ -4529,6 +4717,9 @@ impl State {
                 // Read quietly, so the selection stays where it was.
                 if self.amule_on_screen() {
                     return vec![Effect::PollAmule];
+                }
+                if self.amule_tab() == Some(AmuleTab::Settings) {
+                    return vec![Effect::AmuleOverview];
                 }
             }
             Err(error) => self.status = format!("❌ {error}"),

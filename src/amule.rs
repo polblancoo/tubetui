@@ -2,8 +2,8 @@
 //! from the eD2k network. The protocol lives in the `amule-ec` crate.
 
 use crate::config::AmuleConfig;
-pub use amule_ec::{Download, DownloadStatus};
-use amule_ec::{Client, Directories};
+pub use amule_ec::{Directories, Download, DownloadStatus, SearchKind, SearchResult, Status};
+use amule_ec::{Client, SearchQuery};
 
 /// What a key does to a download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +78,69 @@ pub fn add_link(config: &AmuleConfig, link: &str) -> Result<String, String> {
         return Err("aMule takes ed2k:// links (ed2k://|file|name|size|hash|/)".into());
     }
     connect(config)?.add_link(link).map_err(|e| format!("aMule: {e}"))
+}
+
+/// What the "Settings" tab shows: where the networks stand and the folders in use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overview {
+    pub status: Status,
+    pub dirs: Directories,
+}
+
+pub fn overview(config: &AmuleConfig) -> Result<Overview, String> {
+    let mut client = connect(config)?;
+    let status = client.status().map_err(|e| format!("aMule: {e}"))?;
+    let dirs = client.directories().map_err(|e| format!("aMule: {e}"))?;
+    Ok(Overview { status, dirs })
+}
+
+/// Sends the folders of `config.toml` now (the ones left empty stay as aMule has them).
+pub fn send_folders(config: &AmuleConfig) -> Result<String, String> {
+    let mut client = connect(config)?;
+    let has = client.directories().map_err(|e| format!("aMule: {e}"))?;
+    if let Some(wanted) = wanted_directories(config, &has) {
+        client.set_directories(&wanted).map_err(|e| format!("aMule: could not set the folders: {e}"))?;
+    }
+    Ok(String::new())
+}
+
+/// Connects aMule to its networks, or disconnects it.
+pub fn networks(config: &AmuleConfig, connect_them: bool) -> Result<(), String> {
+    let mut client = connect(config)?;
+    let done = if connect_them { client.connect_networks() } else { client.disconnect_networks() };
+    done.map_err(|e| format!("aMule: {e}"))
+}
+
+/// Takes the finished downloads off aMule's list.
+pub fn clear_completed(config: &AmuleConfig) -> Result<(), String> {
+    connect(config)?.clear_completed().map_err(|e| format!("aMule: {e}"))
+}
+
+/// How long a search gets before what it has found is shown.
+fn search_time(kind: SearchKind) -> std::time::Duration {
+    std::time::Duration::from_secs(if kind == SearchKind::Local { 8 } else { 25 })
+}
+
+/// Looks for files in the eD2k (or Kad) network: waits for the search to finish or run out of time.
+pub fn search(config: &AmuleConfig, text: &str, kind: SearchKind) -> Result<Vec<SearchResult>, String> {
+    let mut client = connect(config)?;
+    let fail = |e: amule_ec::Error| format!("aMule: {e}");
+    client.search(&SearchQuery { kind, ..SearchQuery::new(text) }).map_err(fail)?;
+    let until = std::time::Instant::now() + search_time(kind);
+    while std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        if client.search_progress().map_err(fail)? >= 100 {
+            break;
+        }
+    }
+    let found = client.search_results().map_err(fail)?;
+    let _ = client.stop_search();
+    Ok(found)
+}
+
+/// Starts downloading a file a search found.
+pub fn download_result(config: &AmuleConfig, hash: &[u8; 16]) -> Result<(), String> {
+    connect(config)?.download_result(hash).map_err(|e| format!("aMule: {e}"))
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use ratatui::widgets::{
     Block, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Tabs,
 };
 
-use crate::app::SettingsGroup;
+use crate::app::{AmuleTab, SettingsGroup};
 use crate::app::{Divider, DownloadQuality, MENU_WIDTHS, PREVIEW_WIDTHS, VideoSort,
     Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
@@ -1387,6 +1387,18 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                     lang.pick("Añadir a la lista (nombre nuevo o existente):", "Add to the playlist (new or existing name):"),
                     files.len()
                 )),
+                Prompt::AmuleSearch => Line::from(format!(
+                    " {} ",
+                    lang.pick("Buscar en la red de aMule (Enter):", "Search the aMule network (Enter):")
+                )),
+                Prompt::AmuleIncoming => Line::from(format!(
+                    " {} ",
+                    lang.pick("Carpeta de descargas terminadas (Enter):", "Folder for finished downloads (Enter):")
+                )),
+                Prompt::AmuleTemp => Line::from(format!(
+                    " {} ",
+                    lang.pick("Carpeta de temporales (Enter):", "Folder for temporary parts (Enter):")
+                )),
                 Prompt::AmuleLink => Line::from(format!(
                     " {} ",
                     lang.pick("Link ed2k:// para aMule (pegalo y Enter):", "ed2k:// link for aMule (paste it, then Enter):")
@@ -1606,7 +1618,14 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             }
             Items::Amule(downloads) => {
                 let speed = downloads.iter().map(|d| d.speed).sum::<u64>();
-                format!(" {} · {count} · ⬇ {}/s ", breadcrumb.join(" › "), bytes_label(speed))
+                format!(" {} · {} · {count} · ⬇ {}/s ", breadcrumb.join(" › "), amule_tabs(state, AmuleTab::Downloads), bytes_label(speed))
+            }
+            Items::AmuleSearch(_) => {
+                let kind = amule_kind_label(state.amule_kind, state.lang());
+                format!(" {} · {} · {count} · {kind} ", breadcrumb.join(" › "), amule_tabs(state, AmuleTab::Search))
+            }
+            Items::AmuleSettings(_) => {
+                format!(" {} · {} ", breadcrumb.join(" › "), amule_tabs(state, AmuleTab::Settings))
             }
             Items::Trash(entries) => {
                 let total = entries.iter().map(|e| e.size).sum::<u64>();
@@ -1669,6 +1688,12 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         }
         Items::Downloads(downloads) => downloads.iter().map(|d| download_row(state, d, state.lang())).collect(),
         Items::Amule(downloads) => downloads.iter().map(|d| amule_row(d, state.lang())).collect(),
+        Items::AmuleSearch(found) if found.is_empty() => vec![ListItem::new(Line::styled(
+            format!("  {}", state.lang().pick("n o Enter: buscar archivos en la red eD2k/Kad · t: dónde buscar", "n or Enter: look for files in the eD2k/Kad network · t: where to look")),
+            muted(),
+        ))],
+        Items::AmuleSearch(found) => found.iter().map(|f| amule_result_row(f, state.lang())).collect(),
+        Items::AmuleSettings(overview) => amule_setting_rows(state, overview.as_deref()),
         Items::Trash(entries) => entries
             .iter()
             .map(|e| trash_row(e, view.now, state.lang(), state.marked.contains(&std::path::PathBuf::from(&e.id))))
@@ -2129,6 +2154,87 @@ fn profile_row<'a>(state: &State, icons: &Icons, spec: &'a str) -> ListItem<'a> 
     ListItem::new(Line::from(spans))
 }
 
+/// The pages of aMule on one line, the open one in brackets.
+fn amule_tabs(state: &State, open: AmuleTab) -> String {
+    AmuleTab::ALL
+        .iter()
+        .map(|tab| match *tab == open {
+            true => format!("[{}]", tab.label(state.lang())),
+            false => tab.label(state.lang()).to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+fn amule_kind_label(kind: crate::amule::SearchKind, lang: Lang) -> &'static str {
+    use crate::amule::SearchKind as K;
+    match kind {
+        K::Local => lang.pick("mi servidor", "my server"),
+        K::Global => lang.pick("todos los servidores", "all servers"),
+        K::Kad => "Kad",
+    }
+}
+
+/// A file a search found: how many have it, its size and name.
+fn amule_result_row(file: &crate::amule::SearchResult, lang: Lang) -> ListItem<'static> {
+    let (mark, style) = if file.known { ("✓", muted()) } else { (" ", fg()) };
+    ListItem::new(Line::from(vec![
+        Span::styled(format!(" {mark} "), Style::new().fg(green()).bold()),
+        Span::styled(
+            format!("{:>5} {} ", file.sources, lang.pick("fuentes", "sources")),
+            if file.sources >= 5 { green() } else { muted() },
+        ),
+        Span::styled(format!("{:>10}  ", bytes_label(file.size)), muted()),
+        Span::styled(file.name.clone(), style),
+    ]))
+}
+
+/// The Settings tab of aMule: what it says about itself, the two folders to change, two actions.
+fn amule_setting_rows(state: &State, overview: Option<&crate::amule::Overview>) -> Vec<ListItem<'static>> {
+    let lang = state.lang();
+    let unknown = lang.pick("(leyendo…)", "(reading…)").to_owned();
+    let row = |label: &str, value: String, editable: bool| {
+        ListItem::new(Line::from(vec![
+            Span::styled(format!(" {label:<30}"), if editable { fg() } else { muted() }),
+            Span::styled(value, if editable { green() } else { fg() }),
+        ]))
+    };
+    let yes_no = |on: bool| if on { lang.pick("sí", "yes") } else { lang.pick("no", "no") };
+    let limit = |kib: u64| if kib == 0 { lang.pick("sin límite", "unlimited").to_owned() } else { format!("{kib} KiB/s") };
+    let (networks, speeds, incoming, temp, connected) = match overview {
+        Some(o) => {
+            let c = o.status.connection;
+            (
+                format!("ed2k: {} · Kad: {}", yes_no(c.ed2k_connected), yes_no(c.kad_connected)),
+                format!(
+                    "⬇ {}/s ({})  ⬆ {}/s ({})",
+                    bytes_label(o.status.download_speed),
+                    limit(o.status.download_limit),
+                    bytes_label(o.status.upload_speed),
+                    limit(o.status.upload_limit)
+                ),
+                o.dirs.incoming.clone(),
+                o.dirs.temp.clone(),
+                c.ed2k_connected || c.kad_connected,
+            )
+        }
+        None => (unknown.clone(), unknown.clone(), unknown.clone(), unknown, false),
+    };
+    vec![
+        row(lang.pick("Dirección (config.toml)", "Address (config.toml)"), state.config.amule.address.clone(), false),
+        row(lang.pick("Redes", "Networks"), networks, false),
+        row(lang.pick("Velocidad (límite)", "Speed (limit)"), speeds, false),
+        row(lang.pick("Carpeta de descargas  ✎", "Download folder  ✎"), incoming, true),
+        row(lang.pick("Carpeta de temporales  ✎", "Temporary folder  ✎"), temp, true),
+        row(
+            if connected { lang.pick("▶ Desconectar de las redes", "▶ Disconnect from the networks") } else { lang.pick("▶ Conectar a las redes", "▶ Connect to the networks") },
+            String::new(),
+            true,
+        ),
+        row(lang.pick("▶ Quitar las terminadas de la lista", "▶ Clear the finished ones from the list"), String::new(), true),
+    ]
+}
+
 /// A download of aMule: how far it is, a bar, size, speed and sources, then its name.
 fn amule_row(download: &crate::amule::Download, lang: Lang) -> ListItem<'static> {
     use crate::amule::DownloadStatus as S;
@@ -2480,7 +2586,20 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 }
                 keys
             }
+            Some(Items::AmuleSearch(_)) => vec![
+                key("n", "buscar archivos (eD2k o Kad)", "search for files (eD2k or Kad)"),
+                key("t", "dónde buscar: mi servidor, todos o Kad", "where to look: my server, all or Kad"),
+                key("Enter", "descargar el archivo elegido", "download the selected file"),
+                key("← →", "solapas: Descargas, Búsqueda, Ajustes", "tabs: Downloads, Search, Settings"),
+                back,
+            ],
+            Some(Items::AmuleSettings(_)) => vec![
+                key("Enter", "cambiar la carpeta, conectar o limpiar", "change the folder, connect or clear"),
+                key("← →", "solapas: Descargas, Búsqueda, Ajustes", "tabs: Downloads, Search, Settings"),
+                back,
+            ],
             Some(Items::Amule(_)) => vec![
+                key("← →", "solapas: Descargas, Búsqueda, Ajustes", "tabs: Downloads, Search, Settings"),
                 key("Enter", "pausar o reanudar la descarga", "pause or resume the download"),
                 key("n", "añadir un link ed2k://", "add an ed2k:// link"),
                 key("x", "cancelar la descarga (pide confirmar)", "cancel the download (asks first)"),
@@ -3028,8 +3147,8 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
 pub const RELEASES: &[(&str, &str, &str)] = &[
     (
         "0.14",
-        "aMule: una sección para controlar aMule o amuled (descargas, pausar, reanudar, links ed2k://) desde tubetui, la papelera con todo lo del sistema",
-        "aMule: a section to control aMule or amuled (downloads, pause, resume, ed2k:// links) from tubetui, a trash that lists everything the system has",
+        "aMule: una sección con solapas (descargas, búsqueda en la red, ajustes y carpetas) para controlar aMule o amuled desde tubetui, la papelera con todo lo del sistema",
+        "aMule: a section with tabs (downloads, network search, settings and folders) to control aMule or amuled from tubetui, a trash that lists everything the system has",
     ),
     (
         "0.13",

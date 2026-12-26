@@ -84,7 +84,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 25],
+    pub sections: [&'static str; 26],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -116,11 +116,11 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🔗", "🔎", "🔧", "🗑", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🔗", "🔎", "🖥", "🔧", "🗑", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝", "🕘", "🎞", "🔎", "🔢",
-        "🗂", "🗑",
+        "🗂", "🗑", "🔗", "🔌",
     ],
     logo: "❯_",
     tab: "🎬",
@@ -160,6 +160,7 @@ const NERD: Icons = Icons {
         "\u{f019}",
         "\u{f0c1}",
         "\u{f002}",
+        "\u{f233}",
         "\u{f013}",
         "\u{f1f8}",
         "\u{f013}",
@@ -171,7 +172,7 @@ const NERD: Icons = Icons {
         "\u{f051}", "\u{f130}", "\u{f04e}", "\u{f26c}", "\u{f2d2}", "\u{f1da}", "\u{f0ac}", "\u{f118}", "\u{f1fc}", "\u{f096}", "\u{f03e}", "\u{f245}", "\u{f11c}", "\u{f04b}", "\u{f0d0}",
         "\u{f0e7}", "\u{f0a1}", "\u{f03d}", "\u{f001}", "\u{f07b}", "\u{f02c}", "\u{f074}", "\u{f132}", "\u{f0f1}", "\u{f06e}", "\u{f10b}",
         "\u{f070}", "\u{f086}", "\u{f0f3}", "\u{f005}", "\u{f01b}", "\u{f019}", "\u{f021}", "\u{f048}", "\u{f044}", "\u{f1da}", "\u{f008}", "\u{f002}", "\u{f0cb}",
-        "\u{f0db}", "\u{f1f8}",
+        "\u{f0db}", "\u{f1f8}", "\u{f0c1}", "\u{f011}",
     ],
     logo: "\u{f120}",
     tab: "\u{f144}",
@@ -190,11 +191,11 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "⇅", "⌕", "⚙", "✗", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "⇅", "⌕", "≣", "⚙", "✗", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎", "◔", "▶", "⌕", "#",
-        "▭", "⌫",
+        "▭", "⌫", "⇅", "⏻",
     ],
     logo: "❯_",
     tab: "▶",
@@ -214,7 +215,7 @@ const UNICODE: Icons = Icons {
 
 /// `icons = "off"`: no pictures at all; the few marks that carry meaning are plain ASCII.
 const OFF: Icons = Icons {
-    sections: [""; 25],
+    sections: [""; 26],
     settings: [""; Setting::ALL.len()],
     logo: "",
     tab: "",
@@ -1389,6 +1390,10 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                     lang.pick("Añadir a la lista (nombre nuevo o existente):", "Add to the playlist (new or existing name):"),
                     files.len()
                 )),
+                Prompt::AmuleServer => Line::from(format!(
+                    " {} ",
+                    lang.pick("Servidor eD2k a agregar, ip:puerto (Enter):", "eD2k server to add, ip:port (Enter):")
+                )),
                 Prompt::AmuleSearch => Line::from(format!(
                     " {} ",
                     lang.pick("Buscar en la red de aMule (Enter):", "Search the aMule network (Enter):")
@@ -1639,6 +1644,10 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
                 let speed = downloads.iter().map(|d| d.speed).sum::<u64>();
                 format!(" {} · {count} · ⬇ {}/s ", breadcrumb.join(" › "), bytes_label(speed))
             }
+            Items::AmuleServers(_, on) => {
+                let on = on.as_deref().unwrap_or("—");
+                format!(" {} · {count} · {}: {on} ", breadcrumb.join(" › "), state.lang().pick("conectado a", "connected to"))
+            }
             Items::AmuleSearch(_) => {
                 let kind = amule_kind_label(state.amule_kind, state.lang());
                 format!(" {} · {count} · {kind} · {}: {} ", breadcrumb.join(" › "), state.lang().pick("orden", "sort"), state.amule_sort.label(state.lang()))
@@ -1712,6 +1721,7 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             muted(),
         ))],
         Items::AmuleSearch(found) => found.iter().map(|f| amule_result_row(f, state.lang())).collect(),
+        Items::AmuleServers(servers, on) => servers.iter().map(|s| amule_server_row(s, on.as_deref() == Some(&s.address()), state.lang())).collect(),
         Items::AmuleSettings(overview) => amule_setting_rows(state, overview.as_deref()),
         Items::Trash(entries) => entries
             .iter()
@@ -2182,6 +2192,28 @@ fn amule_kind_label(kind: crate::amule::SearchKind, lang: Lang) -> &'static str 
     }
 }
 
+/// 54874 → "54.9k", 24787884 → "24.8M".
+fn short(n: u64) -> String {
+    match n {
+        0..=9_999 => n.to_string(),
+        10_000..=999_999 => format!("{:.1}k", n as f64 / 1e3),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+/// An eD2k server: a mark if the daemon is on it, its people, files, answer time and address, then its name.
+fn amule_server_row(server: &crate::amule::Server, on: bool, lang: Lang) -> ListItem<'static> {
+    let (mark, style) = if on { ("●", green()) } else { ("○", muted()) };
+    ListItem::new(Line::from(vec![
+        Span::styled(format!(" {mark} "), Style::new().fg(style).bold()),
+        Span::styled(format!("{:>6} {} ", short(server.users), lang.pick("usuarios", "users")), fg()),
+        Span::styled(format!("{:>6} {} ", short(server.files), lang.pick("archivos", "files")), muted()),
+        Span::styled(format!("{:>5}ms ", server.ping), if server.ping == 0 { muted() } else if server.ping < 300 { green() } else { yellow() }),
+        Span::styled(format!("{:<22}", server.address()), muted()),
+        Span::styled(server.name.clone(), if on { green() } else { fg() }),
+    ]))
+}
+
 /// A file a search found: how many have it, its size and name.
 fn amule_result_row(file: &crate::amule::SearchResult, lang: Lang) -> ListItem<'static> {
     let (mark, style) = if file.known { ("✓", muted()) } else { (" ", fg()) };
@@ -2211,9 +2243,9 @@ fn amule_setting_rows(state: &State, overview: Option<&crate::amule::Overview>) 
     let limit = |kib: u64| if kib == 0 { lang.pick("sin límite", "unlimited").to_owned() } else { format!("{kib} KiB/s") };
     let (networks, speeds, incoming, temp, connected) = match overview {
         Some(o) => {
-            let c = o.status.connection;
+            let c = &o.status.connection;
             (
-                format!("ed2k: {} · Kad: {}", yes_no(c.ed2k_connected), yes_no(c.kad_connected)),
+                format!("ed2k: {}{} · Kad: {}", yes_no(c.ed2k_connected), c.server.as_ref().map_or(String::new(), |s| format!(" ({})", s.name)), yes_no(c.kad_connected)),
                 format!(
                     "⬇ {}/s ({})  ⬆ {}/s ({})",
                     bytes_label(o.status.download_speed),
@@ -2601,12 +2633,19 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 key("Enter", "descargar el archivo elegido", "download the selected file"),
                 back,
             ],
+            Some(Items::AmuleServers(..)) if !state.amule_guide_showing() => vec![
+                key("Enter", "conectarse a este servidor", "connect to this server"),
+                key("R", "bajar la lista de servidores otra vez", "download the server list again"),
+                key("n", "agregar un servidor (ip:puerto)", "add a server (ip:port)"),
+                key("x", "quitar el servidor de la lista", "remove the server from the list"),
+                back,
+            ],
             Some(Items::AmuleSettings(_)) => vec![
                 key("Enter", "cambiar la carpeta, conectar o limpiar", "change the folder, connect or clear"),
                 back,
             ],
-            Some(Items::Amule(_)) if state.amule_guide_showing() => vec![
-                key("Enter", "hacer el paso 2: activar el control remoto de aMule", "do step 2: turn on aMule's remote control"),
+            Some(Items::Amule(_) | Items::AmuleServers(..)) if state.amule_guide_showing() => vec![
+                key("Enter", "configurar y arrancar el daemon de aMule", "set up and start the aMule daemon"),
                 key("Y", "copiar el comando para pegarlo en una terminal", "copy the command to paste in a terminal"),
                 key("Ctrl+y r", "revisar de nuevo", "check again"),
                 back,
@@ -3055,10 +3094,8 @@ fn draw_system(frame: &mut Frame, state: &State, area: Rect) {
         if amuled.found.is_none() || version.starts_with("2.") {
             lines.push(indent(format!("aMule 3.x ({}): https://github.com/amule-org/amule/releases", lang.pick("mucho más rápido", "much faster"))));
         }
-        if std::env::consts::OS == "linux" {
-            lines.push(Line::from(format!("  {}", lang.pick("amuled al encender la compu:", "amuled at boot:"))).fg(muted()));
-            lines.push(indent(crate::amule::boot_command(path)));
-        }
+        let _ = path;
+        lines.push(Line::from(format!("  {}", lang.pick("Para que arranque solo: Configuración → Archivos → P2P.", "To have it start by itself: Settings → Files → P2P."))).fg(muted()));
     }
     lines.push(Line::from(""));
     let footer = match manager {
@@ -3172,8 +3209,8 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
 pub const RELEASES: &[(&str, &str, &str)] = &[
     (
         "0.14",
-        "aMule: una sección con solapas (descargas, búsqueda en la red, ajustes y carpetas) para controlar aMule o amuled desde tubetui, la papelera con todo lo del sistema",
-        "aMule: a section with tabs (downloads, network search, settings and folders) to control aMule or amuled from tubetui, a trash that lists everything the system has",
+        "Descargas P2P: un daemon de aMule (sin su ventana) con solapas de descargas, búsqueda, servidores y ajustes, configurado y arrancado desde tubetui, la papelera con todo lo del sistema",
+        "P2P downloads: an aMule daemon (no window) with tabs for downloads, search, servers and settings, set up and started from tubetui, a trash that lists everything the system has",
     ),
     (
         "0.13",

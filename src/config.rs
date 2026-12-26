@@ -44,8 +44,10 @@ pub struct AmuleConfig {
     pub incoming_dir: String,
     /// Folder for the parts of unfinished downloads (same rule).
     pub temp_dir: String,
-    /// Start `amuled` when tubetui needs it and it is not running (only for an address on this computer).
+    /// Start the daemon tubetui set up when it is not running and the P2P pages need it (a setting in the app).
     pub start_daemon: bool,
+    /// The daemon starts with the computer (a systemd user service; Linux). Set from the settings.
+    pub boot: bool,
 }
 
 impl Default for AmuleConfig {
@@ -56,7 +58,8 @@ impl Default for AmuleConfig {
             password_hash: String::new(),
             incoming_dir: String::new(),
             temp_dir: String::new(),
-            start_daemon: false,
+            start_daemon: true,
+            boot: false,
         }
     }
 }

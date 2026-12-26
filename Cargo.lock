@@ -25,9 +25,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "amule-ec"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fa0f8363524035f12df37a5f17b53ee639d3256d80537b4a4df553484d480d2"
+version = "0.2.0"
 dependencies = [
  "md5",
 ]

@@ -163,34 +163,30 @@ stays on top inside a tab too, with the open one highlighted.
 - **Music playlists**: `p` adds the song (or the marked ones) to a list: a panel
   shows the lists you have (`↑` `↓` or `Tab` pick one), or type a new name; they are plain `.m3u` files in tubetui's data folder. `Enter` opens
   one, `x` takes a song out of it (or deletes the list; the songs stay)
-- **P2P downloads** (menu entry): control an [aMule](https://www.amule.org/) or `amuled` (the eD2k
-  network) from tubetui. It lists the queue with progress, speed, sources and
-  a bar, and it refreshes by itself. `Enter` pauses or resumes, `n` adds an
-  `ed2k://` link, `x` cancels (asks first). `←` `→` switch tabs: *Downloads*,
-  *Search* (`/` looks for files in the eD2k or Kad network, `t` picks where,
-  `Enter` downloads one) and *Settings* (networks, speeds, and the download
-  and temporary folders, which you change with `Enter` and are saved to
-  `config.toml`; also connect or disconnect and clear the finished ones).
-  On a finished download, `Enter` plays it in tubetui's player (video or
-  music). If there is no daemon, the section says how to install it and how
-  to start it with the computer (the *System check* shows it too); with
-  `start_daemon = true` in `[amule]` tubetui starts `amuled` itself when the
-  address is on this computer. Works with aMule 2.3 and 3.0. tubetui does not download from
-  eD2k itself: aMule does, tubetui is its remote control, through the
-  [`amule-ec`](https://crates.io/crates/amule-ec) crate. In aMule turn on
-  *Preferences → Remote Controls → Accept external connections*, then in `config.toml`:
+- **P2P downloads** (menu entry, with tabs `←` `→`): downloads from the eD2k
+  network through an aMule *daemon* (`amuled`): you do not need aMule's window.
+  Install the daemon (a package of your system, or aMule 3.x, which downloads
+  much faster) and press `Enter` in the section: tubetui sets it up with its
+  own folders and ports (it does not touch an aMule you may already use),
+  starts it, and it connects by itself. Tabs:
+  - **Downloads**: the queue with progress, speed and sources, refreshed
+    by itself. `Enter` pauses or resumes, and plays a finished video or song in
+    tubetui's player; `n` adds an `ed2k://` link, `x` cancels (asks first).
+  - **Search**: `/` looks for files (`t` picks where: your server, all servers
+    or Kad), `o` sorts by sources, size, name or type, `Enter` downloads.
+  - **Servers**: the eD2k servers with users, files and ping, the connected
+    one marked; `Enter` connects to one, `n` adds one (`ip:port`), `x` removes
+    it, `R` downloads the list again.
+  - **Settings**: networks, speeds, and the download and temporary folders
+    (`Enter` changes them).
 
-  ```toml
-  [amule]
-  address = "127.0.0.1:4712"
-  password = "your password"        # or password_hash = the ECPassword line of amule.conf
-  incoming_dir = "/data/downloads"  # optional: finished files; sent to aMule
-  temp_dir = "/data/temp"           # optional: unfinished parts
-  ```
-
-  The folders are sent to aMule every time the section opens, only when they
-  differ. Put `incoming_dir` among your *My videos* folders to watch what
-  arrives. The connection is plain TCP: keep it on this computer or a tunnel
+  In *Settings → Files* two switches: start the daemon by itself when tubetui
+  needs it, and start it when the computer starts (Linux). If the daemon is not
+  there the section shows what to install, step by step. An aMule you already
+  run with its remote control on is used as it is. Works with aMule 2.3 and
+  3.x (2.3 cannot download the server list by itself). The connection is plain
+  TCP: keep it on this computer or a tunnel. Advanced: `[amule]` in `config.toml`
+  (`address`, `password`, `incoming_dir`, `temp_dir`)
 - **Trash**: what is in the system trash. `Enter` puts it back,
   `x` deletes it for good, `E` empties it, `space` marks several. By default
   it lists everything the system has; turn off *Trash: show everything the
@@ -599,7 +595,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
-| 0.14 | aMule: a section with tabs (downloads, network search, settings and folders) to control aMule or amuled from tubetui, a trash that lists everything the system has |
+| 0.14 | P2P downloads: an aMule daemon (no window) with tabs for downloads, search, servers and settings, set up and started from tubetui, a trash that lists everything the system has |
 | 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse, a music player with covers, spectrum and playlists, the trash bin |
 | 0.12 | history search, channel pictures, resizable columns |
 | 0.11 | thumbnails anywhere, YouTube's Watch later |

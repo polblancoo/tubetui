@@ -2,7 +2,7 @@
 //! from the eD2k network. The protocol lives in the `amule-ec` crate.
 
 use crate::config::AmuleConfig;
-pub use amule_ec::{Directories, Download, DownloadStatus, SearchKind, SearchResult, Status};
+pub use amule_ec::{Directories, Download, DownloadStatus, SearchKind, SearchResult, Server, Status};
 use amule_ec::{Client, SearchQuery};
 
 /// What a key does to a download.
@@ -14,12 +14,9 @@ pub enum Op {
     Cancel,
 }
 
-/// The message for a daemon that does not answer, with what to do about it.
+/// The message for a daemon that does not answer (the screen under it says what to do).
 fn unreachable(config: &AmuleConfig, why: &dyn std::fmt::Display) -> String {
-    format!(
-        "aMule {}: {why}. In aMule turn on Preferences → Remote Controls → Accept external connections, then set [amule] address and password in config.toml",
-        config.address
-    )
+    format!("aMule daemon does not answer at {} ({why})", effective(config).address)
 }
 
 /// The address is on this computer, so a daemon could be started for it.
@@ -28,28 +25,35 @@ fn is_local(address: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1")
 }
 
-/// `start_daemon` is on and nothing answers: starts `amuled` and waits a few seconds for its port.
-fn start_daemon(config: &AmuleConfig) -> bool {
-    if !config.start_daemon || !is_local(&config.address) {
+/// Nothing answers: starts the daemon tubetui set up and waits a few seconds for its port.
+/// `forced` starts it even with the setting off (the user just asked for it).
+fn start_daemon(config: &AmuleConfig, forced: bool) -> bool {
+    let managed = managed_dir().filter(|dir| dir.join("amule.conf").is_file());
+    let effective_address = effective(config).address;
+    if managed.is_none() || !(config.start_daemon || forced) || !is_local(&effective_address) {
         return false;
     }
     let Some(amuled) = crate::doctor::find("amuled") else { return false };
-    let started = std::process::Command::new(amuled)
+    let mut command = std::process::Command::new(amuled);
+    if let Some(dir) = &managed {
+        command.arg("-c").arg(dir);
+    }
+    let started = command
         .arg("--full-daemon")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
-    started && (0..12).any(|_| {
+    started && (0..16).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(500));
-        std::net::TcpStream::connect(config.address.trim()).is_ok()
+        std::net::TcpStream::connect(effective_address.trim()).is_ok()
     })
 }
 
 fn connect(config: &AmuleConfig) -> Result<Client, String> {
     match connect_once(config) {
-        Err(Unreachable(_)) if start_daemon(config) => connect_once(config),
+        Err(Unreachable(_)) if start_daemon(config, false) => connect_once(config),
         other => other,
     }
     .map_err(|Unreachable(message)| message)
@@ -72,12 +76,40 @@ fn connect_once(config: &AmuleConfig) -> Result<Client, Unreachable> {
     })
 }
 
-/// The command that starts the daemon with the computer, without root (Linux, systemd):
-/// a user service, kept running even before anybody logs in.
-pub fn boot_command(amuled: &str) -> String {
-    format!(
-        "mkdir -p ~/.config/systemd/user && printf '[Unit]\\nDescription=aMule daemon\\n\\n[Service]\\nExecStart={amuled}\\nRestart=on-failure\\n\\n[Install]\\nWantedBy=default.target\\n' > ~/.config/systemd/user/amuled.service && systemctl --user enable --now amuled && loginctl enable-linger \"$USER\""
-    )
+/// The systemd user service that runs the daemon tubetui set up.
+fn unit_text(amuled: &str, dir: &std::path::Path) -> String {
+    format!("[Unit]\nDescription=aMule daemon (set up by tubetui)\n\n[Service]\nExecStart={amuled} -c {}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n", dir.display())
+}
+
+/// Starts the daemon with the computer (Linux: a systemd user service, kept running even before anybody logs in),
+/// or stops doing it. What to say when it is done.
+pub fn set_boot(lang: crate::i18n::Lang, enable: bool) -> Result<String, String> {
+    if std::env::consts::OS != "linux" {
+        return Err(lang.pick("Esto solo funciona en Linux: en tu sistema, poné amuled entre los programas de inicio", "This only works on Linux: on your system, add amuled to the startup programs").into());
+    }
+    let run = |program: &str, args: &[&str]| -> Result<(), String> {
+        let status = std::process::Command::new(program).args(args).status().map_err(|e| format!("{program}: {e}"))?;
+        status.success().then_some(()).ok_or_else(|| format!("{program} {} failed", args.join(" ")))
+    };
+    let home = std::env::var("HOME").map_err(|e| e.to_string())?;
+    let unit = std::path::Path::new(&home).join(".config/systemd/user/amuled.service");
+    if !enable {
+        let _ = run("systemctl", &["--user", "disable", "amuled"]);
+        let _ = std::fs::remove_file(&unit);
+        let _ = run("systemctl", &["--user", "daemon-reload"]);
+        return Ok(lang.pick("El daemon ya no arranca con la compu", "The daemon no longer starts with the computer").into());
+    }
+    let dir = managed_dir().filter(|d| d.join("amule.conf").is_file()).ok_or_else(|| {
+        lang.pick("Primero configurá el daemon: en Descargas P2P apretá Enter", "Set the daemon up first: press Enter in P2P downloads").to_owned()
+    })?;
+    let amuled = crate::doctor::find("amuled").ok_or_else(|| lang.pick("Falta amuled", "amuled is missing").to_owned())?;
+    std::fs::create_dir_all(unit.parent().unwrap_or(std::path::Path::new("."))).map_err(|e| e.to_string())?;
+    std::fs::write(&unit, unit_text(&amuled.display().to_string(), &dir)).map_err(|e| format!("{}: {e}", unit.display()))?;
+    run("systemctl", &["--user", "daemon-reload"])?;
+    run("systemctl", &["--user", "enable", "amuled"])?;
+    // So it starts at boot, not only when I log in.
+    let _ = run("loginctl", &["enable-linger", &std::env::var("USER").unwrap_or_default()]);
+    Ok(lang.pick("El daemon arrancará con la compu", "The daemon will start with the computer").into())
 }
 
 /// What aMule's own `amule.conf` says about its remote control.
@@ -121,34 +153,107 @@ pub fn read_conf() -> Option<Conf> {
         .find_map(|path| std::fs::read_to_string(&path).ok().map(|text| parse_conf(path, &text)))
 }
 
-/// Sets `values` in `[section]` of an ini text: replaces a line that has the key, adds the others.
-fn set_conf_values(text: &str, section: &str, values: &[(&str, String)]) -> String {
-    let header = format!("[{section}]");
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let Some(start) = lines.iter().position(|l| l.trim() == header) else {
-        lines.push(header);
-        lines.extend(values.iter().map(|(k, v)| format!("{k}={v}")));
-        return lines.join("\n") + "\n";
-    };
-    let end = lines[start + 1..].iter().position(|l| l.trim_start().starts_with('[')).map_or(lines.len(), |i| start + 1 + i);
-    let mut missing = Vec::new();
-    for (key, value) in values {
-        match lines[start + 1..end].iter().position(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == *key)) {
-            Some(i) => lines[start + 1 + i] = format!("{key}={value}"),
-            None => missing.push(format!("{key}={value}")),
+/// Where the daemon tubetui sets up keeps its files (its own config, apart from any aMule of the user).
+pub fn managed_dir() -> Option<std::path::PathBuf> {
+    Some(directories::ProjectDirs::from("", "", "tubetui")?.data_dir().join("amule"))
+}
+
+/// The ports of that daemon: not aMule's usual ones, so it can live beside an aMule the user runs.
+const MANAGED_PORTS: (u16, u16, u16) = (14662, 14672, 14712);
+
+fn managed_conf() -> Option<Conf> {
+    let path = managed_dir()?.join("amule.conf");
+    let text = std::fs::read_to_string(&path).ok()?;
+    Some(parse_conf(path, &text))
+}
+
+/// The config with what is known filled in, so there is nothing to type: when `[amule]` has no password,
+/// the daemon tubetui set up is used, or else the aMule the user runs with its remote control on.
+fn effective(config: &AmuleConfig) -> AmuleConfig {
+    let mut config = config.clone();
+    if !config.password.is_empty() || !config.password_hash.trim().is_empty() {
+        return config;
+    }
+    let known = managed_conf().filter(|c| c.accept).or_else(|| read_conf().filter(|c| c.accept));
+    if let Some(conf) = known.filter(|c| !c.password_hash.is_empty()) {
+        config.password_hash = conf.password_hash;
+        if config.address.trim() == AmuleConfig::default().address {
+            config.address = format!("127.0.0.1:{}", conf.port);
         }
     }
-    for (i, line) in missing.into_iter().enumerate() {
-        lines.insert(start + 1 + i, line);
+    config
+}
+
+/// How a try to set the daemon up ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setup {
+    /// Configured now, and started.
+    Created,
+    /// It was configured already; started if it was not running.
+    Started,
+}
+
+/// The `amule.conf` of the daemon tubetui sets up: no window, the networks on, the remote control on
+/// with the md5 of a password nobody has to know.
+fn managed_conf_text(incoming: &str, temp: &str, password_hash: &str, download_lists: bool) -> String {
+    let (tcp, udp, ec) = MANAGED_PORTS;
+    // aMule 2.3 stops when it downloads the lists itself; 3.x does it well.
+    let urls = if download_lists {
+        "KadNodesUrl=http://upd.emule-security.org/nodes.dat\nEd2kServersUrl=http://upd.emule-security.org/server.met\n"
+    } else {
+        ""
+    };
+    format!(
+        "[eMule]\nPort={tcp}\nUDPPort={udp}\nIncomingDir={incoming}\nTempDir={temp}\nConnectToED2K=1\nConnectToKad=1\nAutoConnect=1\nReconnect=1\nAddServersFromServer=1\nAddServersFromClient=1\n{urls}[ExternalConnect]\nAcceptExternalConnections=1\nECAddress=127.0.0.1\nECPort={ec}\nECPassword={password_hash}\n[WebServer]\nEnabled=0\n"
+    )
+}
+
+/// Sets the daemon up (`amuled` only, no aMule window): its own folder and config, with the folders of
+/// `[amule]` or sensible ones, and starts it. The lists of servers and Kad nodes of an aMule the user has are copied.
+pub fn setup_managed(lang: crate::i18n::Lang, config: &AmuleConfig) -> Result<Setup, String> {
+    let Some(amuled) = crate::doctor::find("amuled") else {
+        return Err(lang.pick("Falta el daemon de aMule (amuled): instalalo con el comando de arriba (Y lo copia) y apretá Enter otra vez", "The aMule daemon (amuled) is missing: install it with the command above (Y copies it) and press Enter again").into());
+    };
+    let Some(dir) = managed_dir() else { return Err("no data folder".into()) };
+    let existed = dir.join("amule.conf").is_file();
+    if !existed {
+        let incoming = if config.incoming_dir.trim().is_empty() {
+            directories::UserDirs::new().and_then(|d| d.download_dir().map(|p| p.join("P2P"))).unwrap_or_else(|| dir.join("Incoming"))
+        } else {
+            config.incoming_dir.trim().into()
+        };
+        let temp = if config.temp_dir.trim().is_empty() { dir.join("Temp") } else { config.temp_dir.trim().into() };
+        let io = |e: std::io::Error| format!("{}: {e}", dir.display());
+        for folder in [&dir, &incoming, &temp] {
+            std::fs::create_dir_all(folder).map_err(io)?;
+        }
+        if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+            for file in ["server.met", "nodes.dat"] {
+                let _ = std::fs::copy(home.join(".aMule").join(file), dir.join(file));
+            }
+        }
+        let version = std::process::Command::new(&amuled)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .and_then(|o| crate::doctor::parse_version(crate::doctor::Tool::Amuled, &String::from_utf8_lossy(&o.stdout)));
+        let current_3 = version.is_some_and(|v| !v.starts_with("2."));
+        let text = managed_conf_text(&incoming.display().to_string(), &temp.display().to_string(), &hex_md5(&random_password()), current_3);
+        std::fs::write(dir.join("amule.conf"), text).map_err(io)?;
     }
-    lines.join("\n") + "\n"
+    if connect_once(config).is_ok() || start_daemon(config, true) {
+        return Ok(if existed { Setup::Started } else { Setup::Created });
+    }
+    Err(lang.pick("No pude arrancar el daemon de aMule", "I could not start the aMule daemon").into())
 }
 
 fn hex_md5(text: &str) -> String {
     format!("{:x}", md5::compute(text))
 }
 
-/// A password nobody has to remember: tubetui reads its hash back from `amule.conf`.
+/// A password nobody has to remember: tubetui reads its hash back from the daemon's `amule.conf`.
 fn random_password() -> String {
     use std::hash::{BuildHasher, Hasher};
     let part = || {
@@ -159,129 +264,47 @@ fn random_password() -> String {
     format!("{:016x}{:016x}", part(), part())
 }
 
-/// The config with what `amule.conf` says filled in: when nothing is set in `[amule]`, the port and the
-/// password of a running aMule are enough, so there is nothing to type.
-fn effective(config: &AmuleConfig) -> AmuleConfig {
-    let mut config = config.clone();
-    if config.password.is_empty()
-        && config.password_hash.trim().is_empty()
-        && let Some(conf) = read_conf()
-        && conf.accept
-        && !conf.password_hash.is_empty()
-    {
-        config.password_hash = conf.password_hash;
-        if config.address.trim() == AmuleConfig::default().address {
-            config.address = format!("127.0.0.1:{}", conf.port);
-        }
-    }
-    config
-}
-
-/// Is aMule (the program or the daemon) running now? Its file is only read when it starts, and written when it quits.
-fn amule_is_running() -> bool {
-    ["amule", "amuled"].iter().any(|name| {
-        std::process::Command::new("pgrep")
-            .args(["-x", name])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    })
-}
-
-/// How a try to turn the remote control on ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Setup {
-    /// Changed: aMule has to be opened again to take it.
-    Enabled,
-    /// It was on already.
-    AlreadyOn,
-}
-
-/// Turns aMule's remote control on in its `amule.conf` (with a copy of the file first) and gives it a password
-/// that tubetui reads back by itself. aMule has to be closed: it rewrites that file when it quits.
-pub fn enable_remote_control(lang: crate::i18n::Lang) -> Result<Setup, String> {
-    let Some(conf) = read_conf() else {
-        return Err(lang.pick("No encuentro la configuración de aMule: abrí aMule una vez, cerralo y apretá Enter otra vez", "I can't find aMule's settings: open aMule once, quit it and press Enter again").into());
-    };
-    enable_in(lang, &conf, amule_is_running())
-}
-
-fn enable_in(lang: crate::i18n::Lang, conf: &Conf, running: bool) -> Result<Setup, String> {
-    if conf.accept && !conf.password_hash.is_empty() {
-        return Ok(Setup::AlreadyOn);
-    }
-    if running {
-        return Err(lang.pick("aMule está abierto: cerralo del todo (si no, al salir borra el cambio) y apretá Enter otra vez", "aMule is open: quit it completely (or it undoes the change on exit) and press Enter again").into());
-    }
-    let text = std::fs::read_to_string(&conf.path).map_err(|e| format!("{}: {e}", conf.path.display()))?;
-    let backup = conf.path.with_extension("conf.tubetui-backup");
-    std::fs::write(&backup, &text).map_err(|e| format!("{}: {e}", backup.display()))?;
-    let hash = if conf.password_hash.is_empty() { hex_md5(&random_password()) } else { conf.password_hash.clone() };
-    let changed = set_conf_values(
-        &text,
-        "ExternalConnect",
-        &[("AcceptExternalConnections", "1".into()), ("ECAddress", "127.0.0.1".into()), ("ECPort", conf.port.to_string()), ("ECPassword", hash)],
-    );
-    std::fs::write(&conf.path, changed).map_err(|e| format!("{}: {e}", conf.path.display()))?;
-    Ok(Setup::Enabled)
-}
-
-/// What to tell someone whose aMule does not answer, short and in the order to do it.
+/// What to tell someone whose daemon does not answer, short and in the order to do it.
 pub fn setup_lines(
     lang: crate::i18n::Lang,
     daemon: Option<(&str, Option<&str>)>,
     install: Option<&str>,
-    os: &str,
-    address: &str,
-    conf: Option<&Conf>,
+    managed: Option<&std::path::Path>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let release = "https://github.com/amule-org/amule/releases";
-    match (conf, daemon) {
-        // aMule is there, but does not let tubetui in.
-        (Some(conf), _) if !conf.accept || conf.password_hash.is_empty() => {
-            lines.push(lang.pick("⚠ aMule está instalado, pero tiene apagado el control remoto: por eso tubetui no puede usarlo.", "⚠ aMule is installed, but its remote control is off: that is why tubetui cannot use it.").into());
+    match (daemon, managed) {
+        (None, _) => {
+            lines.push(lang.pick("⚠ Falta el daemon de aMule (amuled): es lo que descarga. No hace falta la ventana de aMule.", "⚠ The aMule daemon (amuled) is missing: it is what downloads. You do not need aMule's window.").into());
             lines.push(String::new());
-            lines.push(lang.pick("   1. Cerrá aMule del todo.", "   1. Quit aMule completely.").into());
-            lines.push(lang.pick("   2. Apretá Enter acá: tubetui lo activa solo (guarda una copia de tu configuración).", "   2. Press Enter here: tubetui turns it on by itself (it keeps a copy of your settings).").into());
-            lines.push(lang.pick("   3. Abrí aMule otra vez y volvé a esta pantalla (Ctrl+y r).", "   3. Open aMule again and come back to this screen (Ctrl+y r).").into());
-        }
-        // The remote control is on, but nobody answers: aMule is closed.
-        (Some(_), _) => {
-            lines.push(format!("⚠ {}", lang.pick(&format!("aMule no responde en {address}: ¿está abierto? Abrilo y volvé a esta pantalla (Ctrl+y r)."), &format!("aMule does not answer at {address}: is it open? Open it and come back to this screen (Ctrl+y r)."))));
-        }
-        // Nothing of aMule on this computer.
-        (None, None) => {
-            lines.push(lang.pick("⚠ No encuentro aMule en esta compu: hay que instalarlo.", "⚠ aMule is not installed on this computer: it has to be installed.").into());
-            lines.push(String::new());
+            lines.push(lang.pick("   1. Instalalo (la tecla Y copia el comando):", "   1. Install it (the Y key copies the command):").into());
             if let Some(command) = install {
-                lines.push(format!("   {}", lang.pick("Instalalo con (aMule 2.3.x de tu sistema):", "Install it with (your system's aMule 2.3.x):")));
                 lines.push(format!("      {command}"));
             }
-            lines.push(format!("   {} {release}", lang.pick("O aMule 3.x, que baja mucho más rápido:", "Or aMule 3.x, which downloads much faster:")));
-            lines.push(lang.pick("   Después abrilo una vez, cerralo y apretá Enter acá.", "   Then open it once, quit it and press Enter here.").into());
+            lines.push(format!("      {} {release}", lang.pick("o aMule 3.x, que baja mucho más rápido:", "or aMule 3.x, which downloads much faster:")));
+            lines.push(lang.pick("   2. Apretá Enter acá: tubetui lo configura y lo arranca solo.", "   2. Press Enter here: tubetui sets it up and starts it by itself.").into());
         }
-        (None, Some((path, version))) => {
-            lines.push(format!("✓ amuled {} ({path})", version.unwrap_or("?")));
-            lines.push(lang.pick("⚠ Falta abrirlo una vez (crea su configuración). Abrilo, cerralo y apretá Enter acá.", "⚠ It has to be run once (it makes its settings). Run it, quit it and press Enter here.").into());
+        (Some((path, version)), None) => {
+            lines.push(format!("✓ {} {} ({path})", lang.pick("Daemon de aMule encontrado:", "aMule daemon found:"), version.unwrap_or("?")));
+            lines.push(String::new());
+            lines.push(lang.pick("   Apretá Enter acá: tubetui lo configura y lo arranca solo. No hace falta abrir aMule.", "   Press Enter here: tubetui sets it up and starts it by itself. You do not need to open aMule.").into());
             if version.is_some_and(|v| v.starts_with("2.")) {
                 lines.push(format!("   {} {release}", lang.pick("Hay aMule 3.x, mucho más rápido:", "aMule 3.x is out, much faster:")));
             }
         }
+        (Some(_), Some(_)) => {
+            lines.push(lang.pick("⚠ El daemon de aMule no está corriendo.", "⚠ The aMule daemon is not running.").into());
+            lines.push(String::new());
+            lines.push(lang.pick("   Apretá Enter acá para arrancarlo.", "   Press Enter here to start it.").into());
+        }
     }
     lines.push(String::new());
-    lines.push(lang.pick("Opcional: que aMule arranque solo", "Optional: have aMule start by itself").into());
-    if os == "linux" {
-        lines.push(lang.pick("   • al encender la compu (daemon, sin ventana):", "   • with the computer (daemon, no window):").into());
-        lines.push(format!("      {}", boot_command(daemon.map_or("$(command -v amuled)", |(path, _)| path))));
-    }
-    lines.push(lang.pick("   • al abrir tubetui: en config.toml  [amule]  start_daemon = true", "   • when tubetui opens: in config.toml  [amule]  start_daemon = true").into());
+    lines.push(lang.pick("Después, en Configuración → Archivos, podés hacer que el daemon arranque solo (al abrir tubetui o al encender la compu).", "Later, in Settings → Files, you can have the daemon start by itself (when tubetui opens or the computer starts).").into());
     lines
 }
 
 /// `setup_lines` for this machine.
-pub fn setup_help(lang: crate::i18n::Lang, config: &AmuleConfig) -> Vec<String> {
+pub fn setup_help(lang: crate::i18n::Lang) -> Vec<String> {
     let os = std::env::consts::OS;
     let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let manager = crate::doctor::manager(os, &release);
@@ -297,9 +320,8 @@ pub fn setup_help(lang: crate::i18n::Lang, config: &AmuleConfig) -> Vec<String> 
         (path, version)
     });
     let install = crate::doctor::install_command(crate::doctor::Tool::Amuled, manager);
-    let conf = read_conf();
-    let address = effective(config).address;
-    setup_lines(lang, found.as_ref().map(|(p, v)| (p.as_str(), v.as_deref())), install.as_deref(), os, &address, conf.as_ref())
+    let managed = managed_dir().filter(|dir| dir.join("amule.conf").is_file());
+    setup_lines(lang, found.as_ref().map(|(p, v)| (p.as_str(), v.as_deref())), install.as_deref(), managed.as_deref())
 }
 
 /// The folders to send: the configured ones that differ from what aMule has.
@@ -501,6 +523,66 @@ pub fn sort_results(found: &mut [SearchResult], sort: ResultSort) {
     }
 }
 
+/// What a key does to the list of servers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerOp {
+    Connect(Server),
+    Remove(Server),
+    /// `ip:port`.
+    Add(String),
+    /// Download the list again from the internet.
+    Update,
+}
+
+/// The list the daemon gets when asked to update (the one aMule itself offers).
+const SERVERS_URL: &str = "http://upd.emule-security.org/server.met";
+
+/// The servers the daemon knows, the busiest first, and the address of the one it is on.
+pub fn servers(config: &AmuleConfig) -> Result<(Vec<Server>, Option<String>), String> {
+    let mut client = connect(config)?;
+    let fail = |e: amule_ec::Error| format!("aMule: {e}");
+    let mut list = client.servers().map_err(fail)?;
+    list.sort_by_key(|s| std::cmp::Reverse(s.users));
+    let on = client.status().map_err(fail)?.connection.server.map(|s| s.address());
+    Ok((list, on))
+}
+
+pub fn server_op(config: &AmuleConfig, lang: crate::i18n::Lang, op: ServerOp) -> Result<String, String> {
+    let fail = |e: amule_ec::Error| format!("aMule: {e}");
+    match op {
+        ServerOp::Update => {
+            // aMule 2.3 stops when it fetches the list itself.
+            let old = is_local(&effective(config).address)
+                && crate::doctor::find("amuled").is_some_and(|path| {
+                    std::process::Command::new(path)
+                        .arg("--version")
+                        .stderr(std::process::Stdio::null())
+                        .output()
+                        .ok()
+                        .and_then(|o| crate::doctor::parse_version(crate::doctor::Tool::Amuled, &String::from_utf8_lossy(&o.stdout)))
+                        .is_some_and(|v| v.starts_with("2."))
+                });
+            if old {
+                return Err(lang.pick("aMule 2.3 se cae al bajar la lista: con aMule 3.x anda (ver Descargas P2P)", "aMule 2.3 crashes when it downloads the list: it works with aMule 3.x (see P2P downloads)").into());
+            }
+            connect(config)?.update_servers_from_url(SERVERS_URL).map_err(fail)?;
+            Ok(lang.pick("bajando la lista de servidores…", "downloading the server list…").into())
+        }
+        ServerOp::Connect(server) => {
+            connect(config)?.connect_server(&server).map_err(fail)?;
+            Ok(format!("{} {}…", lang.pick("conectando a", "connecting to"), server.name))
+        }
+        ServerOp::Remove(server) => {
+            connect(config)?.remove_server(&server).map_err(fail)?;
+            Ok(format!("{} {}", lang.pick("servidor quitado:", "server removed:"), server.name))
+        }
+        ServerOp::Add(address) => {
+            connect(config)?.add_server(address.trim(), "").map_err(fail)?;
+            Ok(lang.pick("servidor agregado", "server added").into())
+        }
+    }
+}
+
 /// Starts downloading a file a search found.
 pub fn download_result(config: &AmuleConfig, hash: &[u8; 16]) -> Result<(), String> {
     connect(config)?.download_result(hash).map_err(|e| format!("aMule: {e}"))
@@ -545,56 +627,34 @@ mod tests {
         assert_eq!(client.directories().unwrap(), before);
     }
 
-    const OFF: &str = "[eMule]\nPort=4662\n[ExternalConnect]\nUseSrcSeeds=0\nAcceptExternalConnections=0\nECAddress=\n[WebServer]\nPort=4711\n";
-
     #[test]
-    fn the_remote_control_is_read_from_and_set_in_amule_conf() {
-        let conf = parse_conf("/x/amule.conf".into(), OFF);
-        assert!(!conf.accept && conf.port == 4712 && conf.password_hash.is_empty(), "{conf:?}");
-        let on = set_conf_values(OFF, "ExternalConnect", &[("AcceptExternalConnections", "1".into()), ("ECPort", "4712".into()), ("ECPassword", "abc".into())]);
-        let conf = parse_conf("/x/amule.conf".into(), &on);
-        assert!(conf.accept && conf.password_hash == "abc", "{on}");
-        assert!(on.contains("[WebServer]\nPort=4711"), "other sections are left alone: {on}");
-        assert_eq!(on.matches("AcceptExternalConnections").count(), 1, "replaced, not repeated");
-        let bare = set_conf_values("[eMule]\nPort=1\n", "ExternalConnect", &[("ECPort", "9".into())]);
-        assert!(bare.ends_with("[ExternalConnect]\nECPort=9\n"), "{bare}");
+    fn the_daemon_config_has_the_networks_and_the_remote_control_on() {
+        let text = managed_conf_text("/in", "/tmp", "abc", true);
+        let conf = parse_conf("/x".into(), &text);
+        assert!(conf.accept && conf.port == 14712 && conf.password_hash == "abc", "{text}");
+        assert!(text.contains("ConnectToED2K=1") && text.contains("ConnectToKad=1") && text.contains("IncomingDir=/in"), "{text}");
+        assert!(text.contains("Ed2kServersUrl="), "3.x downloads its lists");
+        assert!(!managed_conf_text("/in", "/tmp", "abc", false).contains("Url="), "2.3 stops when it does: it gets the copied lists");
         assert_eq!(hex_md5("test"), "098f6bcd4621d373cade4e832627b4f6");
-    }
-
-    #[test]
-    fn turning_the_remote_control_on_keeps_a_copy_and_refuses_while_amule_is_open() {
-        let dir = std::env::temp_dir().join(format!("tubetui-amule-conf-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("amule.conf");
-        std::fs::write(&path, OFF).unwrap();
-        let conf = parse_conf(path.clone(), OFF);
-        assert!(enable_in(crate::i18n::Lang::Es, &conf, true).unwrap_err().contains("aMule está abierto"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), OFF, "nothing changed while it is open");
-        assert_eq!(enable_in(crate::i18n::Lang::Es, &conf, false), Ok(Setup::Enabled));
-        let now = parse_conf(path.clone(), &std::fs::read_to_string(&path).unwrap());
-        assert!(now.accept && now.password_hash.len() == 32, "{now:?}");
-        assert_eq!(std::fs::read_to_string(dir.join("amule.conf.tubetui-backup")).unwrap(), OFF);
-        assert_eq!(enable_in(crate::i18n::Lang::Es, &now, true), Ok(Setup::AlreadyOn), "already on: nothing to do, open or not");
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_ne!(random_password(), random_password());
     }
 
     #[test]
     fn the_guide_says_what_to_do_next_in_each_case() {
         use crate::i18n::Lang;
-        let off = parse_conf("/x".into(), OFF);
-        let on = parse_conf("/x".into(), &set_conf_values(OFF, "ExternalConnect", &[("AcceptExternalConnections", "1".into()), ("ECPassword", "abc".into())]));
-        let text = |conf: Option<&Conf>, daemon: Option<(&str, Option<&str>)>| {
-            setup_lines(Lang::En, daemon, Some("sudo apt install amule-daemon"), "linux", "127.0.0.1:4712", conf).join("\n")
+        let dir = std::path::Path::new("/data/amule");
+        let text = |daemon: Option<(&str, Option<&str>)>, managed: Option<&std::path::Path>| {
+            setup_lines(Lang::En, daemon, Some("sudo apt install amule-daemon"), managed).join("\n")
         };
-        let turn_on = text(Some(&off), None);
-        assert!(turn_on.contains("remote control is off") && turn_on.contains("Press Enter here"), "{turn_on}");
-        let closed = text(Some(&on), None);
-        assert!(closed.contains("is it open?") && !closed.contains("Press Enter"), "{closed}");
         let none = text(None, None);
-        assert!(none.contains("not installed") && none.contains("sudo apt install amule-daemon") && none.contains("amule-org/amule/releases"), "{none}");
-        assert!(none.contains("systemctl --user enable --now amuled") && none.contains("start_daemon = true"), "{none}");
-        let old = text(None, Some(("/usr/bin/amuled", Some("2.3.3"))));
-        assert!(old.contains("amuled 2.3.3") && old.contains("3.x is out"), "{old}");
+        assert!(none.contains("is missing") && none.contains("sudo apt install amule-daemon") && none.contains("amule-org/amule/releases"), "{none}");
+        assert!(none.contains("Press Enter here") && none.contains("Settings → Files"), "{none}");
+        let found = text(Some(("/usr/bin/amuled", Some("2.3.3"))), None);
+        assert!(found.contains("found: 2.3.3") && found.contains("3.x is out") && found.contains("do not need to open aMule"), "{found}");
+        let stopped = text(Some(("/opt/amuled", Some("3.0.1"))), Some(dir));
+        assert!(stopped.contains("not running"), "{stopped}");
+        let unit = unit_text("/opt/amuled", dir);
+        assert!(unit.contains("ExecStart=/opt/amuled -c /data/amule") && unit.contains("WantedBy=default.target"), "{unit}");
     }
 
     #[test]

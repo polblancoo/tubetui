@@ -122,34 +122,31 @@ vuelve.
 - **Listas de música**: `p` agrega la canción (o las marcadas) a una lista con
   el nombre que quieras; son archivos `.m3u` comunes. `Enter` la abre, `x`
   saca una canción (o borra la lista; las canciones quedan)
-- **Descargas P2P** (entrada del menú): controlá un [aMule](https://www.amule.org/) o `amuled` (la red
-  eD2k) desde tubetui. Lista la cola con progreso, velocidad, fuentes y una
-  barra, y se actualiza sola. `Enter` pausa o reanuda, `n` agrega un link
-  `ed2k://`, `x` cancela (pide confirmar). `←` `→` cambian de solapa:
-  *Descargas*, *Búsqueda* (`/` busca archivos en la red eD2k o Kad, `t` elige
-  dónde, `Enter` descarga uno) y *Ajustes* (redes, velocidades y las carpetas
-  de descargas y temporales, que se cambian con `Enter` y quedan en
-  `config.toml`; también conectar o desconectar y limpiar las terminadas).
-  En una descarga terminada, `Enter` la reproduce en el reproductor de tubetui
-  (video o música). Si no hay daemon, la sección explica cómo instalarlo y
-  cómo arrancarlo con la compu (la *Revisión del sistema* también lo muestra);
-  con `start_daemon = true` en `[amule]` tubetui arranca `amuled` solo cuando
-  la dirección es de esta compu. Sirve con aMule 2.3 y 3.0. tubetui no descarga de eD2k: lo
-  hace aMule, tubetui es su control remoto, con la crate
-  [`amule-ec`](https://crates.io/crates/amule-ec). En aMule activá
-  *Preferencias → Control remoto → Aceptar conexiones externas* y en `config.toml`:
+- **Descargas P2P** (entrada del menú, con solapas `←` `→`): descargas de la
+  red eD2k con un *daemon* de aMule (`amuled`): no hace falta la ventana de
+  aMule. Instalá el daemon (un paquete de tu sistema, o aMule 3.x, que baja
+  mucho más rápido) y apretá `Enter` en la sección: tubetui lo configura con
+  sus propias carpetas y puertos (no toca un aMule que ya uses), lo arranca y
+  se conecta solo. Solapas:
+  - **Descargas**: la cola con progreso, velocidad y fuentes, que se refresca
+    sola. `Enter` pausa o reanuda, y reproduce en el reproductor de tubetui un
+    video o una canción ya terminados; `n` agrega un link `ed2k://`, `x`
+    cancela (pide confirmar).
+  - **Buscar**: `/` busca archivos (`t` elige dónde: tu servidor, todos o Kad),
+    `o` ordena por fuentes, tamaño, nombre o tipo, `Enter` descarga.
+  - **Servidores**: los servidores eD2k con usuarios, archivos y ping, el
+    conectado marcado; `Enter` se conecta a uno, `n` agrega uno (`ip:puerto`),
+    `x` lo quita, `R` baja la lista otra vez.
+  - **Ajustes**: redes, velocidades y las carpetas de descargas y temporales
+    (`Enter` las cambia).
 
-  ```toml
-  [amule]
-  address = "127.0.0.1:4712"
-  password = "tu contraseña"        # o password_hash = la línea ECPassword de amule.conf
-  incoming_dir = "/datos/descargas" # opcional: archivos terminados; se le manda a aMule
-  temp_dir = "/datos/temp"          # opcional: partes sin terminar
-  ```
-
-  Las carpetas se le mandan a aMule cada vez que abrís la sección, solo si
-  difieren. Poné `incoming_dir` entre tus carpetas de *Mis videos* para ver lo
-  que llega. La conexión es TCP sin cifrar: dejala en esta computadora o en un túnel
+  En *Configuración → Archivos* hay dos interruptores: arrancar el daemon solo
+  cuando tubetui lo necesita, y arrancarlo al encender la compu (Linux). Si el
+  daemon no está, la sección muestra qué instalar, paso a paso. Un aMule que ya
+  uses con el control remoto activado se usa tal cual. Sirve con aMule 2.3 y
+  3.x (la 2.3 no puede bajar sola la lista de servidores). La conexión es TCP
+  sin cifrar: dejala en esta compu o en un túnel. Avanzado: `[amule]` en
+  `config.toml` (`address`, `password`, `incoming_dir`, `temp_dir`)
 - **Papelera**: lo que hay en la papelera del sistema. `Enter` lo
   devuelve, `x` lo borra para siempre, `E` la vacía, `espacio` marca varios.
   Por defecto lista todo lo que tiene el sistema; apagá *Papelera: mostrar todo lo
@@ -275,7 +272,7 @@ están en la [página de releases](https://github.com/polblancoo/tubetui/release
 
 | Versión | Qué trajo |
 |---|---|
-| 0.14 | aMule: una sección con solapas (descargas, búsqueda en la red, ajustes y carpetas) para controlar aMule o amuled desde tubetui, la papelera con todo lo del sistema |
+| 0.14 | Descargas P2P: un daemon de aMule (sin su ventana) con solapas de descargas, búsqueda, servidores y ajustes, configurado y arrancado desde tubetui, la papelera con todo lo del sistema |
 | 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse, reproductor de música con portadas, espectro y listas, papelera |
 | 0.12 | buscar en el historial, fotos de canales, columnas ajustables |
 | 0.11 | miniaturas en cualquier terminal, Ver más tarde de YouTube |

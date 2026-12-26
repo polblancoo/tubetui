@@ -13,7 +13,7 @@ categories = ["command-line-utilities", "multimedia::video"]
 exclude = ["/.github", "/ConfigSeed.toml", "/docs", "/packaging", "/Informes"]
 
 [dependencies]
-amule-ec = "0.1"
+amule-ec = { version = "0.2", path = "../amule-ec" }
 md5 = "0.7"
 anyhow = "1.0.104"
 base64 = "0.22"

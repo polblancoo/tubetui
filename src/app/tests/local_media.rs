@@ -528,6 +528,20 @@ fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     assert_eq!(s.update(Action::Enter), vec![Effect::AmuleGet([7; 16])], "Enter downloads what is selected");
     s.update(Action::AmuleSearched(Ok(vec![found(true)])));
     assert!(s.update(Action::Enter).is_empty(), "one aMule already has is not asked for twice");
+    // → the servers page lists them, and R downloads the list again.
+    let id = match s.update(Action::SubTab(1)).as_slice() {
+        [Effect::ListAmuleServers { id }] => *id,
+        other => panic!("{other:?}"),
+    };
+    let server = crate::amule::Server { ip: [1, 2, 3, 4], port: 4661, name: "srv".into(), ..Default::default() };
+    s.update(Action::Loaded(id, Ok(Items::AmuleServers(vec![server.clone()], None))));
+    assert_eq!(s.amule_tab(), Some(AmuleTab::Servers));
+    assert_eq!(s.update(Action::Enter), vec![Effect::AmuleServerOp(crate::amule::ServerOp::Connect(server.clone()))]);
+    assert_eq!(s.update(Action::Trash), vec![Effect::AmuleServerOp(crate::amule::ServerOp::Remove(server))]);
+    assert_eq!(s.update(Action::UpdateAmuleServers), vec![Effect::AmuleServerOp(crate::amule::ServerOp::Update)]);
+    s.update(Action::AddEd2kLink);
+    assert!(matches!(s.prompt, Some(Prompt::AmuleServer)), "n asks for a server's ip:port here");
+    s.prompt = None;
     // → the settings page reads aMule.
     assert_eq!(s.update(Action::SubTab(1)), vec![Effect::AmuleOverview]);
     assert_eq!(s.amule_tab(), Some(AmuleTab::Settings));

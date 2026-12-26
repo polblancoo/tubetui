@@ -616,10 +616,16 @@ impl Runtime {
                 dirty = true;
             }
             self.update_music();
-            if self.state.amule_on_screen() && Instant::now() >= self.amule_next {
+            if Instant::now() >= self.amule_next
+                && let Some(effect) = self.state.amule_poll_effect()
+            {
                 self.amule_next = Instant::now() + AMULE_POLL;
                 let config = self.state.config.amule.clone();
-                self.background(move || Action::AmulePolled(tubetui::amule::poll(&config)));
+                if effect == Effect::ReadAmuleServers {
+                    self.background(move || Action::AmuleServersRead(tubetui::amule::servers(&config)));
+                } else {
+                    self.background(move || Action::AmulePolled(tubetui::amule::poll(&config)));
+                }
             }
             if self.music_animating {
                 dirty = true;
@@ -1215,12 +1221,36 @@ impl Runtime {
                         }
                         // Not there: the list opens empty, with how to get aMule going, and the reason.
                         Err(error) => {
-                            let _ = tx.send(Action::AmuleHelp(tubetui::amule::setup_help(lang, &config)));
+                            let _ = tx.send(Action::AmuleHelp(tubetui::amule::setup_help(lang)));
                             let _ = tx.send(Action::Loaded(id, Ok(Items::Amule(Vec::new()))));
                             Action::AmuleChanged(Err(error))
                         }
                     }
                 });
+            }
+            Effect::ListAmuleServers { id } => {
+                let config = self.state.config.amule.clone();
+                self.amule_next = Instant::now() + AMULE_POLL;
+                let (tx, lang) = (self.tx.clone(), self.state.lang());
+                self.background(move || match tubetui::amule::servers(&config) {
+                    Ok((servers, on)) => {
+                        let _ = tx.send(Action::AmuleHelp(Vec::new()));
+                        Action::Loaded(id, Ok(Items::AmuleServers(servers, on)))
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Action::AmuleHelp(tubetui::amule::setup_help(lang)));
+                        let _ = tx.send(Action::Loaded(id, Ok(Items::AmuleServers(Vec::new(), None))));
+                        Action::AmuleChanged(Err(error))
+                    }
+                });
+            }
+            Effect::ReadAmuleServers => {
+                let config = self.state.config.amule.clone();
+                self.background(move || Action::AmuleServersRead(tubetui::amule::servers(&config)));
+            }
+            Effect::AmuleServerOp(op) => {
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || Action::AmuleChanged(tubetui::amule::server_op(&config, lang, op)));
             }
             Effect::PollAmule => {
                 let config = self.state.config.amule.clone();
@@ -1266,7 +1296,7 @@ impl Runtime {
                 let (tx, lang) = (self.tx.clone(), self.state.lang());
                 self.background(move || {
                     let overview = tubetui::amule::overview(&config);
-                    let help = if overview.is_err() { tubetui::amule::setup_help(lang, &config) } else { Vec::new() };
+                    let help = if overview.is_err() { tubetui::amule::setup_help(lang) } else { Vec::new() };
                     let _ = tx.send(Action::AmuleHelp(help));
                     Action::AmuleOverview(overview)
                 });
@@ -1288,9 +1318,13 @@ impl Runtime {
                     }))
                 });
             }
-            Effect::AmuleSetup => {
+            Effect::AmuleBoot(enable) => {
                 let lang = self.state.lang();
-                self.background(move || Action::AmuleSetupDone(tubetui::amule::enable_remote_control(lang)));
+                self.background(move || Action::AmuleBootDone { enable, result: tubetui::amule::set_boot(lang, enable) });
+            }
+            Effect::AmuleSetup => {
+                let (lang, config) = (self.state.lang(), self.state.config.amule.clone());
+                self.background(move || Action::AmuleSetupDone(tubetui::amule::setup_managed(lang, &config)));
             }
             Effect::AmulePlay(name) => {
                 let config = self.state.config.amule.clone();

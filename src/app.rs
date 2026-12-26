@@ -82,6 +82,8 @@ pub enum Section {
     P2pDownloads,
     /// P2P: look for files in the network.
     P2pSearch,
+    /// P2P: the servers of the network, to connect to one.
+    P2pServers,
     /// P2P: the network's state, speeds and the folders.
     P2pSettings,
     /// The system trash: put things back, or free the disk for good.
@@ -110,7 +112,7 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
@@ -131,6 +133,7 @@ impl Section {
         Self::Descargas,
         Self::P2pDownloads,
         Self::P2pSearch,
+        Self::P2pServers,
         Self::P2pSettings,
         Self::Papelera,
         Self::Configuracion,
@@ -150,7 +153,7 @@ impl Section {
 
     pub fn group(self) -> Group {
         match self {
-            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::P2pDownloads | Self::P2pSearch | Self::P2pSettings | Self::Papelera => Group::Local,
+            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::P2pDownloads | Self::P2pSearch | Self::P2pServers | Self::P2pSettings | Self::Papelera => Group::Local,
             Self::Configuracion | Self::AcercaDe | Self::Salir => Group::App,
             _ => Group::YouTube,
         }
@@ -177,6 +180,7 @@ impl Section {
             Self::Descargas => ("Descargas", "Downloads"),
             Self::P2pDownloads => ("Descargas P2P", "P2P downloads"),
             Self::P2pSearch => ("Buscar P2P", "P2P search"),
+            Self::P2pServers => ("Servidores P2P", "P2P servers"),
             Self::P2pSettings => ("Ajustes P2P", "P2P settings"),
             Self::Papelera => ("Papelera", "Trash"),
             Self::ListasMusica => ("Listas de música", "Music playlists"),
@@ -215,7 +219,7 @@ impl Hub {
             Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
             Self::Library => &[VerDespues, Cola, Historial, MisListas],
             Self::Local => &[MisVideos, MiMusica, ListasMusica, Descargas, Papelera],
-            Self::P2p => &[P2pDownloads, P2pSearch, P2pSettings],
+            Self::P2p => &[P2pDownloads, P2pSearch, P2pServers, P2pSettings],
             Self::Settings => &[Configuracion, AcercaDe],
         }
     }
@@ -254,6 +258,10 @@ pub enum Setting {
     RestoreTabs,
     TabsBar,
     WholeTrash,
+    /// Start the aMule daemon by itself when the P2P pages need it.
+    AmuleDaemon,
+    /// Start the aMule daemon when the computer starts (Linux).
+    AmuleBoot,
     SyncYoutubeHistory,
     AppLang,
     Icons,
@@ -291,7 +299,7 @@ pub enum Setting {
 }
 
 impl Setting {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 53] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -343,6 +351,8 @@ impl Setting {
         Self::Results,
         Self::TabsBar,
         Self::WholeTrash,
+        Self::AmuleDaemon,
+        Self::AmuleBoot,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -366,6 +376,8 @@ impl Setting {
             Self::RestoreTabs => ("Recuperar las pestañas al abrir", "Restore tabs on startup"),
             Self::TabsBar => ("Barra de pestañas arriba, también con el menú", "Tab bar on top, also with the menu"),
             Self::WholeTrash => ("Papelera: mostrar todo lo del sistema", "Trash: show everything the system has"),
+            Self::AmuleDaemon => ("P2P: arrancar el daemon de aMule solo", "P2P: start the aMule daemon by itself"),
+            Self::AmuleBoot => ("P2P: arrancar el daemon al encender la compu", "P2P: start the daemon when the computer starts"),
             Self::Keys => ("Atajos propios (se escriben en config.toml)", "Your own shortcuts (written in config.toml)"),
             Self::SyncYoutubeHistory => {
                 ("Marcar como vistos en YouTube los videos terminados", "Mark finished videos watched on YouTube")
@@ -446,7 +458,7 @@ impl SettingsGroup {
             ],
             Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious, SearchStart, Results],
             Self::Look => &[AppLang, Theme, Icons, Border, TabsBar, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
-            Self::Files => &[VideoDirs, MusicDirs, DownloadDir, WholeTrash, Proxy],
+            Self::Files => &[VideoDirs, MusicDirs, DownloadDir, WholeTrash, AmuleDaemon, AmuleBoot, Proxy],
             Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
         }
     }
@@ -488,6 +500,7 @@ impl Scope {
 pub enum AmuleTab {
     Downloads,
     Search,
+    Servers,
     Settings,
 }
 
@@ -531,6 +544,8 @@ pub enum Prompt {
     AmuleLink,
     /// What to look for in the eD2k network.
     AmuleSearch,
+    /// `ip:port` of an eD2k server to add.
+    AmuleServer,
     /// The folder aMule puts finished downloads in.
     AmuleIncoming,
     /// The folder aMule keeps the parts of unfinished downloads in.
@@ -949,8 +964,14 @@ pub enum Action {
     AmuleSearched(Result<Vec<crate::amule::SearchResult>, String>),
     /// What the Settings tab of aMule shows, read again.
     AmuleOverview(Result<crate::amule::Overview, String>),
+    /// The servers read again in the background, for the list on screen.
+    AmuleServersRead(Result<(Vec<crate::amule::Server>, Option<String>), String>),
+    /// `R` in the servers: download the list again.
+    UpdateAmuleServers,
     /// How to get aMule going, or nothing once it answers.
     AmuleHelp(Vec<String>),
+    /// The daemon was set to start with the computer (or not): what to say, or why not.
+    AmuleBootDone { enable: bool, result: Result<String, String> },
     /// The step of the guide was tried: turned on, already on, or why not.
     AmuleSetupDone(Result<crate::amule::Setup, String>),
     /// Where a finished download is (asked to play it).
@@ -1167,6 +1188,12 @@ pub enum Effect {
     PurgeTrash(Vec<String>),
     /// Read aMule's download queue.
     ListAmule { id: u64 },
+    /// Read the servers the daemon knows.
+    ListAmuleServers { id: u64 },
+    /// The same, quietly, for the list on screen.
+    ReadAmuleServers,
+    /// Connect to a server, remove one, add one or update the list.
+    AmuleServerOp(crate::amule::ServerOp),
     /// Read it again for the list on screen, quietly.
     PollAmule,
     /// Pause, resume or cancel these downloads (by hash).
@@ -1187,8 +1214,10 @@ pub enum Effect {
     AmuleClear,
     /// Find a finished download on disk, to play it.
     AmulePlay(String),
-    /// Turn aMule's remote control on in its config (the first step of the guide).
+    /// Set the daemon up and start it (the step of the guide).
     AmuleSetup,
+    /// Start the daemon with the computer, or stop doing it.
+    AmuleBoot(bool),
     ScanBrowsers {
         id: u64,
     },
@@ -1893,6 +1922,14 @@ impl State {
                 let (es, en) = on_off(self.config.ui.whole_trash);
                 self.tr(es, en).into()
             }
+            Setting::AmuleDaemon => {
+                let (es, en) = on_off(self.config.amule.start_daemon);
+                self.tr(es, en).into()
+            }
+            Setting::AmuleBoot => {
+                let (es, en) = on_off(self.config.amule.boot);
+                self.tr(es, en).into()
+            }
             Setting::OneVideo => {
                 let (es, en) = on_off(player.one_video);
                 self.tr(es, en).into()
@@ -2035,6 +2072,7 @@ impl State {
                 | Effect::ScanMedia { id, .. }
                 | Effect::ListTrash { id }
                 | Effect::ListAmule { id }
+                | Effect::ListAmuleServers { id }
                 | Effect::ListMusicLists { id }
                 | Effect::ReadMusicList { id, .. }
                 | Effect::Search { id, next: None, .. }
@@ -2424,19 +2462,37 @@ impl State {
             }
             Action::CycleAmuleKind => {}
             Action::AmuleHelp(lines) => self.amule_help = lines,
+            Action::AmuleServersRead(result) => self.amule_servers_read(result),
+            Action::UpdateAmuleServers if self.amule_tab() == Some(AmuleTab::Servers) => {
+                self.status = self.tr("Bajando la lista de servidores…", "Downloading the server list…").into();
+                return vec![Effect::AmuleServerOp(crate::amule::ServerOp::Update)];
+            }
+            Action::UpdateAmuleServers => {}
             Action::AmuleFile(result) => return self.amule_file(result),
-            Action::AmuleSetupDone(Ok(crate::amule::Setup::AlreadyOn)) => return self.open_section(Section::P2pDownloads),
-            Action::AmuleSetupDone(Ok(crate::amule::Setup::Enabled)) => {
-                self.amule_help = vec![
-                    self.tr("✓ Listo: el control remoto de aMule quedó activado.", "✓ Done: aMule's remote control is on.").into(),
-                    String::new(),
-                    self.tr("   Último paso: abrí aMule y volvé a esta pantalla (Ctrl+y r).", "   Last step: open aMule and come back to this screen (Ctrl+y r).").into(),
-                ];
-                self.status = self.tr("✓ aMule configurado", "✓ aMule set up").into();
+            Action::AmuleSetupDone(Ok(_)) => {
+                self.amule_help.clear();
+                self.status = self.tr("✓ Daemon de aMule listo", "✓ aMule daemon ready").into();
+                return self.open_section(Section::P2pDownloads);
             }
             Action::AmuleSetupDone(Err(error)) => self.status = format!("❌ {error}"),
+            Action::AmuleBootDone { enable, result: Ok(said) } => {
+                self.config.amule.boot = enable;
+                self.status = format!("✓ {said}");
+                return vec![Effect::SaveSetting { table: "amule", key: "boot", value: SettingValue::Bool(enable) }];
+            }
+            Action::AmuleBootDone { result: Err(error), .. } => self.status = format!("❌ {error}"),
             Action::AmuleSearched(result) => self.amule_searched(result),
             Action::AmuleOverview(result) => self.amule_overview(result),
+            Action::AddEd2kLink if self.amule_tab() == Some(AmuleTab::Servers) => {
+                self.start_prompt(Prompt::AmuleServer, String::new())
+            }
+            Action::Trash if self.amule_tab() == Some(AmuleTab::Servers) => {
+                if let Some(Listing { items: Items::AmuleServers(servers, _), selected, .. }) = self.stack.last()
+                    && let Some(server) = servers.get(*selected).cloned()
+                {
+                    return vec![Effect::AmuleServerOp(crate::amule::ServerOp::Remove(server))];
+                }
+            }
             Action::AddEd2kLink => {}
             Action::AmuleChanged(result) => return self.amule_changed(result),
             Action::AmulePolled(result) => self.amule_polled(result),
@@ -2857,7 +2913,7 @@ impl State {
                 None => Vec::new(),
             },
             // The guide: Enter does its step.
-            Items::Amule(_) | Items::AmuleSettings(None) if self.amule_guide_showing() => vec![Effect::AmuleSetup],
+            Items::Amule(_) | Items::AmuleServers(..) | Items::AmuleSettings(None) if self.amule_guide_showing() => vec![Effect::AmuleSetup],
             // A finished one plays here, in tubetui's player.
             Items::Amule(downloads)
                 if downloads.get(selected).is_some_and(|d| d.status == crate::amule::DownloadStatus::Complete) =>
@@ -2886,6 +2942,13 @@ impl State {
                 Some(file) => {
                     self.status = format!("{} {}…", self.tr("Pidiéndole a aMule", "Asking aMule for"), file.name);
                     vec![Effect::AmuleGet(file.hash)]
+                }
+                None => Vec::new(),
+            },
+            Items::AmuleServers(servers, _) => match servers.get(selected).cloned() {
+                Some(server) => {
+                    self.status = format!("{} {}…", self.tr("Conectando a", "Connecting to"), server.name);
+                    vec![Effect::AmuleServerOp(crate::amule::ServerOp::Connect(server))]
                 }
                 None => Vec::new(),
             },
@@ -3171,6 +3234,10 @@ impl State {
                 self.status = self.tr("/: buscar · t: dónde buscar", "/: search · t: where to look").into();
                 Vec::new()
             }
+            Section::P2pServers => {
+                let id = self.request(title, Filter::None, false, ListKind::Plain);
+                vec![Effect::ListAmuleServers { id }]
+            }
             Section::P2pSettings => {
                 self.show(Listing::new(title, Items::AmuleSettings(None), ListKind::Plain));
                 self.status.clear();
@@ -3309,6 +3376,14 @@ impl State {
             Setting::WholeTrash => {
                 self.config.ui.whole_trash = !self.config.ui.whole_trash;
                 save("ui", "whole_trash", SettingValue::Bool(self.config.ui.whole_trash))
+            }
+            Setting::AmuleBoot => {
+                self.status = self.tr("Configurando el arranque…", "Setting up the start…").into();
+                return vec![Effect::AmuleBoot(!self.config.amule.boot)];
+            }
+            Setting::AmuleDaemon => {
+                self.config.amule.start_daemon = !self.config.amule.start_daemon;
+                save("amule", "start_daemon", SettingValue::Bool(self.config.amule.start_daemon))
             }
             Setting::TabsBar => {
                 self.config.ui.tabs_bar = !self.config.ui.tabs_bar;
@@ -3700,6 +3775,7 @@ impl State {
                 self.status = self.tr("Buscando en la red de aMule…", "Searching the aMule network…").into();
                 vec![Effect::AmuleSearch { text: query, kind: self.amule_kind }]
             }
+            Prompt::AmuleServer => vec![Effect::AmuleServerOp(crate::amule::ServerOp::Add(query))],
             Prompt::AmuleIncoming | Prompt::AmuleTemp => {
                 let (key, field) = match prompt {
                     Prompt::AmuleIncoming => ("incoming_dir", &mut self.config.amule.incoming_dir),
@@ -4676,7 +4752,30 @@ impl State {
         match self.stack.last()?.items {
             Items::Amule(_) => Some(AmuleTab::Downloads),
             Items::AmuleSearch(_) => Some(AmuleTab::Search),
+            Items::AmuleServers(..) => Some(AmuleTab::Servers),
             Items::AmuleSettings(_) => Some(AmuleTab::Settings),
+            _ => None,
+        }
+    }
+
+    fn amule_servers_read(&mut self, result: Result<(Vec<crate::amule::Server>, Option<String>), String>) {
+        let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::AmuleServers(..))) else { return };
+        match result {
+            Ok((servers, on)) => {
+                self.amule_help.clear();
+                listing.selected = listing.selected.min(servers.len().saturating_sub(1));
+                listing.items = Items::AmuleServers(servers, on);
+            }
+            Err(_) if !self.amule_help.is_empty() => {}
+            Err(error) => self.status = format!("❌ {error}"),
+        }
+    }
+
+    /// What the list on screen needs to be read again (the downloads and the servers change on their own).
+    pub fn amule_poll_effect(&self) -> Option<Effect> {
+        match self.amule_tab()? {
+            AmuleTab::Downloads => Some(Effect::PollAmule),
+            AmuleTab::Servers => Some(Effect::ReadAmuleServers),
             _ => None,
         }
     }
@@ -4708,6 +4807,7 @@ impl State {
         !self.amule_help.is_empty()
             && match self.stack.last().map(|l| &l.items) {
                 Some(Items::Amule(downloads)) => downloads.is_empty(),
+                Some(Items::AmuleServers(servers, _)) => servers.is_empty(),
                 Some(Items::AmuleSettings(overview)) => overview.is_none(),
                 _ => false,
             }
@@ -4793,6 +4893,9 @@ impl State {
                 }
                 if self.amule_tab() == Some(AmuleTab::Settings) {
                     return vec![Effect::AmuleOverview];
+                }
+                if self.amule_tab() == Some(AmuleTab::Servers) {
+                    return vec![Effect::ReadAmuleServers];
                 }
             }
             Err(error) => self.status = format!("❌ {error}"),

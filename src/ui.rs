@@ -1584,17 +1584,20 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
     // The kinds of search as little tabs under the results (`t` goes round them).
     let area = if matches!(listing.items, Items::AmuleSearch(_)) && area.height > 4 {
         let strip = Rect::new(area.x, area.y + area.height - 1, area.width, 1);
-        let mut spans = vec![Span::styled(format!(" {} ", state.lang().pick("Buscar en:", "Search in:")), muted())];
-        for kind in [crate::amule::SearchKind::Local, crate::amule::SearchKind::Global, crate::amule::SearchKind::Kad] {
-            let label = format!(" {} ", amule_kind_label(kind, state.lang()));
-            spans.push(if kind == state.amule_kind {
+        // One little tab per search: its number, what was asked and where it looks.
+        let mut spans = vec![Span::raw(" ")];
+        for (i, tab) in state.amule_tabs.iter().enumerate() {
+            let (query, kind) = if i == state.amule_tab_at { (&state.amule_query, state.amule_kind) } else { (&tab.query, tab.kind) };
+            let query = if query.is_empty() { state.lang().pick("nueva", "new").to_owned() } else { truncate(query, 18) };
+            let label = format!(" {} {query} · {} ", i + 1, amule_kind_label(kind, state.lang()));
+            spans.push(if i == state.amule_tab_at {
                 Span::styled(label, Style::new().fg(Color::Black).bg(purple()).bold())
             } else {
-                Span::styled(label, muted())
+                Span::styled(label, Style::new().fg(fg()).bg(Color::Rgb(40, 42, 60)))
             });
             spans.push(Span::raw(" "));
         }
-        spans.push(Span::styled(format!("(t · {})", state.lang().pick("cambiar", "change")), muted()));
+        spans.push(Span::styled(format!("/ {}  [ ] {}  x {}", state.lang().pick("nueva", "new"), state.lang().pick("cambiar", "switch"), state.lang().pick("cerrar", "close")), muted()));
         frame.render_widget(Paragraph::new(Line::from(spans)), strip);
         Rect::new(area.x, area.y, area.width, area.height - 1)
     } else {
@@ -2649,6 +2652,9 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             }
             Some(Items::AmuleSearch(_)) => vec![
                 key("/", "buscar archivos (eD2k o Kad)", "search for files (eD2k or Kad)"),
+                key("/", "cada búsqueda abre su solapa abajo", "each search opens its own tab below"),
+                key("[ ]", "cambiar de búsqueda", "switch search"),
+                key("x", "cerrar esta búsqueda", "close this search"),
                 key("t", "dónde buscar: mi servidor, todos o Kad", "where to look: my server, all or Kad"),
                 key("o", "ordenar: fuentes, tamaño, nombre o tipo", "sort: sources, size, name or type"),
                 key("Enter", "descargar el archivo elegido", "download the selected file"),

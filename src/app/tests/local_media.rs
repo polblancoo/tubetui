@@ -505,6 +505,37 @@ fn the_amule_list_keeps_its_place_when_the_queue_is_read_again() {
 }
 
 #[test]
+fn each_search_gets_its_own_little_tab_and_the_ones_before_stay() {
+    use crate::amule::SearchResult;
+    let mut s = state();
+    amule_open(&mut s, vec![amule_download("aa", false)]);
+    s.update(Action::SubTab(1));
+    let found = |name: &str| SearchResult { hash: [1; 16], name: name.into(), size: 1, sources: 1, complete_sources: 0, known: false };
+    let mut look_for = |s: &mut State, text: &str, name: &str| {
+        s.update(Action::FocusSearch);
+        assert!(s.query.is_empty(), "a search starts from an empty box");
+        s.query = text.into();
+        s.update(Action::Enter);
+        s.update(Action::AmuleSearched(Ok(vec![found(name)])));
+    };
+    look_for(&mut s, "a", "a.iso");
+    assert_eq!(s.amule_tabs.len(), 1, "the first search uses the empty tab");
+    look_for(&mut s, "b", "b.iso");
+    assert_eq!(s.amule_tabs.len(), 2, "the second one opens its own");
+    let names = |s: &State| match &s.stack.last().unwrap().items {
+        Items::AmuleSearch(f) => f.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
+        _ => panic!(),
+    };
+    assert_eq!(names(&s), ["b.iso"]);
+    s.update(Action::AmuleSearchTab(-1));
+    assert_eq!((names(&s), s.amule_query.as_str()), (vec!["a.iso".to_owned()], "a"), "[ goes back to the first, with its results");
+    s.update(Action::AmuleSearchTab(1));
+    assert_eq!(names(&s), ["b.iso"]);
+    s.update(Action::Trash);
+    assert_eq!((s.amule_tabs.len(), names(&s)), (1, vec!["a.iso".to_owned()]), "x closes the one on screen");
+}
+
+#[test]
 fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     use crate::amule::{Overview, SearchKind, SearchResult};
     let mut s = state();

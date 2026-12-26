@@ -495,6 +495,21 @@ impl Scope {
 }
 
 /// What the text box is asking for.
+/// One search of the Search page: what was asked, where, in what order, and what came back.
+#[derive(Debug, Clone)]
+pub struct SearchTab {
+    pub query: String,
+    pub kind: crate::amule::SearchKind,
+    pub sort: crate::amule::ResultSort,
+    pub found: Vec<crate::amule::SearchResult>,
+}
+
+impl Default for SearchTab {
+    fn default() -> Self {
+        Self { query: String::new(), kind: crate::amule::SearchKind::Global, sort: Default::default(), found: Vec::new() }
+    }
+}
+
 /// The pages of the aMule section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AmuleTab {
@@ -968,6 +983,8 @@ pub enum Action {
     AmuleServersRead(Result<(Vec<crate::amule::Server>, Option<String>), String>),
     /// `R` in the servers: download the list again.
     UpdateAmuleServers,
+    /// `[` `]` in Search: the previous or next search.
+    AmuleSearchTab(i32),
     /// How to get aMule going, or nothing once it answers.
     AmuleHelp(Vec<String>),
     /// The daemon was set to start with the computer (or not): what to say, or why not.
@@ -1584,6 +1601,9 @@ pub struct State {
     pub amule_kind: crate::amule::SearchKind,
     pub amule_query: String,
     pub amule_sort: crate::amule::ResultSort,
+    /// The searches of the Search page, one little tab each; the one on screen is `amule_tab_at`.
+    pub amule_tabs: Vec<SearchTab>,
+    pub amule_tab_at: usize,
     pub amule_server_sort: crate::amule::ServerSort,
     pub amule_download_sort: crate::amule::DownloadSort,
     /// What to do when aMule does not answer (empty while it does).
@@ -1624,6 +1644,8 @@ impl State {
             amule_kind: crate::amule::SearchKind::Global,
             amule_query: String::new(),
             amule_sort: crate::amule::ResultSort::default(),
+            amule_tabs: vec![SearchTab::default()],
+            amule_tab_at: 0,
             amule_server_sort: Default::default(),
             amule_download_sort: Default::default(),
             amule_help: Vec::new(),
@@ -2351,6 +2373,7 @@ impl State {
                 if let Some(Listing { items: Items::AmuleSearch(found), .. }) = self.stack.last_mut() {
                     crate::amule::sort_results(found, sort);
                 }
+                self.amule_sync();
                 self.status = format!("{}: {}", self.tr("Orden", "Sort"), sort.label(self.lang()));
             }
             Action::CycleSort if self.amule_tab() == Some(AmuleTab::Servers) => {
@@ -2470,6 +2493,26 @@ impl State {
             }
             Action::Trash if self.active == 0 && self.listing().is_some_and(|l| matches!(l.items, Items::Amule(_))) => {
                 self.ask_cancel_amule()
+            }
+            Action::AddEd2kLink if self.amule_tab() == Some(AmuleTab::Search) => {
+                // `n` in Search: the same as `/`, a new search in a tab of its own.
+                self.start_amule_search();
+            }
+            Action::AmuleSearchTab(step) if self.amule_tab() == Some(AmuleTab::Search) => {
+                self.amule_sync();
+                let n = self.amule_tabs.len() as i32;
+                self.amule_tab_at = (self.amule_tab_at as i32 + step).rem_euclid(n) as usize;
+                self.amule_load();
+            }
+            Action::AmuleSearchTab(_) => {}
+            Action::Trash if self.amule_tab() == Some(AmuleTab::Search) => {
+                // `x` in Search: closes the search (the last one is only emptied).
+                self.amule_tabs.remove(self.amule_tab_at);
+                if self.amule_tabs.is_empty() {
+                    self.amule_tabs.push(SearchTab::default());
+                }
+                self.amule_tab_at = self.amule_tab_at.min(self.amule_tabs.len() - 1);
+                self.amule_load();
             }
             Action::AddEd2kLink if self.amule_on_screen() => self.start_prompt(Prompt::AmuleLink, String::new()),
             Action::CycleAmuleKind if self.amule_tab() == Some(AmuleTab::Search) => {
@@ -3250,7 +3293,8 @@ impl State {
                 vec![Effect::ListAmule { id }]
             }
             Section::P2pSearch => {
-                self.show(Listing::new(title, Items::AmuleSearch(Vec::new()), ListKind::Plain));
+                let found = self.amule_tabs.get(self.amule_tab_at).map(|t| t.found.clone()).unwrap_or_default();
+                self.show(Listing::new(title, Items::AmuleSearch(found), ListKind::Plain));
                 self.status = self.tr("/: buscar · t: dónde buscar", "/: search · t: where to look").into();
                 Vec::new()
             }
@@ -3792,6 +3836,7 @@ impl State {
             Prompt::Rename(from) => vec![Effect::RenameFile { from, name: query }],
             Prompt::AmuleSearch => {
                 self.amule_query = query.clone();
+                self.amule_sync();
                 self.status = self.tr("Buscando en la red de aMule…", "Searching the aMule network…").into();
                 vec![Effect::AmuleSearch { text: query, kind: self.amule_kind }]
             }
@@ -4834,8 +4879,46 @@ impl State {
             }
     }
 
+    /// What the tab on screen has now goes into its place in the list of tabs.
+    fn amule_sync(&mut self) {
+        let found = match self.stack.last().map(|l| &l.items) {
+            Some(Items::AmuleSearch(found)) => Some(found.clone()),
+            _ => None,
+        };
+        if self.amule_tab_at >= self.amule_tabs.len() {
+            self.amule_tab_at = 0;
+        }
+        let tab = &mut self.amule_tabs[self.amule_tab_at];
+        tab.query = self.amule_query.clone();
+        tab.kind = self.amule_kind;
+        tab.sort = self.amule_sort;
+        if let Some(found) = found {
+            tab.found = found;
+        }
+    }
+
+    /// The tab at `amule_tab_at` takes the screen: its search, where it looks, its order and its results.
+    fn amule_load(&mut self) {
+        let tab = self.amule_tabs[self.amule_tab_at].clone();
+        self.amule_query = tab.query;
+        self.amule_kind = tab.kind;
+        self.amule_sort = tab.sort;
+        if let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::AmuleSearch(_))) {
+            listing.items = Items::AmuleSearch(tab.found);
+            listing.selected = 0;
+        }
+    }
+
+    /// Every search has a tab of its own, so the ones before stay there: a tab that has not
+    /// searched anything yet is used again, any other one is left and a new one opens.
     fn start_amule_search(&mut self) {
-        self.start_prompt(Prompt::AmuleSearch, self.amule_query.clone());
+        if !self.amule_query.is_empty() {
+            self.amule_sync();
+            self.amule_tabs.push(SearchTab { kind: self.amule_kind, ..SearchTab::default() });
+            self.amule_tab_at = self.amule_tabs.len() - 1;
+            self.amule_load();
+        }
+        self.start_prompt(Prompt::AmuleSearch, String::new());
     }
 
     fn amule_searched(&mut self, result: Result<Vec<crate::amule::SearchResult>, String>) {
@@ -4846,6 +4929,7 @@ impl State {
                 let n = found.len();
                 listing.selected = 0;
                 listing.items = Items::AmuleSearch(found);
+                self.amule_sync();
                 self.status = if n == 0 {
                     self.tr("aMule no encontró nada (¿está conectado a la red?)", "aMule found nothing (is it connected to the network?)").into()
                 } else {

@@ -399,6 +399,8 @@ fn lists(code: KeyCode) -> Option<Action> {
         KeyCode::Char('p') => Some(Action::AddToList),
         KeyCode::Char('n') => Some(Action::AddEd2kLink),
         KeyCode::Char('R') => Some(Action::UpdateAmuleServers),
+        KeyCode::Char('[') => Some(Action::AmuleSearchTab(-1)),
+        KeyCode::Char(']') => Some(Action::AmuleSearchTab(1)),
         // The music playing behind the list.
         KeyCode::Char(';') => Some(Action::MusicPause),
         KeyCode::Char(',') => Some(Action::MusicPrev),

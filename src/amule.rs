@@ -400,14 +400,39 @@ pub fn networks(config: &AmuleConfig, connect_them: bool) -> Result<(), String> 
     done.map_err(|e| format!("aMule: {e}"))
 }
 
+/// The folder where the finished files are (`config.toml`'s, or the one aMule has).
+pub fn incoming_dir(config: &AmuleConfig) -> Result<String, String> {
+    if config.incoming_dir.trim().is_empty() {
+        connect(config)?.directories().map(|d| d.incoming).map_err(|e| format!("aMule: {e}"))
+    } else {
+        Ok(config.incoming_dir.trim().to_owned())
+    }
+}
+
+/// What is in the folder of the finished files, the newest first (what aMule is still writing is left out).
+pub fn finished_files(config: &AmuleConfig) -> Result<Vec<crate::media::LocalFile>, String> {
+    let dir = incoming_dir(config)?;
+    let mut found: Vec<(std::time::SystemTime, crate::media::LocalFile)> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{dir}: {e}"))?
+        .flatten()
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok().filter(|m| m.is_file())?;
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if file_name.starts_with('.') || file_name.ends_with(".part") || file_name.ends_with(".met") {
+                return None;
+            }
+            let file = crate::media::LocalFile { path: entry.path(), name: file_name, folder: String::new(), size: meta.len() };
+            Some((meta.modified().unwrap_or(std::time::UNIX_EPOCH), file))
+        })
+        .collect();
+    found.sort_by_key(|(when, _)| std::cmp::Reverse(*when));
+    Ok(found.into_iter().map(|(_, file)| file).collect())
+}
+
 /// Where a finished download is: its name in the folder for finished files
 /// (`config.toml`'s, or the one aMule has).
 pub fn finished_path(config: &AmuleConfig, name: &str) -> Result<std::path::PathBuf, String> {
-    let dir = if config.incoming_dir.trim().is_empty() {
-        connect(config)?.directories().map_err(|e| format!("aMule: {e}"))?.incoming
-    } else {
-        config.incoming_dir.trim().to_owned()
-    };
+    let dir = incoming_dir(config)?;
     let path = std::path::Path::new(&dir).join(name);
     if path.is_file() {
         Ok(path)

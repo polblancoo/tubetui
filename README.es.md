@@ -133,7 +133,10 @@ vuelve.
     sola. `Enter` pausa o reanuda, y reproduce en el reproductor de tubetui un
     video o una canción ya terminados; `n` agrega un link `ed2k://`, `x`
     cancela (pide confirmar).
-  - **Buscar**: `/` busca archivos (`t` elige dónde: tu servidor, todos o Kad),
+  - **Terminadas**: lo que ya está en la carpeta de descargas terminadas, lo más
+    nuevo primero; `Enter` reproduce un video o canción acá, o dice dónde está otro archivo.
+  - **Buscar**: cada búsqueda abre una solapa de color arriba (`[` `]` o un clic
+    para cambiar, `x` o el menú del clic derecho para cerrarla o editarla): `/` busca archivos (`t` elige dónde: tu servidor, todos o Kad),
     `o` ordena por fuentes, tamaño, nombre o tipo, `Enter` descarga.
   - **Servidores**: los servidores eD2k con usuarios, archivos y ping, el
     conectado marcado; `Enter` se conecta a uno, `n` agrega uno (`ip:puerto`),

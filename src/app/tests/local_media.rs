@@ -510,6 +510,7 @@ fn each_search_gets_its_own_little_tab_and_the_ones_before_stay() {
     let mut s = state();
     amule_open(&mut s, vec![amule_download("aa", false)]);
     s.update(Action::SubTab(1));
+    s.update(Action::SubTab(1));
     let found = |name: &str| SearchResult { hash: [1; 16], name: name.into(), size: 1, sources: 1, complete_sources: 0, known: false };
     let mut look_for = |s: &mut State, text: &str, name: &str| {
         s.update(Action::FocusSearch);
@@ -541,6 +542,16 @@ fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     let mut s = state();
     amule_open(&mut s, vec![amule_download("aa", false)]);
     assert_eq!(s.amule_tab(), Some(AmuleTab::Downloads));
+    // → what finished: the files of the folder, and Enter plays or locates the one chosen.
+    let id = match s.update(Action::SubTab(1)).as_slice() {
+        [Effect::ListAmuleDone { id }] => *id,
+        other => panic!("{other:?}"),
+    };
+    let file = |name: &str| LocalFile { path: format!("/p2p/{name}").into(), name: name.into(), folder: String::new(), size: 5 };
+    s.update(Action::Loaded(id, Ok(Items::AmuleDone(vec![file("cap1.iso")]))));
+    assert_eq!(s.amule_tab(), Some(AmuleTab::Done));
+    assert!(s.update(Action::Enter).is_empty(), "what is not video or music is only located");
+    assert!(s.status.contains("/p2p/cap1.iso"), "{}", s.status);
     // → the search page, empty until something is looked for.
     s.update(Action::SubTab(1));
     assert_eq!(s.amule_tab(), Some(AmuleTab::Search));

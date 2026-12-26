@@ -84,7 +84,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 26],
+    pub sections: [&'static str; 27],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -116,7 +116,7 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🔗", "🔎", "🖥", "🔧", "🗑", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🔗", "✅", "🔎", "🖥", "🔧", "🗑", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝", "🕘", "🎞", "🔎", "🔢",
@@ -159,6 +159,7 @@ const NERD: Icons = Icons {
         "\u{f0ca}",
         "\u{f019}",
         "\u{f0c1}",
+        "\u{f07c}",
         "\u{f002}",
         "\u{f233}",
         "\u{f013}",
@@ -191,7 +192,7 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "⇅", "⌕", "≣", "⚙", "✗", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "⇅", "✓", "⌕", "≣", "⚙", "✗", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎", "◔", "▶", "⌕", "#",
@@ -215,7 +216,7 @@ const UNICODE: Icons = Icons {
 
 /// `icons = "off"`: no pictures at all; the few marks that carry meaning are plain ASCII.
 const OFF: Icons = Icons {
-    sections: [""; 26],
+    sections: [""; 27],
     settings: [""; Setting::ALL.len()],
     logo: "",
     tab: "",
@@ -511,6 +512,8 @@ pub enum Spot {
     Tab(usize),
     /// A row of the current list.
     Row(usize),
+    /// A little tab of the searches of P2P.
+    SearchTab(usize),
     /// The picture of the active video tab.
     Video,
     /// A second on the progress bar.
@@ -632,6 +635,23 @@ pub fn spot(state: &State, playing: Option<&Info>, screen: Rect, x: u16, y: u16)
     }
     let listing = state.listing()?;
     let (_, rest) = split_prompt(state, areas.content);
+    if matches!(listing.items, Items::AmuleSearch(_))
+        && let Some(strip) = search_strip(rest)
+    {
+        if y == strip.y {
+            let mut start = strip.x + 1;
+            for (i, label) in search_tab_labels(state).iter().enumerate() {
+                let end = start + Span::raw(label.as_str()).width() as u16;
+                if x < end {
+                    return (x >= start).then_some(Spot::SearchTab(i));
+                }
+                start = end + 1;
+            }
+            return None;
+        }
+        let list = Rect::new(rest.x, rest.y + 1, rest.width, rest.height - 1);
+        return list_row(Block::bordered().inner(list), listing.selected, listing.items.len(), at);
+    }
     let list = match listing.items {
         Items::Videos(_) | Items::Channels(_) | Items::Results(_) | Items::Playlists(_) => {
             split_preview(state, rest).0
@@ -1586,10 +1606,7 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         let strip = Rect::new(area.x, area.y, area.width, 1);
         // One little tab per search: its number, what was asked and where it looks.
         let mut spans = vec![Span::raw(" ")];
-        for (i, tab) in state.amule_tabs.iter().enumerate() {
-            let (query, kind) = if i == state.amule_tab_at { (&state.amule_query, state.amule_kind) } else { (&tab.query, tab.kind) };
-            let query = if query.is_empty() { state.lang().pick("nueva", "new").to_owned() } else { truncate(query, 18) };
-            let label = format!(" {} {query} · {} ", i + 1, amule_kind_label(kind, state.lang()));
+        for (i, label) in search_tab_labels(state).into_iter().enumerate() {
             // Each search has its own colour: full when it is the one on screen, only the letters when not.
             let hue = [cyan(), green(), yellow(), magenta(), purple(), red()][i % 6];
             spans.push(if i == state.amule_tab_at {
@@ -1667,6 +1684,7 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
                 let speed = downloads.iter().map(|d| d.speed).sum::<u64>();
                 format!(" {} · {count} · ⬇ {}/s · {}: {} ", breadcrumb.join(" › "), bytes_label(speed), state.lang().pick("orden", "sort"), state.amule_download_sort.label(state.lang()))
             }
+            Items::AmuleDone(_) => format!(" {} · {count} ", breadcrumb.join(" › ")),
             Items::AmuleServers(_, on) => {
                 let on = on.as_deref().unwrap_or("—");
                 format!(" {} · {count} · {}: {on} · {}: {} ", breadcrumb.join(" › "), state.lang().pick("conectado a", "connected to"), state.lang().pick("orden", "sort"), state.amule_server_sort.label(state.lang()))
@@ -1739,6 +1757,11 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         }
         Items::Downloads(downloads) => downloads.iter().map(|d| download_row(state, d, state.lang())).collect(),
         Items::Amule(downloads) => downloads.iter().map(|d| amule_row(d, state.lang())).collect(),
+        Items::AmuleDone(files) if files.is_empty() => vec![ListItem::new(Line::styled(
+            format!("  {}", state.lang().pick("Todavía no hay nada terminado en la carpeta de descargas", "Nothing finished in the downloads folder yet")),
+            muted(),
+        ))],
+        Items::AmuleDone(files) => files.iter().map(|f| amule_done_row(f, state.lang())).collect(),
         Items::AmuleSearch(found) if found.is_empty() => vec![ListItem::new(Line::styled(
             format!("  {}", state.lang().pick("/ buscar archivos en la red eD2k/Kad · t: dónde buscar", "/ look for files in the eD2k/Kad network · t: where to look")),
             muted(),
@@ -2206,6 +2229,25 @@ fn profile_row<'a>(state: &State, icons: &Icons, spec: &'a str) -> ListItem<'a> 
     ListItem::new(Line::from(spans))
 }
 
+/// The text of each little search tab: its number, what was asked and where it looks.
+fn search_tab_labels(state: &State) -> Vec<String> {
+    state
+        .amule_tabs
+        .iter()
+        .enumerate()
+        .map(|(i, tab)| {
+            let (query, kind) = if i == state.amule_tab_at { (&state.amule_query, state.amule_kind) } else { (&tab.query, tab.kind) };
+            let query = if query.is_empty() { state.lang().pick("nueva", "new").to_owned() } else { truncate(query, 18) };
+            format!(" {} {query} · {} ", i + 1, amule_kind_label(kind, state.lang()))
+        })
+        .collect()
+}
+
+/// The row of little search tabs on top of the results, when there is room for it.
+fn search_strip(rest: Rect) -> Option<Rect> {
+    (rest.height > 4).then(|| Rect::new(rest.x, rest.y, rest.width, 1))
+}
+
 fn amule_kind_label(kind: crate::amule::SearchKind, lang: Lang) -> &'static str {
     use crate::amule::SearchKind as K;
     match kind {
@@ -2238,6 +2280,16 @@ fn amule_server_row(server: &crate::amule::Server, on: bool, lang: Lang) -> List
 }
 
 /// A file a search found: how many have it, its size and name.
+/// A finished file: what kind it is, how big, and its name.
+fn amule_done_row(file: &crate::media::LocalFile, lang: Lang) -> ListItem<'static> {
+    ListItem::new(Line::from(vec![
+        Span::styled(" ✓ ", Style::new().fg(green()).bold()),
+        Span::styled(format!("{:>10}  ", bytes_label(file.size)), muted()),
+        Span::styled(format!("{:<7}", crate::amule::FileType::of(&file.name).label(lang)), Style::new().fg(cyan())),
+        Span::styled(file.name.clone(), fg()),
+    ]))
+}
+
 fn amule_result_row(file: &crate::amule::SearchResult, lang: Lang) -> ListItem<'static> {
     let (mark, style) = if file.known { ("✓", muted()) } else { (" ", fg()) };
     ListItem::new(Line::from(vec![
@@ -2651,6 +2703,10 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 }
                 keys
             }
+            Some(Items::AmuleDone(_)) => vec![
+                key("Enter", "reproducirlo acá (video o música) o ver dónde está", "play it here (video or music), or see where it is"),
+                back,
+            ],
             Some(Items::AmuleSearch(_)) => vec![
                 key("/", "buscar archivos (eD2k o Kad)", "search for files (eD2k or Kad)"),
                 key("/", "cada búsqueda abre su solapa abajo", "each search opens its own tab below"),
@@ -3785,6 +3841,22 @@ mod tests {
         let screen = render(&s);
         assert!(screen.contains("brave · Default"), "{screen}");
         assert!(screen.contains("original + subtítulos"));
+    }
+
+    #[test]
+    fn the_little_search_tabs_can_be_clicked() {
+        let mut s = state();
+        s.update(Action::OpenSection(Section::P2pSearch.index()));
+        for text in ["ubuntu", "debian"] {
+            s.update(Action::FocusSearch);
+            s.query = text.into();
+            s.update(Action::Enter);
+        }
+        let screen = render(&s);
+        let (x, y) = find(&screen, "ubuntu");
+        assert_eq!(spot(&s, None, Rect::new(0, 0, 130, 40), x, y), Some(Spot::SearchTab(0)), "{screen}");
+        let (x, y) = find(&screen, "debian");
+        assert_eq!(spot(&s, None, Rect::new(0, 0, 130, 40), x, y), Some(Spot::SearchTab(1)), "{screen}");
     }
 
     #[test]

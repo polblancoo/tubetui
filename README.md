@@ -173,7 +173,10 @@ stays on top inside a tab too, with the open one highlighted.
   - **Downloads**: the queue with progress, speed and sources, refreshed
     by itself. `Enter` pauses or resumes, and plays a finished video or song in
     tubetui's player; `n` adds an `ed2k://` link, `x` cancels (asks first).
-  - **Search**: `/` looks for files (`t` picks where: your server, all servers
+  - **Finished**: what is already in the folder of finished downloads, newest
+    first; `Enter` plays a video or song here, or tells you where any other file is.
+  - **Search**: each search opens a little coloured tab on top (`[` `]` or a
+    click to switch, `x` or the right-click menu to close or edit it): `/` looks for files (`t` picks where: your server, all servers
     or Kad), `o` sorts by sources, size, name or type, `Enter` downloads.
   - **Servers**: the eD2k servers with users, files and ping, the connected
     one marked; `Enter` connects to one, `n` adds one (`ip:port`), `x` removes

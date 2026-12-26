@@ -80,6 +80,8 @@ pub enum Section {
     Descargas,
     /// P2P: what is downloading (today through aMule or `amuled`), paused or resumed from here.
     P2pDownloads,
+    /// P2P: what already finished, in its folder.
+    P2pDone,
     /// P2P: look for files in the network.
     P2pSearch,
     /// P2P: the servers of the network, to connect to one.
@@ -112,7 +114,7 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
@@ -132,6 +134,7 @@ impl Section {
         Self::ListasMusica,
         Self::Descargas,
         Self::P2pDownloads,
+        Self::P2pDone,
         Self::P2pSearch,
         Self::P2pServers,
         Self::P2pSettings,
@@ -153,7 +156,7 @@ impl Section {
 
     pub fn group(self) -> Group {
         match self {
-            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::P2pDownloads | Self::P2pSearch | Self::P2pServers | Self::P2pSettings | Self::Papelera => Group::Local,
+            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::P2pDownloads | Self::P2pDone | Self::P2pSearch | Self::P2pServers | Self::P2pSettings | Self::Papelera => Group::Local,
             Self::Configuracion | Self::AcercaDe | Self::Salir => Group::App,
             _ => Group::YouTube,
         }
@@ -179,6 +182,7 @@ impl Section {
             Self::MiMusica => ("Mi música", "My music"),
             Self::Descargas => ("Descargas", "Downloads"),
             Self::P2pDownloads => ("Descargas P2P", "P2P downloads"),
+            Self::P2pDone => ("Terminadas P2P", "Finished P2P"),
             Self::P2pSearch => ("Buscar P2P", "P2P search"),
             Self::P2pServers => ("Servidores P2P", "P2P servers"),
             Self::P2pSettings => ("Ajustes P2P", "P2P settings"),
@@ -219,7 +223,7 @@ impl Hub {
             Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
             Self::Library => &[VerDespues, Cola, Historial, MisListas],
             Self::Local => &[MisVideos, MiMusica, ListasMusica, Descargas, Papelera],
-            Self::P2p => &[P2pDownloads, P2pSearch, P2pServers, P2pSettings],
+            Self::P2p => &[P2pDownloads, P2pDone, P2pSearch, P2pServers, P2pSettings],
             Self::Settings => &[Configuracion, AcercaDe],
         }
     }
@@ -514,6 +518,7 @@ impl Default for SearchTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AmuleTab {
     Downloads,
+    Done,
     Search,
     Servers,
     Settings,
@@ -985,6 +990,10 @@ pub enum Action {
     UpdateAmuleServers,
     /// `[` `]` in Search: the previous or next search.
     AmuleSearchTab(i32),
+    /// A click on a little search tab.
+    AmuleSearchTabTo(usize),
+    /// "Edit search": the box with what was asked, to ask it again in the same tab.
+    AmuleEditSearch,
     /// How to get aMule going, or nothing once it answers.
     AmuleHelp(Vec<String>),
     /// The daemon was set to start with the computer (or not): what to say, or why not.
@@ -1207,6 +1216,7 @@ pub enum Effect {
     ListAmule { id: u64 },
     /// Read the servers the daemon knows.
     ListAmuleServers { id: u64 },
+    ListAmuleDone { id: u64 },
     /// The same, quietly, for the list on screen.
     ReadAmuleServers,
     /// Connect to a server, remove one, add one or update the list.
@@ -2099,6 +2109,7 @@ impl State {
                 | Effect::ListTrash { id }
                 | Effect::ListAmule { id }
                 | Effect::ListAmuleServers { id }
+                | Effect::ListAmuleDone { id }
                 | Effect::ListMusicLists { id }
                 | Effect::ReadMusicList { id, .. }
                 | Effect::Search { id, next: None, .. }
@@ -2505,6 +2516,17 @@ impl State {
                 self.amule_load();
             }
             Action::AmuleSearchTab(_) => {}
+            Action::AmuleSearchTabTo(i) if self.amule_tab() == Some(AmuleTab::Search) && i < self.amule_tabs.len() => {
+                self.amule_sync();
+                self.amule_tab_at = i;
+                self.amule_load();
+            }
+            Action::AmuleSearchTabTo(_) => {}
+            Action::AmuleEditSearch if self.amule_tab() == Some(AmuleTab::Search) => {
+                let query = self.amule_query.clone();
+                self.start_prompt(Prompt::AmuleSearch, query);
+            }
+            Action::AmuleEditSearch => {}
             Action::Trash if self.amule_tab() == Some(AmuleTab::Search) => {
                 // `x` in Search: closes the search (the last one is only emptied).
                 self.amule_tabs.remove(self.amule_tab_at);
@@ -2997,6 +3019,14 @@ impl State {
                 }
                 None => Vec::new(),
             },
+            // A finished file: video and music play here, anything else is only located.
+            Items::AmuleDone(files) => match files.get(selected) {
+                Some(file) => {
+                    let path = file.path.clone();
+                    self.amule_file(Ok(path))
+                }
+                None => Vec::new(),
+            },
             Items::AmuleSearch(found) => match found.get(selected) {
                 Some(file) if file.known => {
                     self.status = self.tr("aMule ya la tiene o la está bajando", "aMule already has it or is downloading it").into();
@@ -3297,6 +3327,10 @@ impl State {
                 self.show(Listing::new(title, Items::AmuleSearch(found), ListKind::Plain));
                 self.status = self.tr("/: buscar · t: dónde buscar", "/: search · t: where to look").into();
                 Vec::new()
+            }
+            Section::P2pDone => {
+                let id = self.request(title, Filter::None, false, ListKind::Plain);
+                vec![Effect::ListAmuleDone { id }]
             }
             Section::P2pServers => {
                 let id = self.request(title, Filter::None, false, ListKind::Plain);
@@ -4302,6 +4336,17 @@ impl State {
     fn context_items(&self) -> Vec<MenuItem> {
         let item = |es, en, key, action| MenuItem { label: self.tr(es, en).into(), key, action };
         let mut items = Vec::new();
+        if self.amule_tab() == Some(AmuleTab::Search) {
+            if matches!(self.listing().map(|l| &l.items), Some(Items::AmuleSearch(found)) if !found.is_empty()) {
+                items.push(item("Descargar", "Download", "Enter", Action::Enter));
+            }
+            items.push(item("Editar la búsqueda", "Edit the search", "", Action::AmuleEditSearch));
+            items.push(item("Búsqueda nueva", "New search", "/", Action::FocusSearch));
+            items.push(item("Dónde buscar", "Where to look", "t", Action::ToggleHomeAll));
+            items.push(item("Ordenar", "Sort", "o", Action::CycleSort));
+            items.push(item("Cerrar la búsqueda", "Close the search", "x", Action::Trash));
+            return items;
+        }
         if let Some(tab) = self.active_tab() {
             if self.on_related() {
                 items.push(item("Ver", "Play", "Enter", Action::Enter));
@@ -4818,6 +4863,7 @@ impl State {
             Items::Amule(_) => Some(AmuleTab::Downloads),
             Items::AmuleSearch(_) => Some(AmuleTab::Search),
             Items::AmuleServers(..) => Some(AmuleTab::Servers),
+            Items::AmuleDone(_) => Some(AmuleTab::Done),
             Items::AmuleSettings(_) => Some(AmuleTab::Settings),
             _ => None,
         }

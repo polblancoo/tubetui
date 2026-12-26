@@ -44,6 +44,8 @@ pub fn actions(
     let Some(spot) = spot else { return Vec::new() };
     let menu = |row| Action::ContextMenu { x, y, row };
     match (kind, spot) {
+        (MouseEventKind::Down(MouseButton::Left), Spot::SearchTab(i)) => vec![Action::AmuleSearchTabTo(i)],
+        (MouseEventKind::Down(MouseButton::Right), Spot::SearchTab(i)) => vec![Action::AmuleSearchTabTo(i), menu(false)],
         (MouseEventKind::Down(MouseButton::Right), Spot::Row(i)) => vec![Action::Select(i), menu(true)],
         (MouseEventKind::Down(MouseButton::Right), Spot::Tab(i)) if i > 0 => vec![Action::GoTab(i), menu(false)],
         (MouseEventKind::Down(MouseButton::Right), Spot::Video | Spot::Progress(_)) => vec![menu(false)],
@@ -116,6 +118,8 @@ mod tests {
         assert_eq!(actions(&s, Some(Spot::Tab(1)), right, false, AT), [Action::GoTab(1), menu(false)]);
         assert_eq!(actions(&s, Some(Spot::Video), right, false, AT), [menu(false)]);
         assert!(actions(&s, Some(Spot::Tab(0)), right, false, AT).is_empty());
+        assert_eq!(actions(&s, Some(Spot::SearchTab(1)), CLICK, false, AT), [Action::AmuleSearchTabTo(1)]);
+        assert_eq!(actions(&s, Some(Spot::SearchTab(1)), right, false, AT), [Action::AmuleSearchTabTo(1), menu(false)]);
         s.update(Action::GoTab(0));
         s.context = Some(crate::app::ContextMenu { at: AT, items: Vec::new(), selected: 0 });
         assert_eq!(actions(&s, Some(Spot::MenuItem(1)), CLICK, false, AT), [Action::MenuPick(1)]);

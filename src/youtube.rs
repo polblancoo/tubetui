@@ -225,6 +225,8 @@ pub enum Items {
     AmuleSearch(Vec<crate::amule::SearchResult>),
     /// "aMule", Servers tab: the eD2k servers, and the address of the one it is on.
     AmuleServers(Vec<crate::amule::Server>, Option<String>),
+    /// P2P: the files in the folder of the finished downloads.
+    AmuleDone(Vec<crate::media::LocalFile>),
     /// "aMule", Settings tab: what aMule says (`None` while it is read).
     AmuleSettings(Option<Box<crate::amule::Overview>>),
 }
@@ -246,6 +248,7 @@ impl Items {
             Self::Amule(downloads) => downloads.len(),
             Self::AmuleSearch(found) => found.len(),
             Self::AmuleServers(servers, _) => servers.len(),
+            Self::AmuleDone(files) => files.len(),
             Self::AmuleSettings(_) => crate::app::AMULE_SETTING_ROWS,
         }
     }

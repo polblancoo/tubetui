@@ -1228,6 +1228,13 @@ impl Runtime {
                     }
                 });
             }
+            Effect::ListAmuleDone { id } => {
+                let config = self.state.config.amule.clone();
+                self.background(move || match tubetui::amule::finished_files(&config) {
+                    Ok(files) => Action::Loaded(id, Ok(Items::AmuleDone(files))),
+                    Err(error) => Action::Loaded(id, Err(error)),
+                });
+            }
             Effect::ListAmuleServers { id } => {
                 let config = self.state.config.amule.clone();
                 self.amule_next = Instant::now() + AMULE_POLL;

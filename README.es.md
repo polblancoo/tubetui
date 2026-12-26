@@ -59,7 +59,8 @@ vuelve.
 | **Canales** | Suscripciones · Mis canales · Descubrir canales |
 | **Buscar** | Buscar videos · Buscar canales |
 | **Biblioteca** | Ver después · Historial · Mis listas |
-| **En tu equipo** | Mis videos · Mi música · Listas de música · Descargas · aMule · Papelera |
+| **En tu equipo** | Mis videos · Mi música · Listas de música · Descargas · Papelera |
+| **Descargas P2P** | Descargas · Buscar · Ajustes (hoy con aMule; otras redes más adelante) |
 | **Ajustes** | Ajustes · Acerca de |
 
 ## Qué hace
@@ -121,7 +122,7 @@ vuelve.
 - **Listas de música**: `p` agrega la canción (o las marcadas) a una lista con
   el nombre que quieras; son archivos `.m3u` comunes. `Enter` la abre, `x`
   saca una canción (o borra la lista; las canciones quedan)
-- **aMule**: controlá un [aMule](https://www.amule.org/) o `amuled` (la red
+- **Descargas P2P** (entrada del menú): controlá un [aMule](https://www.amule.org/) o `amuled` (la red
   eD2k) desde tubetui. Lista la cola con progreso, velocidad, fuentes y una
   barra, y se actualiza sola. `Enter` pausa o reanuda, `n` agrega un link
   `ed2k://`, `x` cancela (pide confirmar). `←` `→` cambian de solapa:

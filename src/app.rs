@@ -78,8 +78,12 @@ pub enum Section {
     ListasMusica,
     /// Running and finished downloads.
     Descargas,
-    /// An aMule or `amuled` on this or another computer: its downloads, paused or resumed from here.
-    Amule,
+    /// P2P: what is downloading (today through aMule or `amuled`), paused or resumed from here.
+    P2pDownloads,
+    /// P2P: look for files in the network.
+    P2pSearch,
+    /// P2P: the network's state, speeds and the folders.
+    P2pSettings,
     /// The system trash: put things back, or free the disk for good.
     Papelera,
     Configuracion,
@@ -106,7 +110,7 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
@@ -125,7 +129,9 @@ impl Section {
         Self::MiMusica,
         Self::ListasMusica,
         Self::Descargas,
-        Self::Amule,
+        Self::P2pDownloads,
+        Self::P2pSearch,
+        Self::P2pSettings,
         Self::Papelera,
         Self::Configuracion,
         Self::AcercaDe,
@@ -144,7 +150,7 @@ impl Section {
 
     pub fn group(self) -> Group {
         match self {
-            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::Amule | Self::Papelera => Group::Local,
+            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::P2pDownloads | Self::P2pSearch | Self::P2pSettings | Self::Papelera => Group::Local,
             Self::Configuracion | Self::AcercaDe | Self::Salir => Group::App,
             _ => Group::YouTube,
         }
@@ -169,7 +175,9 @@ impl Section {
             Self::MisVideos => ("Mis videos", "My videos"),
             Self::MiMusica => ("Mi música", "My music"),
             Self::Descargas => ("Descargas", "Downloads"),
-            Self::Amule => ("aMule", "aMule"),
+            Self::P2pDownloads => ("Descargas P2P", "P2P downloads"),
+            Self::P2pSearch => ("Buscar P2P", "P2P search"),
+            Self::P2pSettings => ("Ajustes P2P", "P2P settings"),
             Self::Papelera => ("Papelera", "Trash"),
             Self::ListasMusica => ("Listas de música", "Music playlists"),
             Self::Configuracion => ("Configuración", "Settings"),
@@ -189,12 +197,14 @@ pub enum Hub {
     Search,
     Library,
     Local,
+    /// Downloads from peer-to-peer networks.
+    P2p,
     Settings,
 }
 
 impl Hub {
-    pub const ALL: [Self; 6] =
-        [Self::Home, Self::Channels, Self::Search, Self::Library, Self::Local, Self::Settings];
+    pub const ALL: [Self; 7] =
+        [Self::Home, Self::Channels, Self::Search, Self::Library, Self::Local, Self::P2p, Self::Settings];
 
     /// Its sections, in sub-tab order; the first one is what it opens.
     pub fn sections(self) -> &'static [Section] {
@@ -204,7 +214,8 @@ impl Hub {
             Self::Channels => &[Suscripciones, Canales, DescubrirCanales],
             Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
             Self::Library => &[VerDespues, Cola, Historial, MisListas],
-            Self::Local => &[MisVideos, MiMusica, ListasMusica, Descargas, Amule, Papelera],
+            Self::Local => &[MisVideos, MiMusica, ListasMusica, Descargas, Papelera],
+            Self::P2p => &[P2pDownloads, P2pSearch, P2pSettings],
             Self::Settings => &[Configuracion, AcercaDe],
         }
     }
@@ -216,6 +227,7 @@ impl Hub {
             Self::Search => ("Buscar", "Search"),
             Self::Library => ("Biblioteca", "Library"),
             Self::Local => ("En tu equipo", "On this computer"),
+            Self::P2p => ("Descargas P2P", "P2P downloads"),
             Self::Settings => ("Ajustes", "Settings"),
         };
         lang.pick(es, en)
@@ -477,18 +489,6 @@ pub enum AmuleTab {
     Downloads,
     Search,
     Settings,
-}
-
-impl AmuleTab {
-    pub const ALL: [Self; 3] = [Self::Downloads, Self::Search, Self::Settings];
-
-    pub fn label(self, lang: Lang) -> &'static str {
-        match self {
-            Self::Downloads => lang.pick("Descargas", "Downloads"),
-            Self::Search => lang.pick("Búsqueda", "Search"),
-            Self::Settings => lang.pick("Ajustes", "Settings"),
-        }
-    }
 }
 
 /// What the "Settings" tab of aMule lists: address, networks, speeds, the two folders, connect, clear.
@@ -2977,11 +2977,6 @@ impl State {
             let channel = channel.clone();
             return self.open_channel_tab(channel, ChannelTab::ALL[to]);
         }
-        if let Some(tab) = self.amule_tab().filter(|_| self.focus == Focus::List) {
-            let at = AmuleTab::ALL.iter().position(|t| *t == tab).unwrap_or(0) as isize;
-            let to = AmuleTab::ALL[(at + delta).rem_euclid(AmuleTab::ALL.len() as isize) as usize];
-            return self.open_amule_tab(to);
-        }
         let Some((current, hub)) = self.sub_tab().and_then(|s| Some((s, s.hub()?))) else {
             if delta < 0 {
                 self.back();
@@ -3116,9 +3111,19 @@ impl State {
                 let id = self.request(title, Filter::None, false, ListKind::Plain);
                 vec![Effect::ListTrash { id }]
             }
-            Section::Amule => {
+            Section::P2pDownloads => {
                 let id = self.request(title, Filter::None, false, ListKind::Plain);
                 vec![Effect::ListAmule { id }]
+            }
+            Section::P2pSearch => {
+                self.show(Listing::new(title, Items::AmuleSearch(Vec::new()), ListKind::Plain));
+                self.status = self.tr("n: buscar · t: dónde buscar", "n: search · t: where to look").into();
+                Vec::new()
+            }
+            Section::P2pSettings => {
+                self.show(Listing::new(title, Items::AmuleSettings(None), ListKind::Plain));
+                self.status.clear();
+                vec![Effect::AmuleOverview]
             }
             Section::Descargas => {
                 let items = Items::Downloads(self.downloads.clone());
@@ -4618,25 +4623,6 @@ impl State {
             Items::AmuleSearch(_) => Some(AmuleTab::Search),
             Items::AmuleSettings(_) => Some(AmuleTab::Settings),
             _ => None,
-        }
-    }
-
-    fn open_amule_tab(&mut self, tab: AmuleTab) -> Vec<Effect> {
-        let title = Section::Amule.label(self.lang()).to_owned();
-        match tab {
-            AmuleTab::Downloads => self.open_section(Section::Amule),
-            AmuleTab::Search => {
-                self.show(Listing::new(title, Items::AmuleSearch(Vec::new()), ListKind::Plain));
-                self.status = self
-                    .tr("n: buscar · t: dónde buscar · ←/→: solapas", "n: search · t: where to look · ←/→: tabs")
-                    .into();
-                Vec::new()
-            }
-            AmuleTab::Settings => {
-                self.show(Listing::new(title, Items::AmuleSettings(None), ListKind::Plain));
-                self.status.clear();
-                vec![Effect::AmuleOverview]
-            }
         }
     }
 

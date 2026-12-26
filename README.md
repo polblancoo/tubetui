@@ -62,7 +62,8 @@ stays on top inside a tab too, with the open one highlighted.
 | **Channels** | Subscriptions · My channels · Discover channels |
 | **Search** | Search videos · Search channels |
 | **Library** | Watch later · History · My playlists |
-| **On this computer** | My videos · My music · Music playlists · Downloads · aMule · Trash |
+| **On this computer** | My videos · My music · Music playlists · Downloads · Trash |
+| **P2P downloads** | Downloads · Search · Settings (today through aMule; other networks later) |
 | **Settings** | Settings · About |
 
 ## What it does
@@ -162,7 +163,7 @@ stays on top inside a tab too, with the open one highlighted.
 - **Music playlists**: `p` adds the song (or the marked ones) to a list: a panel
   shows the lists you have (`↑` `↓` or `Tab` pick one), or type a new name; they are plain `.m3u` files in tubetui's data folder. `Enter` opens
   one, `x` takes a song out of it (or deletes the list; the songs stay)
-- **aMule**: control an [aMule](https://www.amule.org/) or `amuled` (the eD2k
+- **P2P downloads** (menu entry): control an [aMule](https://www.amule.org/) or `amuled` (the eD2k
   network) from tubetui. It lists the queue with progress, speed, sources and
   a bar, and it refreshes by itself. `Enter` pauses or resumes, `n` adds an
   `ed2k://` link, `x` cancels (asks first). `←` `→` switch tabs: *Downloads*,

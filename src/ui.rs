@@ -11,7 +11,7 @@ use ratatui::widgets::{
     Block, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Tabs,
 };
 
-use crate::app::{AmuleTab, SettingsGroup};
+use crate::app::SettingsGroup;
 use crate::app::{Divider, DownloadQuality, MENU_WIDTHS, PREVIEW_WIDTHS, VideoSort,
     Confirm, ContextMenu, Focus, Hub, ListKind, Listing, Prompt, Section, Setting, State, Tab, language_label,
 };
@@ -84,7 +84,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 23],
+    pub sections: [&'static str; 25],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -116,7 +116,7 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🔗", "🗑", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🔗", "🔎", "🔧", "🗑", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝", "🕘", "🎞", "🔎", "🔢",
@@ -159,6 +159,8 @@ const NERD: Icons = Icons {
         "\u{f0ca}",
         "\u{f019}",
         "\u{f0c1}",
+        "\u{f002}",
+        "\u{f013}",
         "\u{f1f8}",
         "\u{f013}",
         "\u{f004}",
@@ -188,7 +190,7 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "⇅", "✗", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "⇅", "⌕", "⚙", "✗", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎", "◔", "▶", "⌕", "#",
@@ -212,7 +214,7 @@ const UNICODE: Icons = Icons {
 
 /// `icons = "off"`: no pictures at all; the few marks that carry meaning are plain ASCII.
 const OFF: Icons = Icons {
-    sections: [""; 23],
+    sections: [""; 25],
     settings: [""; Setting::ALL.len()],
     logo: "",
     tab: "",
@@ -1618,14 +1620,14 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             }
             Items::Amule(downloads) => {
                 let speed = downloads.iter().map(|d| d.speed).sum::<u64>();
-                format!(" {} · {} · {count} · ⬇ {}/s ", breadcrumb.join(" › "), amule_tabs(state, AmuleTab::Downloads), bytes_label(speed))
+                format!(" {} · {count} · ⬇ {}/s ", breadcrumb.join(" › "), bytes_label(speed))
             }
             Items::AmuleSearch(_) => {
                 let kind = amule_kind_label(state.amule_kind, state.lang());
-                format!(" {} · {} · {count} · {kind} ", breadcrumb.join(" › "), amule_tabs(state, AmuleTab::Search))
+                format!(" {} · {count} · {kind} ", breadcrumb.join(" › "))
             }
             Items::AmuleSettings(_) => {
-                format!(" {} · {} ", breadcrumb.join(" › "), amule_tabs(state, AmuleTab::Settings))
+                format!(" {} ", breadcrumb.join(" › "))
             }
             Items::Trash(entries) => {
                 let total = entries.iter().map(|e| e.size).sum::<u64>();
@@ -2154,18 +2156,6 @@ fn profile_row<'a>(state: &State, icons: &Icons, spec: &'a str) -> ListItem<'a> 
     ListItem::new(Line::from(spans))
 }
 
-/// The pages of aMule on one line, the open one in brackets.
-fn amule_tabs(state: &State, open: AmuleTab) -> String {
-    AmuleTab::ALL
-        .iter()
-        .map(|tab| match *tab == open {
-            true => format!("[{}]", tab.label(state.lang())),
-            false => tab.label(state.lang()).to_owned(),
-        })
-        .collect::<Vec<_>>()
-        .join("  ")
-}
-
 fn amule_kind_label(kind: crate::amule::SearchKind, lang: Lang) -> &'static str {
     use crate::amule::SearchKind as K;
     match kind {
@@ -2590,16 +2580,13 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 key("n", "buscar archivos (eD2k o Kad)", "search for files (eD2k or Kad)"),
                 key("t", "dónde buscar: mi servidor, todos o Kad", "where to look: my server, all or Kad"),
                 key("Enter", "descargar el archivo elegido", "download the selected file"),
-                key("← →", "solapas: Descargas, Búsqueda, Ajustes", "tabs: Downloads, Search, Settings"),
                 back,
             ],
             Some(Items::AmuleSettings(_)) => vec![
                 key("Enter", "cambiar la carpeta, conectar o limpiar", "change the folder, connect or clear"),
-                key("← →", "solapas: Descargas, Búsqueda, Ajustes", "tabs: Downloads, Search, Settings"),
                 back,
             ],
             Some(Items::Amule(_)) => vec![
-                key("← →", "solapas: Descargas, Búsqueda, Ajustes", "tabs: Downloads, Search, Settings"),
                 key("Enter", "pausar o reanudar la descarga", "pause or resume the download"),
                 key("n", "añadir un link ed2k://", "add an ed2k:// link"),
                 key("x", "cancelar la descarga (pide confirmar)", "cancel the download (asks first)"),

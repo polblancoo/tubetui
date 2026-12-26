@@ -460,7 +460,7 @@ fn amule_download(name: &str, paused: bool) -> crate::amule::Download {
 }
 
 fn amule_open(s: &mut State, downloads: Vec<crate::amule::Download>) {
-    let id = match open(s, Section::Amule).as_slice() {
+    let id = match open(s, Section::P2pDownloads).as_slice() {
         [Effect::ListAmule { id }] => *id,
         other => panic!("{other:?}"),
     };
@@ -543,4 +543,5 @@ fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     assert!(effects.contains(&Effect::AmuleFolders));
     // ← goes round to the downloads again.
     assert!(matches!(s.update(Action::SubTab(1)).as_slice(), [Effect::ListAmule { .. }]));
+    assert_eq!(Section::P2pSearch.hub(), Some(Hub::P2p), "P2P has its own entry in the menu");
 }

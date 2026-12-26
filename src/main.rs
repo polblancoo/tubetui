@@ -45,6 +45,8 @@ const THUMBS_AHEAD: usize = 10;
 const FRAME: Duration = Duration::from_millis(33);
 /// The visualizer redraws this often while a song plays.
 const VIS_FRAME: Duration = Duration::from_millis(50);
+/// How often the aMule list on screen reads the queue again.
+const AMULE_POLL: Duration = Duration::from_secs(3);
 /// How often an overlay follows the terminal window when it moves.
 const OVERLAY_FOLLOW: Duration = Duration::from_millis(500);
 /// How long the opening logo stays (a key skips it).
@@ -428,6 +430,8 @@ struct Runtime {
     music_path: String,
     /// The visualizer is moving: redraw often.
     music_animating: bool,
+    /// When the aMule list on screen reads its queue next.
+    amule_next: Instant,
     /// The terminal sends us mouse events (follows `ui.mouse`).
     mouse_on: bool,
     /// The last left click, to tell double clicks.
@@ -522,6 +526,7 @@ impl Runtime {
             music_clock: None,
             music_path: String::new(),
             music_animating: false,
+            amule_next: Instant::now(),
             mouse_on: false,
             last_click: None,
             // As it was at startup: after an update Linux would call it deleted.
@@ -611,6 +616,11 @@ impl Runtime {
                 dirty = true;
             }
             self.update_music();
+            if self.state.amule_on_screen() && Instant::now() >= self.amule_next {
+                self.amule_next = Instant::now() + AMULE_POLL;
+                let config = self.state.config.amule.clone();
+                self.background(move || Action::AmulePolled(tubetui::amule::poll(&config)));
+            }
             if self.music_animating {
                 dirty = true;
             }
@@ -1191,6 +1201,37 @@ impl Runtime {
                 self.background(move || {
                     let known = store::load_trashed(&file);
                     Action::Loaded(id, tubetui::trashbin::list((!whole).then_some(&known)).map(Items::Trash))
+                });
+            }
+            Effect::ListAmule { id } => {
+                let config = self.state.config.amule.clone();
+                self.amule_next = Instant::now() + AMULE_POLL;
+                self.background(move || Action::Loaded(id, tubetui::amule::list(&config).map(Items::Amule)));
+            }
+            Effect::PollAmule => {
+                let config = self.state.config.amule.clone();
+                self.background(move || Action::AmulePolled(tubetui::amule::poll(&config)));
+            }
+            Effect::AmuleDo { op, hashes } => {
+                use tubetui::amule::Op;
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || {
+                    Action::AmuleChanged(tubetui::amule::act(&config, op, &hashes).map(|_| {
+                        match op {
+                            Op::Pause => lang.pick("descarga pausada", "download paused"),
+                            Op::Resume => lang.pick("descarga reanudada", "download resumed"),
+                            Op::Cancel => lang.pick("descarga cancelada", "download cancelled"),
+                        }
+                        .to_owned()
+                    }))
+                });
+            }
+            Effect::AmuleAdd(link) => {
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || {
+                    Action::AmuleChanged(tubetui::amule::add_link(&config, &link).map(|said| {
+                        if said.trim().is_empty() { lang.pick("link añadido a aMule", "link added to aMule").to_owned() } else { said }
+                    }))
                 });
             }
             Effect::RestoreTrash(ids) => {

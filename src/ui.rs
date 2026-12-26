@@ -84,7 +84,7 @@ fn purple() -> Color {
 
 pub struct Icons {
     /// In `Section::ALL` order.
-    pub sections: [&'static str; 22],
+    pub sections: [&'static str; 23],
     /// In `Setting::ALL` order.
     pub settings: [&'static str; Setting::ALL.len()],
     pub logo: &'static str,
@@ -116,7 +116,7 @@ impl Icons {
 }
 
 const EMOJI: Icons = Icons {
-    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🗑", "🔧", "💜", "🚪"],
+    sections: ["🏠", "🎯", "🧭", "📺", "🕒", "📋", "📜", "📚", "⭐", "💡", "🌍", "🔎", "📡", "📚", "📼", "🎵", "🎼", "📥", "🔗", "🗑", "🔧", "💜", "🚪"],
     settings: [
         "👤", "📄", "🔄", "🚪", "🌐", "💬", "📐", "🚀", "🎬", "🎧", "⏩", "🎙", "⏭", "📺", "📑", "📜", "🗣", "😀", "🎨", "🔲", "🖼", "🖱", "🎹", "🎞", "✨",
         "🌊", "💥", "📼", "🎵", "📁", "🏷", "🔀", "🧱", "🩺", "👁", "🩳", "🙈", "🤐", "🔔", "⭐", "⬆", "📦", "🤖", "⏪", "📝", "🕘", "🎞", "🔎", "🔢",
@@ -158,6 +158,7 @@ const NERD: Icons = Icons {
         "\u{f001}",
         "\u{f0ca}",
         "\u{f019}",
+        "\u{f0c1}",
         "\u{f1f8}",
         "\u{f013}",
         "\u{f004}",
@@ -187,7 +188,7 @@ const NERD: Icons = Icons {
 };
 
 const UNICODE: Icons = Icons {
-    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "✗", "⚙", "♥", "⏻"],
+    sections: ["⌂", "◈", "◎", "▣", "◷", "☰", "↺", "≣", "★", "✧", "✱", "⌕", "⌁", "≣", "▷", "♫", "☷", "⇩", "⇅", "✗", "⚙", "♥", "⏻"],
     settings: [
         "☺", "▤", "↻", "⏻", "⇄", "≡", "▦", "↯", "▶", "♪", "»", "☊", "↠", "▢", "❐", "↺", "⚑", "☻", "◐", "□", "▨", "➚", "⌘", "◆", "✦", "≈", "✸", "▷", "♫",
         "▭", "#", "⤳", "⇅", "✚", "◉", "▯", "⊘", "❝", "♪", "★", "↑", "⇩", "↻", "↶", "✎", "◔", "▶", "⌕", "#",
@@ -211,7 +212,7 @@ const UNICODE: Icons = Icons {
 
 /// `icons = "off"`: no pictures at all; the few marks that carry meaning are plain ASCII.
 const OFF: Icons = Icons {
-    sections: [""; 22],
+    sections: [""; 23],
     settings: [""; Setting::ALL.len()],
     logo: "",
     tab: "",
@@ -1386,6 +1387,10 @@ fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view: &View, are
                     lang.pick("Añadir a la lista (nombre nuevo o existente):", "Add to the playlist (new or existing name):"),
                     files.len()
                 )),
+                Prompt::AmuleLink => Line::from(format!(
+                    " {} ",
+                    lang.pick("Link ed2k:// para aMule (pegalo y Enter):", "ed2k:// link for aMule (paste it, then Enter):")
+                )),
                 Prompt::Rename(from) => Line::from(format!(
                     " {} {} ",
                     lang.pick("Nuevo nombre de", "New name for"),
@@ -1599,6 +1604,10 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
                 let label = state.lang().pick("marcados", "marked");
                 format!(" {} · {count} · ✗ {marked} {label} ", breadcrumb.join(" › "))
             }
+            Items::Amule(downloads) => {
+                let speed = downloads.iter().map(|d| d.speed).sum::<u64>();
+                format!(" {} · {count} · ⬇ {}/s ", breadcrumb.join(" › "), bytes_label(speed))
+            }
             Items::Trash(entries) => {
                 let total = entries.iter().map(|e| e.size).sum::<u64>();
                 format!(" {} · {count} · {} ", breadcrumb.join(" › "), bytes_label(total))
@@ -1659,6 +1668,7 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
                 .collect()
         }
         Items::Downloads(downloads) => downloads.iter().map(|d| download_row(state, d, state.lang())).collect(),
+        Items::Amule(downloads) => downloads.iter().map(|d| amule_row(d, state.lang())).collect(),
         Items::Trash(entries) => entries
             .iter()
             .map(|e| trash_row(e, view.now, state.lang(), state.marked.contains(&std::path::PathBuf::from(&e.id))))
@@ -2119,6 +2129,37 @@ fn profile_row<'a>(state: &State, icons: &Icons, spec: &'a str) -> ListItem<'a> 
     ListItem::new(Line::from(spans))
 }
 
+/// A download of aMule: how far it is, a bar, size, speed and sources, then its name.
+fn amule_row(download: &crate::amule::Download, lang: Lang) -> ListItem<'static> {
+    use crate::amule::DownloadStatus as S;
+    const BAR: usize = 12;
+    let (icon, color) = match download.status {
+        S::Complete => ("✓", green()),
+        S::Paused => ("⏸", muted()),
+        S::Error | S::Insufficient => ("✗", red()),
+        S::Hashing | S::WaitingForHash | S::Completing => ("…", yellow()),
+        _ if download.speed > 0 => ("⬇", yellow()),
+        _ => ("·", muted()),
+    };
+    let done = (download.progress() * BAR as f64) as usize;
+    let eta = download.eta().map_or_else(String::new, |s| clock(s.min(359_999) as u32));
+    let mut spans = vec![Span::styled(format!(" {icon} {:>5.1}% ", download.progress() * 100.0), Style::new().fg(color).bold())];
+    spans.extend(bar(done, BAR));
+    spans.push(Span::styled(
+        format!(
+            " {:>9} {:>10} {:>8} {}{} ",
+            bytes_label(download.size),
+            if download.speed > 0 { format!("{}/s", bytes_label(download.speed)) } else { String::new() },
+            eta,
+            download.sources,
+            lang.pick(" fuentes", " sources"),
+        ),
+        muted(),
+    ));
+    spans.push(Span::styled(download.name.clone(), if download.paused { muted() } else { fg() }));
+    ListItem::new(Line::from(spans))
+}
+
 /// A thing in the trash: how much room it takes, when it went in, its name and where it came from.
 fn trash_row(entry: &crate::trashbin::Entry, now: i64, lang: Lang, marked: bool) -> ListItem<'_> {
     let (_, age) = date_labels(entry.deleted, now, lang);
@@ -2269,6 +2310,7 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
             Confirm::Unsubscribe { .. } => key(lang.pick("s", "y"), "sí, desuscribirme", "yes, unsubscribe"),
             Confirm::Trash(_) => key(lang.pick("s", "y"), "sí, a la papelera", "yes, to the trash"),
             Confirm::PurgeTrash { .. } => key(lang.pick("s", "y"), "sí, borrar para siempre", "yes, delete for good"),
+            Confirm::CancelAmule { .. } => key(lang.pick("s", "y"), "sí, cancelarla y borrar lo bajado", "yes, cancel it and delete what it has"),
             Confirm::DeleteMusicList { .. } => key(lang.pick("s", "y"), "sí, borrar la lista", "yes, delete the list"),
             Confirm::Quit(_) => key(lang.pick("s", "y"), "sí, salir y cortarlas", "yes, quit and stop them"),
             Confirm::DeletePlaylist { .. } => key(lang.pick("s", "y"), "sí, borrarla", "yes, delete it"),
@@ -2438,6 +2480,13 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 }
                 keys
             }
+            Some(Items::Amule(_)) => vec![
+                key("Enter", "pausar o reanudar la descarga", "pause or resume the download"),
+                key("n", "añadir un link ed2k://", "add an ed2k:// link"),
+                key("x", "cancelar la descarga (pide confirmar)", "cancel the download (asks first)"),
+                key("Ctrl+y r", "leerla otra vez (se refresca sola)", "read it again (it refreshes by itself)"),
+                back,
+            ],
             Some(Items::Trash(_)) => vec![
                 key("espacio", "marcar varios", "mark several"),
                 key("Enter", "devolver a su lugar", "put back where it was"),
@@ -2663,6 +2712,11 @@ fn draw_confirm(frame: &mut Frame, state: &State, confirm: &Confirm, lang: Lang)
             Span::raw(lang.pick("¿Borrar la lista ", "Delete the playlist ")),
             Span::styled(truncate(name, 30), Style::new().fg(magenta()).bold()),
             Span::raw(lang.pick(" (las canciones quedan)?", " (the songs stay)?")),
+        ]),
+        Confirm::CancelAmule { name, .. } => Line::from(vec![
+            Span::raw(lang.pick("¿Cancelar la descarga ", "Cancel the download ")),
+            Span::styled(truncate(name, 28), Style::new().fg(red()).bold()),
+            Span::raw("?"),
         ]),
         Confirm::PurgeTrash { what, bytes, .. } => Line::from(vec![
             Span::raw(lang.pick("¿Borrar para siempre ", "Delete for good ")),
@@ -2972,6 +3026,11 @@ fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: Rect) {
 /// (English) and `README.es.md` (Spanish) all show this list, and a test keeps
 /// them equal. A new `0.N` goes on top; a patch release adds to its line.
 pub const RELEASES: &[(&str, &str, &str)] = &[
+    (
+        "0.14",
+        "aMule: una sección para controlar aMule o amuled (descargas, pausar, reanudar, links ed2k://) desde tubetui, la papelera con todo lo del sistema",
+        "aMule: a section to control aMule or amuled (downloads, pause, resume, ed2k:// links) from tubetui, a trash that lists everything the system has",
+    ),
     (
         "0.13",
         "cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse, reproductor de música con portadas, espectro y listas, papelera",

@@ -219,6 +219,8 @@ pub enum Items {
     Downloads(Vec<crate::domain::Download>),
     /// "Papelera": what the system trash holds.
     Trash(Vec<crate::trashbin::Entry>),
+    /// "aMule": the download queue of an aMule or `amuled`.
+    Amule(Vec<crate::amule::Download>),
 }
 
 impl Items {
@@ -235,6 +237,7 @@ impl Items {
             Self::Files(files, _) => files.len(),
             Self::Downloads(downloads) => downloads.len(),
             Self::Trash(entries) => entries.len(),
+            Self::Amule(downloads) => downloads.len(),
         }
     }
 

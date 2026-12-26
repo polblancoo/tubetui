@@ -78,6 +78,8 @@ pub enum Section {
     ListasMusica,
     /// Running and finished downloads.
     Descargas,
+    /// An aMule or `amuled` on this or another computer: its downloads, paused or resumed from here.
+    Amule,
     /// The system trash: put things back, or free the disk for good.
     Papelera,
     Configuracion,
@@ -104,7 +106,7 @@ impl Group {
 }
 
 impl Section {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Inicio,
         Self::ParaVos,
         Self::Descubrir,
@@ -123,6 +125,7 @@ impl Section {
         Self::MiMusica,
         Self::ListasMusica,
         Self::Descargas,
+        Self::Amule,
         Self::Papelera,
         Self::Configuracion,
         Self::AcercaDe,
@@ -141,7 +144,7 @@ impl Section {
 
     pub fn group(self) -> Group {
         match self {
-            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::Papelera => Group::Local,
+            Self::MisVideos | Self::MiMusica | Self::ListasMusica | Self::Descargas | Self::Amule | Self::Papelera => Group::Local,
             Self::Configuracion | Self::AcercaDe | Self::Salir => Group::App,
             _ => Group::YouTube,
         }
@@ -166,6 +169,7 @@ impl Section {
             Self::MisVideos => ("Mis videos", "My videos"),
             Self::MiMusica => ("Mi música", "My music"),
             Self::Descargas => ("Descargas", "Downloads"),
+            Self::Amule => ("aMule", "aMule"),
             Self::Papelera => ("Papelera", "Trash"),
             Self::ListasMusica => ("Listas de música", "Music playlists"),
             Self::Configuracion => ("Configuración", "Settings"),
@@ -200,7 +204,7 @@ impl Hub {
             Self::Channels => &[Suscripciones, Canales, DescubrirCanales],
             Self::Search => &[BuscarTodo, BuscarVideos, BuscarCanales, BuscarListas],
             Self::Library => &[VerDespues, Cola, Historial, MisListas],
-            Self::Local => &[MisVideos, MiMusica, ListasMusica, Descargas, Papelera],
+            Self::Local => &[MisVideos, MiMusica, ListasMusica, Descargas, Amule, Papelera],
             Self::Settings => &[Configuracion, AcercaDe],
         }
     }
@@ -500,6 +504,8 @@ pub enum Prompt {
     Rename(PathBuf),
     /// The playlist these songs go to (made if new).
     AddToList(Vec<PathBuf>),
+    /// An `ed2k://` link for aMule to download.
+    AmuleLink,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -673,6 +679,8 @@ pub enum Confirm {
     Trash(Vec<PathBuf>),
     /// Things in the system trash to delete for good; `what` says which.
     PurgeTrash { ids: Vec<String>, what: String, bytes: u64 },
+    /// An aMule download taken out of the queue, with what it had downloaded.
+    CancelAmule { hash: [u8; 16], name: String },
     /// A music playlist, deleted (its songs stay).
     DeleteMusicList { path: PathBuf, name: String },
     /// Quitting stops this many downloads.
@@ -902,6 +910,12 @@ pub enum Action {
     EmptyTrash,
     /// Something was restored or purged from the trash: what to say, or why not.
     TrashChanged(Result<String, String>),
+    /// `n` in the aMule list: asks for an `ed2k://` link.
+    AddEd2kLink,
+    /// A pause, resume, cancel or new link was done (or failed); the list is read again.
+    AmuleChanged(Result<String, String>),
+    /// The queue read again in the background, for the list on screen.
+    AmulePolled(Result<Vec<crate::amule::Download>, String>),
     NextTrack,
     PrevTrack,
     /// Next language mode (subtitles → original → dubbed) for this and later videos.
@@ -1110,6 +1124,14 @@ pub enum Effect {
     RestoreTrash(Vec<String>),
     /// Delete these from the trash for good.
     PurgeTrash(Vec<String>),
+    /// Read aMule's download queue.
+    ListAmule { id: u64 },
+    /// Read it again for the list on screen, quietly.
+    PollAmule,
+    /// Pause, resume or cancel these downloads (by hash).
+    AmuleDo { op: crate::amule::Op, hashes: Vec<[u8; 16]> },
+    /// Hand aMule an `ed2k://` link.
+    AmuleAdd(String),
     ScanBrowsers {
         id: u64,
     },
@@ -1945,6 +1967,7 @@ impl State {
                 Effect::Load { id, .. }
                 | Effect::ScanMedia { id, .. }
                 | Effect::ListTrash { id }
+                | Effect::ListAmule { id }
                 | Effect::ListMusicLists { id }
                 | Effect::ReadMusicList { id, .. }
                 | Effect::Search { id, next: None, .. }
@@ -2175,6 +2198,10 @@ impl State {
                     return vec![Effect::Trash(paths)];
                 }
                 Some(Confirm::DeleteMusicList { path, .. }) => return vec![Effect::DeleteMusicList(path)],
+                Some(Confirm::CancelAmule { hash, name }) => {
+                    self.status = format!("{} {name}…", self.tr("Cancelando", "Cancelling"));
+                    return vec![Effect::AmuleDo { op: crate::amule::Op::Cancel, hashes: vec![hash] }];
+                }
                 Some(Confirm::PurgeTrash { ids, .. }) => {
                     self.status = self.tr("Borrando para siempre…", "Deleting for good…").into();
                     return vec![Effect::PurgeTrash(ids)];
@@ -2298,6 +2325,13 @@ impl State {
             Action::Trash if self.active == 0 && self.listing().is_some_and(|l| matches!(l.items, Items::Trash(_))) => {
                 self.ask_purge_selected()
             }
+            Action::Trash if self.active == 0 && self.listing().is_some_and(|l| matches!(l.items, Items::Amule(_))) => {
+                self.ask_cancel_amule()
+            }
+            Action::AddEd2kLink if self.amule_on_screen() => self.start_prompt(Prompt::AmuleLink, String::new()),
+            Action::AddEd2kLink => {}
+            Action::AmuleChanged(result) => return self.amule_changed(result),
+            Action::AmulePolled(result) => self.amule_polled(result),
             Action::Trash if self.listing().is_some_and(|l| l.kind == ListKind::History) && self.active == 0 => {
                 return self.forget_selected();
             }
@@ -2714,6 +2748,18 @@ impl State {
                 Some(video) => self.play(Playback::youtube(video)),
                 None => Vec::new(),
             },
+            Items::Amule(downloads) => match downloads.get(selected).and_then(|d| Some((d.hash?, d.paused, d.name.clone()))) {
+                Some((hash, paused, name)) => {
+                    let (op, verb) = if paused {
+                        (crate::amule::Op::Resume, self.tr("Reanudando", "Resuming"))
+                    } else {
+                        (crate::amule::Op::Pause, self.tr("Pausando", "Pausing"))
+                    };
+                    self.status = format!("{verb} {name}…");
+                    vec![Effect::AmuleDo { op, hashes: vec![hash] }]
+                }
+                None => Vec::new(),
+            },
             Items::Trash(entries) => {
                 let marked = self.marked_trash();
                 let ids = match (marked.is_empty(), entries.get(selected)) {
@@ -2985,6 +3031,10 @@ impl State {
             Section::Papelera => {
                 let id = self.request(title, Filter::None, false, ListKind::Plain);
                 vec![Effect::ListTrash { id }]
+            }
+            Section::Amule => {
+                let id = self.request(title, Filter::None, false, ListKind::Plain);
+                vec![Effect::ListAmule { id }]
             }
             Section::Descargas => {
                 let items = Items::Downloads(self.downloads.clone());
@@ -3505,6 +3555,10 @@ impl State {
                 vec![Effect::MoveFiles { files, dir: query }]
             }
             Prompt::Rename(from) => vec![Effect::RenameFile { from, name: query }],
+            Prompt::AmuleLink => {
+                self.status = self.tr("Pasándole el link a aMule…", "Handing the link to aMule…").into();
+                vec![Effect::AmuleAdd(query)]
+            }
             Prompt::AddToList(files) => vec![Effect::AddToMusicList { name: query, files }],
             Prompt::Topics => {
                 let topics = parse_dirs(&query);
@@ -4449,6 +4503,51 @@ impl State {
         }
     }
 
+    /// The aMule list is what is on screen.
+    pub fn amule_on_screen(&self) -> bool {
+        self.active == 0
+            && self.prompt.is_none()
+            && self.confirm.is_none()
+            && self.stack.last().is_some_and(|l| matches!(l.items, Items::Amule(_)))
+    }
+
+    /// `x` in the aMule list: the selected download, out of the queue (asks first).
+    fn ask_cancel_amule(&mut self) {
+        let Some(Listing { items: Items::Amule(downloads), selected, .. }) = self.stack.last() else { return };
+        if let Some(download) = downloads.get(*selected)
+            && let Some(hash) = download.hash
+        {
+            self.confirm = Some(Confirm::CancelAmule { hash, name: download.name.clone() });
+        }
+    }
+
+    /// Paused, resumed, cancelled or a link added: say it and read the queue again.
+    fn amule_changed(&mut self, result: Result<String, String>) -> Vec<Effect> {
+        match result {
+            Ok(done) => {
+                self.status = format!("✓ {done}");
+                // Read quietly, so the selection stays where it was.
+                if self.amule_on_screen() {
+                    return vec![Effect::PollAmule];
+                }
+            }
+            Err(error) => self.status = format!("❌ {error}"),
+        }
+        Vec::new()
+    }
+
+    /// The queue came back from a background read: the list on screen takes it, keeping its place.
+    fn amule_polled(&mut self, result: Result<Vec<crate::amule::Download>, String>) {
+        let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::Amule(_))) else { return };
+        match result {
+            Ok(downloads) => {
+                listing.selected = listing.selected.min(downloads.len().saturating_sub(1));
+                listing.items = Items::Amule(downloads);
+            }
+            Err(error) => self.status = format!("❌ {error}"),
+        }
+    }
+
     /// `x` in the trash: the selected thing, for good (asks first).
     fn ask_purge_selected(&mut self) {
         let Some(Listing { items: Items::Trash(entries), selected, .. }) = self.stack.last() else { return };
@@ -4923,6 +5022,7 @@ impl State {
             Some(Effect::Load { source, limit, .. }) => Effect::Load { id, source, limit },
             Some(Effect::ScanMedia { kind, .. }) => Effect::ScanMedia { id, kind },
             Some(Effect::ListTrash { .. }) => Effect::ListTrash { id },
+            Some(Effect::ListAmule { .. }) => Effect::ListAmule { id },
             Some(Effect::ListMusicLists { .. }) => Effect::ListMusicLists { id },
             Some(Effect::ReadMusicList { path, .. }) => Effect::ReadMusicList { id, path },
             Some(Effect::Search { query, .. }) => Effect::Search { id, query, next: None },

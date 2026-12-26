@@ -24,6 +24,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
+name = "amule-ec"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fa0f8363524035f12df37a5f17b53ee639d3256d80537b4a4df553484d480d2"
+dependencies = [
+ "md5",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1107,6 +1116,12 @@ dependencies = [
  "nix 0.30.1",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "md5"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "490cc448043f947bae3cbee9c203358d62dbee0db12107a74be5c30ccfd09771"
 
 [[package]]
 name = "memchr"
@@ -2361,8 +2376,9 @@ dependencies = [
 
 [[package]]
 name = "tubetui"
-version = "0.13.27"
+version = "0.14.0"
 dependencies = [
+ "amule-ec",
  "anyhow",
  "base64 0.22.1",
  "clap",

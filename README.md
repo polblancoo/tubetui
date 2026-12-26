@@ -62,7 +62,7 @@ stays on top inside a tab too, with the open one highlighted.
 | **Channels** | Subscriptions · My channels · Discover channels |
 | **Search** | Search videos · Search channels |
 | **Library** | Watch later · History · My playlists |
-| **On this computer** | My videos · My music · Music playlists · Downloads · Trash |
+| **On this computer** | My videos · My music · Music playlists · Downloads · aMule · Trash |
 | **Settings** | Settings · About |
 
 ## What it does
@@ -162,8 +162,29 @@ stays on top inside a tab too, with the open one highlighted.
 - **Music playlists**: `p` adds the song (or the marked ones) to a list: a panel
   shows the lists you have (`↑` `↓` or `Tab` pick one), or type a new name; they are plain `.m3u` files in tubetui's data folder. `Enter` opens
   one, `x` takes a song out of it (or deletes the list; the songs stay)
-- **Trash**: what tubetui sent to the system trash. `Enter` puts it back,
-  `x` deletes it for good, `E` empties it, `space` marks several. (Listing
+- **aMule**: control an [aMule](https://www.amule.org/) or `amuled` (the eD2k
+  network) from tubetui. It lists the queue with progress, speed, sources and
+  a bar, and it refreshes by itself. `Enter` pauses or resumes, `n` adds an
+  `ed2k://` link, `x` cancels (asks first). tubetui does not download from
+  eD2k itself: aMule does, tubetui is its remote control, through the
+  [`amule-ec`](https://crates.io/crates/amule-ec) crate. In aMule turn on
+  *Preferences → Remote Controls → Accept external connections*, then in `config.toml`:
+
+  ```toml
+  [amule]
+  address = "127.0.0.1:4712"
+  password = "your password"        # or password_hash = the ECPassword line of amule.conf
+  incoming_dir = "/data/downloads"  # optional: finished files; sent to aMule
+  temp_dir = "/data/temp"           # optional: unfinished parts
+  ```
+
+  The folders are sent to aMule every time the section opens, only when they
+  differ. Put `incoming_dir` among your *My videos* folders to watch what
+  arrives. The connection is plain TCP: keep it on this computer or a tunnel
+- **Trash**: what is in the system trash. `Enter` puts it back,
+  `x` deletes it for good, `E` empties it, `space` marks several. By default
+  it lists everything the system has; turn off *Trash: show everything the
+  system has* in the settings to list only what tubetui put there. (Listing
   the trash needs Linux or Windows; on macOS files still go to the trash)
 - Organize with the keyboard: `space` marks files, `m` moves them to a folder
   (a new name creates it). `Ctrl+y r` reloads the list you are in
@@ -568,6 +589,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
+| 0.14 | aMule: a section to control aMule or amuled (downloads, pause, resume, ed2k:// links) from tubetui, a trash that lists everything the system has |
 | 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse, a music player with covers, spectrum and playlists, the trash bin |
 | 0.12 | history search, channel pictures, resizable columns |
 | 0.11 | thumbnails anywhere, YouTube's Watch later |

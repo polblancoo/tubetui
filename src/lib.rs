@@ -6,6 +6,7 @@
 //! touches processes or the terminal stays at the edges.
 
 pub mod ai;
+pub mod amule;
 pub mod anim;
 pub mod app;
 pub mod config;

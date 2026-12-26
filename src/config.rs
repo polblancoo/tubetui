@@ -24,9 +24,38 @@ pub struct Config {
     pub effects: EffectsConfig,
     pub network: NetworkConfig,
     pub ai: AiConfig,
+    pub amule: AmuleConfig,
     /// My own shortcuts: `action = "key"`, e.g. `close_tab = "x"` (see
     /// `keymap::NAMED`).
     pub keys: std::collections::BTreeMap<String, String>,
+}
+
+/// The aMule (or `amuled`) tubetui controls from the "aMule" section: downloads, pause, resume.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AmuleConfig {
+    /// Where its remote-control (EC) port is.
+    pub address: String,
+    /// The password of that port. Empty with `password_hash` set uses the hash.
+    pub password: String,
+    /// The password already hashed: the `ECPassword` line of `amule.conf` (32 hex digits).
+    pub password_hash: String,
+    /// Folder for finished downloads. Empty leaves what aMule has; set, it is sent to aMule on every connection.
+    pub incoming_dir: String,
+    /// Folder for the parts of unfinished downloads (same rule).
+    pub temp_dir: String,
+}
+
+impl Default for AmuleConfig {
+    fn default() -> Self {
+        Self {
+            address: "127.0.0.1:4712".into(),
+            password: String::new(),
+            password_hash: String::new(),
+            incoming_dir: String::new(),
+            temp_dir: String::new(),
+        }
+    }
 }
 
 /// The language model that writes video summaries (`S`). Nothing is sent

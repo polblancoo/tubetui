@@ -59,7 +59,7 @@ vuelve.
 | **Canales** | Suscripciones · Mis canales · Descubrir canales |
 | **Buscar** | Buscar videos · Buscar canales |
 | **Biblioteca** | Ver después · Historial · Mis listas |
-| **En tu equipo** | Mis videos · Mi música · Listas de música · Descargas · Papelera |
+| **En tu equipo** | Mis videos · Mi música · Listas de música · Descargas · aMule · Papelera |
 | **Ajustes** | Ajustes · Acerca de |
 
 ## Qué hace
@@ -121,8 +121,29 @@ vuelve.
 - **Listas de música**: `p` agrega la canción (o las marcadas) a una lista con
   el nombre que quieras; son archivos `.m3u` comunes. `Enter` la abre, `x`
   saca una canción (o borra la lista; las canciones quedan)
-- **Papelera**: lo que tubetui mandó a la papelera del sistema. `Enter` lo
+- **aMule**: controlá un [aMule](https://www.amule.org/) o `amuled` (la red
+  eD2k) desde tubetui. Lista la cola con progreso, velocidad, fuentes y una
+  barra, y se actualiza sola. `Enter` pausa o reanuda, `n` agrega un link
+  `ed2k://`, `x` cancela (pide confirmar). tubetui no descarga de eD2k: lo
+  hace aMule, tubetui es su control remoto, con la crate
+  [`amule-ec`](https://crates.io/crates/amule-ec). En aMule activá
+  *Preferencias → Control remoto → Aceptar conexiones externas* y en `config.toml`:
+
+  ```toml
+  [amule]
+  address = "127.0.0.1:4712"
+  password = "tu contraseña"        # o password_hash = la línea ECPassword de amule.conf
+  incoming_dir = "/datos/descargas" # opcional: archivos terminados; se le manda a aMule
+  temp_dir = "/datos/temp"          # opcional: partes sin terminar
+  ```
+
+  Las carpetas se le mandan a aMule cada vez que abrís la sección, solo si
+  difieren. Poné `incoming_dir` entre tus carpetas de *Mis videos* para ver lo
+  que llega. La conexión es TCP sin cifrar: dejala en esta computadora o en un túnel
+- **Papelera**: lo que hay en la papelera del sistema. `Enter` lo
   devuelve, `x` lo borra para siempre, `E` la vacía, `espacio` marca varios.
+  Por defecto lista todo lo que tiene el sistema; apagá *Papelera: mostrar todo lo
+  del sistema* en los ajustes para ver solo lo que mandó tubetui.
   (Listarla requiere Linux o Windows; en macOS los archivos igual van a la papelera)
 - Ordená con el teclado: `espacio` marca, `m` mueve a una carpeta (un nombre
   nuevo la crea). `Ctrl+y r` recarga la lista donde estés
@@ -244,6 +265,7 @@ están en la [página de releases](https://github.com/polblancoo/tubetui/release
 
 | Versión | Qué trajo |
 |---|---|
+| 0.14 | aMule: una sección para controlar aMule o amuled (descargas, pausar, reanudar, links ed2k://) desde tubetui, la papelera con todo lo del sistema |
 | 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse, reproductor de música con portadas, espectro y listas, papelera |
 | 0.12 | buscar en el historial, fotos de canales, columnas ajustables |
 | 0.11 | miniaturas en cualquier terminal, Ver más tarde de YouTube |

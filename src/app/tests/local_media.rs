@@ -442,3 +442,64 @@ fn the_tab_of_the_song_playing_goes_to_my_music_with_its_player() {
     assert_eq!(s.active, 0, "not an empty tab");
     assert!(matches!(effects.as_slice(), [Effect::ScanMedia { .. }]), "{effects:?}");
 }
+
+fn amule_download(name: &str, paused: bool) -> crate::amule::Download {
+    crate::amule::Download {
+        hash: Some([name.len() as u8; 16]),
+        name: name.into(),
+        size: 1000,
+        done: 100,
+        speed: 0,
+        status: if paused { crate::amule::DownloadStatus::Paused } else { crate::amule::DownloadStatus::Ready },
+        paused,
+        sources: 3,
+        sources_transferring: 0,
+        priority: 12,
+        ed2k_link: None,
+    }
+}
+
+fn amule_open(s: &mut State, downloads: Vec<crate::amule::Download>) {
+    let id = match open(s, Section::Amule).as_slice() {
+        [Effect::ListAmule { id }] => *id,
+        other => panic!("{other:?}"),
+    };
+    s.update(Action::Loaded(id, Ok(Items::Amule(downloads))));
+}
+
+#[test]
+fn enter_in_the_amule_list_pauses_a_running_download_and_resumes_a_paused_one() {
+    let mut s = state();
+    amule_open(&mut s, vec![amule_download("aa", false), amule_download("bbb", true)]);
+    let effects = s.update(Action::Enter);
+    assert_eq!(effects, vec![Effect::AmuleDo { op: crate::amule::Op::Pause, hashes: vec![[2; 16]] }]);
+    s.update(Action::Down);
+    let effects = s.update(Action::Enter);
+    assert_eq!(effects, vec![Effect::AmuleDo { op: crate::amule::Op::Resume, hashes: vec![[3; 16]] }]);
+}
+
+#[test]
+fn x_in_the_amule_list_asks_before_cancelling_and_y_cancels() {
+    let mut s = state();
+    amule_open(&mut s, vec![amule_download("aa", false)]);
+    assert!(s.update(Action::Trash).is_empty());
+    assert!(matches!(s.confirm, Some(Confirm::CancelAmule { .. })));
+    let effects = s.update(Action::Confirm(true));
+    assert_eq!(effects, vec![Effect::AmuleDo { op: crate::amule::Op::Cancel, hashes: vec![[2; 16]] }]);
+}
+
+#[test]
+fn the_amule_list_keeps_its_place_when_the_queue_is_read_again() {
+    let mut s = state();
+    amule_open(&mut s, vec![amule_download("aa", false), amule_download("bbb", false), amule_download("cccc", false)]);
+    s.update(Action::Down);
+    s.update(Action::Down);
+    assert!(s.amule_on_screen());
+    // A pause was done: the queue is read quietly and the cursor stays.
+    assert_eq!(s.update(Action::AmuleChanged(Ok("done".into()))), vec![Effect::PollAmule]);
+    s.update(Action::AmulePolled(Ok(vec![amule_download("aa", false), amule_download("bbb", true)])));
+    assert_eq!(s.listing().unwrap().selected, 1, "the list got shorter: the cursor stays on the last one");
+    // n asks for a link, and Enter hands it over.
+    s.update(Action::AddEd2kLink);
+    assert!(matches!(s.prompt, Some(Prompt::AmuleLink)));
+}

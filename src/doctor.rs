@@ -74,6 +74,8 @@ pub enum Tool {
     Xwininfo,
     Xprop,
     Wmctrl,
+    /// aMule's daemon (`amuled`), which the P2P downloads of tubetui control.
+    Amuled,
     /// The keyring the browsers' cookie key is in, and what yt-dlp needs to open it.
     Keyring,
     /// A JavaScript runtime (deno, or node / bun): YouTube makes yt-dlp solve a challenge with it.
@@ -91,6 +93,7 @@ impl Tool {
             Self::Xwininfo => "xwininfo",
             Self::Xprop => "xprop",
             Self::Wmctrl => "wmctrl",
+            Self::Amuled => "amuled",
             Self::Keyring => "keyring",
             Self::JsRuntime => "deno",
         }
@@ -113,6 +116,10 @@ impl Tool {
             Self::Xwininfo => Text::new("modo superpuesto (X11)", "overlay mode (X11)"),
             Self::Xprop => Text::new("modo superpuesto (X11)", "overlay mode (X11)"),
             Self::Wmctrl => Text::new("pantalla completa de la terminal (X11)", "terminal fullscreen (X11)"),
+            Self::Amuled => Text::new(
+                "daemon de aMule: las descargas P2P (eD2k) de tubetui",
+                "aMule daemon: the P2P (eD2k) downloads of tubetui",
+            ),
             Self::Keyring => Text::new(
                 "llavero: guarda la clave de la sesión de Chrome/Brave",
                 "keyring: holds the key to Chrome/Brave's login",
@@ -129,6 +136,9 @@ impl Tool {
         use Manager::*;
         Some(match (self, manager) {
             (_, Unknown) | (Self::Keyring | Self::JsRuntime, _) => return None,
+            (Self::Amuled, Winget) => return None,
+            (Self::Amuled, Apt) => "amule-daemon",
+            (Self::Amuled, _) => "amule",
             (Self::Mpv, Winget) => "mpv-player.mpv-CI.MSVC",
             (Self::YtDlp, Winget) => "yt-dlp.yt-dlp",
             (Self::Ffmpeg, Winget) => "Gyan.FFmpeg",
@@ -147,7 +157,7 @@ impl Tool {
 pub fn tools(os: &str) -> Vec<Tool> {
     let mut tools = vec![Tool::Mpv, Tool::YtDlp, Tool::JsRuntime, Tool::Ffmpeg];
     if os != "windows" {
-        tools.push(Tool::Kitty);
+        tools.extend([Tool::Kitty, Tool::Amuled]);
     }
     if os == "linux" {
         tools.extend([Tool::Xdotool, Tool::Xwininfo, Tool::Xprop, Tool::Wmctrl, Tool::Keyring]);
@@ -408,6 +418,8 @@ fn version_of(tool: Tool, path: &str) -> Option<String> {
 pub fn parse_version(tool: Tool, output: &str) -> Option<String> {
     let first = output.lines().next()?.trim();
     let word = match tool {
+        // `aMuleD 3.0.1 compiled with …` or `aMule Daemon 2.3.3 …`: the first number.
+        Tool::Amuled => first.split_whitespace().find(|w| w.starts_with(|c: char| c.is_ascii_digit())),
         Tool::YtDlp => first.split_whitespace().next(),
         Tool::Ffmpeg => first.split_whitespace().nth(2),
         _ => first.split_whitespace().nth(1),
@@ -507,7 +519,8 @@ mod tests {
     fn tools_depend_on_the_system() {
         assert_eq!(tools("windows"), [Tool::Mpv, Tool::YtDlp, Tool::JsRuntime, Tool::Ffmpeg]);
         assert!(tools("macos").contains(&Tool::Kitty) && !tools("macos").contains(&Tool::Xdotool));
-        assert_eq!(tools("linux").len(), 10);
+        assert_eq!(tools("linux").len(), 11);
+        assert!(tools("linux").contains(&Tool::Amuled) && !tools("windows").contains(&Tool::Amuled));
         assert!(tools("linux").contains(&Tool::Keyring) && !tools("macos").contains(&Tool::Keyring));
         assert!(Tool::Mpv.required() && Tool::YtDlp.required() && !Tool::Kitty.required());
     }

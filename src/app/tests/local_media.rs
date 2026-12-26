@@ -513,8 +513,8 @@ fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     // → the search page, empty until something is looked for.
     s.update(Action::SubTab(1));
     assert_eq!(s.amule_tab(), Some(AmuleTab::Search));
-    s.update(Action::AddEd2kLink);
-    assert!(matches!(s.prompt, Some(Prompt::AmuleSearch)), "n asks what to look for here");
+    s.update(Action::FocusSearch);
+    assert!(matches!(s.prompt, Some(Prompt::AmuleSearch)), "/ asks what to look for here");
     s.query = "ubuntu".into();
     let effects = s.update(Action::Enter);
     assert_eq!(effects, vec![Effect::AmuleSearch { text: "ubuntu".into(), kind: SearchKind::Global }]);
@@ -523,6 +523,8 @@ fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     assert_eq!(s.amule_kind, SearchKind::Local);
     let found = |known| SearchResult { hash: [7; 16], name: "x.iso".into(), size: 10, sources: 3, complete_sources: 1, known };
     s.update(Action::AmuleSearched(Ok(vec![found(false)])));
+    s.update(Action::CycleSort);
+    assert_eq!(s.amule_sort, crate::amule::ResultSort::Size, "o goes round the orders");
     assert_eq!(s.update(Action::Enter), vec![Effect::AmuleGet([7; 16])], "Enter downloads what is selected");
     s.update(Action::AmuleSearched(Ok(vec![found(true)])));
     assert!(s.update(Action::Enter).is_empty(), "one aMule already has is not asked for twice");
@@ -544,4 +546,38 @@ fn the_arrows_go_round_the_pages_of_amule_and_each_page_does_its_own_thing() {
     // ← goes round to the downloads again.
     assert!(matches!(s.update(Action::SubTab(1)).as_slice(), [Effect::ListAmule { .. }]));
     assert_eq!(Section::P2pSearch.hub(), Some(Hub::P2p), "P2P has its own entry in the menu");
+}
+
+#[test]
+fn enter_on_a_finished_download_plays_it_here_and_anything_else_is_only_located() {
+    let mut s = state();
+    let mut done = amule_download("film.mkv", false);
+    done.status = crate::amule::DownloadStatus::Complete;
+    amule_open(&mut s, vec![done]);
+    assert_eq!(s.update(Action::Enter), vec![Effect::AmulePlay("film.mkv".into())], "finished: plays, does not pause");
+    // A file that is neither video nor music is not played.
+    assert!(s.update(Action::AmuleFile(Ok("/in/readme.pdf".into()))).is_empty());
+    assert!(s.status.contains("/in/readme.pdf"), "{}", s.status);
+    // A missing file says why.
+    assert!(s.update(Action::AmuleFile(Err("gone".into()))).is_empty());
+    assert!(s.status.contains("gone"));
+}
+
+#[test]
+fn the_guide_for_amule_does_its_step_on_enter_and_gives_way_when_aml_answers() {
+    let mut s = state();
+    amule_open(&mut s, Vec::new());
+    assert!(!s.amule_guide_showing(), "no guide while nothing is wrong");
+    s.update(Action::AmuleHelp(vec!["⚠ aMule off".into(), "      some command".into()]));
+    assert!(s.amule_guide_showing());
+    assert_eq!(s.update(Action::Enter), vec![Effect::AmuleSetup], "Enter does the step of the guide");
+    // Y copies the command it shows.
+    assert_eq!(s.update(Action::CopyLink), vec![Effect::CopyText("some command".into())]);
+    // A failed read in the background does not bury what the guide says.
+    s.status = "guide".into();
+    s.update(Action::AmulePolled(Err("refused".into())));
+    assert_eq!(s.status, "guide");
+    // Once aMule answers, the list takes its place.
+    s.update(Action::AmulePolled(Ok(vec![amule_download("aa", false)])));
+    assert!(!s.amule_guide_showing() && s.amule_help.is_empty());
 }

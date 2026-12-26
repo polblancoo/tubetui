@@ -126,11 +126,15 @@ vuelve.
   eD2k) desde tubetui. Lista la cola con progreso, velocidad, fuentes y una
   barra, y se actualiza sola. `Enter` pausa o reanuda, `n` agrega un link
   `ed2k://`, `x` cancela (pide confirmar). `←` `→` cambian de solapa:
-  *Descargas*, *Búsqueda* (`n` busca archivos en la red eD2k o Kad, `t` elige
+  *Descargas*, *Búsqueda* (`/` busca archivos en la red eD2k o Kad, `t` elige
   dónde, `Enter` descarga uno) y *Ajustes* (redes, velocidades y las carpetas
   de descargas y temporales, que se cambian con `Enter` y quedan en
   `config.toml`; también conectar o desconectar y limpiar las terminadas).
-  Sirve con aMule 2.3 y 3.0. tubetui no descarga de eD2k: lo
+  En una descarga terminada, `Enter` la reproduce en el reproductor de tubetui
+  (video o música). Si no hay daemon, la sección explica cómo instalarlo y
+  cómo arrancarlo con la compu (la *Revisión del sistema* también lo muestra);
+  con `start_daemon = true` en `[amule]` tubetui arranca `amuled` solo cuando
+  la dirección es de esta compu. Sirve con aMule 2.3 y 3.0. tubetui no descarga de eD2k: lo
   hace aMule, tubetui es su control remoto, con la crate
   [`amule-ec`](https://crates.io/crates/amule-ec). En aMule activá
   *Preferencias → Control remoto → Aceptar conexiones externas* y en `config.toml`:

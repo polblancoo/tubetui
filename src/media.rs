@@ -16,6 +16,11 @@ pub fn has_video_container(path: &Path) -> bool {
     has_extension(path, &["webm", "mkv", "mp4", "m4v"])
 }
 
+/// Video or music by its extension; `None` for anything else.
+pub fn kind_of(path: &Path) -> Option<MediaKind> {
+    [MediaKind::Video, MediaKind::Music].into_iter().find(|kind| has_extension(path, kind.extensions()))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKind {
     Video,

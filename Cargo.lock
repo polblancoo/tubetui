@@ -2385,6 +2385,7 @@ dependencies = [
  "directories",
  "image",
  "lofty",
+ "md5",
  "ratatui",
  "serde",
  "serde_json",

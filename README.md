@@ -167,11 +167,15 @@ stays on top inside a tab too, with the open one highlighted.
   network) from tubetui. It lists the queue with progress, speed, sources and
   a bar, and it refreshes by itself. `Enter` pauses or resumes, `n` adds an
   `ed2k://` link, `x` cancels (asks first). `←` `→` switch tabs: *Downloads*,
-  *Search* (`n` looks for files in the eD2k or Kad network, `t` picks where,
+  *Search* (`/` looks for files in the eD2k or Kad network, `t` picks where,
   `Enter` downloads one) and *Settings* (networks, speeds, and the download
   and temporary folders, which you change with `Enter` and are saved to
   `config.toml`; also connect or disconnect and clear the finished ones).
-  Works with aMule 2.3 and 3.0. tubetui does not download from
+  On a finished download, `Enter` plays it in tubetui's player (video or
+  music). If there is no daemon, the section says how to install it and how
+  to start it with the computer (the *System check* shows it too); with
+  `start_daemon = true` in `[amule]` tubetui starts `amuled` itself when the
+  address is on this computer. Works with aMule 2.3 and 3.0. tubetui does not download from
   eD2k itself: aMule does, tubetui is its remote control, through the
   [`amule-ec`](https://crates.io/crates/amule-ec) crate. In aMule turn on
   *Preferences → Remote Controls → Accept external connections*, then in `config.toml`:

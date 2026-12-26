@@ -1577,6 +1577,23 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         return;
     }
     let breadcrumb: Vec<&str> = state.stack.iter().map(|l| l.title.as_str()).collect();
+    let nothing_to_show = match &listing.items {
+        Items::Amule(downloads) => downloads.is_empty(),
+        Items::AmuleSettings(overview) => overview.is_none(),
+        _ => false,
+    };
+    if nothing_to_show && !state.amule_help.is_empty() {
+        let block = panel(format!(" {} ", breadcrumb.join(" › ")), blue());
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let lines: Vec<Line> = state
+            .amule_help
+            .iter()
+            .map(|l| Line::from(l.as_str()).fg(if l.starts_with('⚠') { yellow() } else if l.starts_with('✓') { green() } else { fg() }))
+            .collect();
+        frame.render_widget(Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }), inner);
+        return;
+    }
     // "3/50": where the selection is; and what the list is narrowed to.
     let mut count = match listing.items.len() {
         0 => "0".to_owned(),
@@ -1624,7 +1641,7 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
             }
             Items::AmuleSearch(_) => {
                 let kind = amule_kind_label(state.amule_kind, state.lang());
-                format!(" {} · {count} · {kind} ", breadcrumb.join(" › "))
+                format!(" {} · {count} · {kind} · {}: {} ", breadcrumb.join(" › "), state.lang().pick("orden", "sort"), state.amule_sort.label(state.lang()))
             }
             Items::AmuleSettings(_) => {
                 format!(" {} ", breadcrumb.join(" › "))
@@ -1691,7 +1708,7 @@ fn draw_listing(frame: &mut Frame, state: &State, icons: &Icons, view: &View, li
         Items::Downloads(downloads) => downloads.iter().map(|d| download_row(state, d, state.lang())).collect(),
         Items::Amule(downloads) => downloads.iter().map(|d| amule_row(d, state.lang())).collect(),
         Items::AmuleSearch(found) if found.is_empty() => vec![ListItem::new(Line::styled(
-            format!("  {}", state.lang().pick("n o Enter: buscar archivos en la red eD2k/Kad · t: dónde buscar", "n or Enter: look for files in the eD2k/Kad network · t: where to look")),
+            format!("  {}", state.lang().pick("/ buscar archivos en la red eD2k/Kad · t: dónde buscar", "/ look for files in the eD2k/Kad network · t: where to look")),
             muted(),
         ))],
         Items::AmuleSearch(found) => found.iter().map(|f| amule_result_row(f, state.lang())).collect(),
@@ -2175,6 +2192,7 @@ fn amule_result_row(file: &crate::amule::SearchResult, lang: Lang) -> ListItem<'
             if file.sources >= 5 { green() } else { muted() },
         ),
         Span::styled(format!("{:>10}  ", bytes_label(file.size)), muted()),
+        Span::styled(format!("{:<7}", crate::amule::FileType::of(&file.name).label(lang)), Style::new().fg(cyan())),
         Span::styled(file.name.clone(), style),
     ]))
 }
@@ -2577,8 +2595,9 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 keys
             }
             Some(Items::AmuleSearch(_)) => vec![
-                key("n", "buscar archivos (eD2k o Kad)", "search for files (eD2k or Kad)"),
+                key("/", "buscar archivos (eD2k o Kad)", "search for files (eD2k or Kad)"),
                 key("t", "dónde buscar: mi servidor, todos o Kad", "where to look: my server, all or Kad"),
+                key("o", "ordenar: fuentes, tamaño, nombre o tipo", "sort: sources, size, name or type"),
                 key("Enter", "descargar el archivo elegido", "download the selected file"),
                 back,
             ],
@@ -2586,8 +2605,14 @@ pub fn hints(state: &State) -> Vec<(String, &'static str)> {
                 key("Enter", "cambiar la carpeta, conectar o limpiar", "change the folder, connect or clear"),
                 back,
             ],
+            Some(Items::Amule(_)) if state.amule_guide_showing() => vec![
+                key("Enter", "hacer el paso 2: activar el control remoto de aMule", "do step 2: turn on aMule's remote control"),
+                key("Y", "copiar el comando para pegarlo en una terminal", "copy the command to paste in a terminal"),
+                key("Ctrl+y r", "revisar de nuevo", "check again"),
+                back,
+            ],
             Some(Items::Amule(_)) => vec![
-                key("Enter", "pausar o reanudar la descarga", "pause or resume the download"),
+                key("Enter", "pausar o reanudar; si terminó, la reproduce acá", "pause or resume; once finished, plays it here"),
                 key("n", "añadir un link ed2k://", "add an ed2k:// link"),
                 key("x", "cancelar la descarga (pide confirmar)", "cancel the download (asks first)"),
                 key("Ctrl+y r", "leerla otra vez (se refresca sola)", "read it again (it refreshes by itself)"),
@@ -3016,10 +3041,23 @@ fn draw_system(frame: &mut Frame, state: &State, area: Rect) {
         lines.push(Line::from(row));
         if let Some(fix) = &check.fix {
             lines.push(Line::from(vec![Span::raw(" ".repeat(width + 5)), Span::styled(fix.as_str(), cyan())]));
-        } else if check.found.is_none() {
+        } else if check.found.is_none() && check.tool != Tool::Amuled {
             let how =
                 lang.pick("instalalo con el gestor de paquetes de tu sistema", "install it with your package manager");
             lines.push(Line::from(vec![Span::raw(" ".repeat(width + 5)), Span::styled(how, muted())]));
+        }
+    }
+    if let Some(amuled) = checks.iter().find(|c| c.tool == Tool::Amuled) {
+        lines.push(Line::from(""));
+        let path = amuled.found.as_ref().map_or("$(command -v amuled)", |(p, _)| p.as_str());
+        let version = amuled.found.as_ref().and_then(|(_, v)| v.as_deref()).unwrap_or("");
+        let indent = |text: String| Line::from(vec![Span::raw("  "), Span::styled(text, cyan())]);
+        if amuled.found.is_none() || version.starts_with("2.") {
+            lines.push(indent(format!("aMule 3.x ({}): https://github.com/amule-org/amule/releases", lang.pick("mucho más rápido", "much faster"))));
+        }
+        if std::env::consts::OS == "linux" {
+            lines.push(Line::from(format!("  {}", lang.pick("amuled al encender la compu:", "amuled at boot:"))).fg(muted()));
+            lines.push(indent(crate::amule::boot_command(path)));
         }
     }
     lines.push(Line::from(""));

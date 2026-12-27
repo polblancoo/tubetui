@@ -2689,6 +2689,17 @@ mod tests {
         }
     }
 
+    /// Needs the network: a channel's playlists, each once. (Today only the first page,
+    /// 30: the continuation of that page is not found yet.)
+    #[test]
+    #[ignore]
+    fn a_channels_playlists_come_each_once() {
+        let found = channel_playlists("https://www.youtube.com/@LinusTechTips", 60).unwrap();
+        assert!(!found.is_empty());
+        let ids: HashSet<_> = found.iter().map(|p| &p.id).collect();
+        assert_eq!(ids.len(), found.len());
+    }
+
     #[test]
     fn compact_numbers() {
         assert_eq!(compact(950), "950");

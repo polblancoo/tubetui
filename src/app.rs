@@ -4950,8 +4950,14 @@ impl State {
         self.amule_kind = tab.kind;
         self.amule_sort = tab.sort;
         if let Some(listing) = self.stack.last_mut().filter(|l| matches!(l.items, Items::AmuleSearch(_))) {
+            let n = tab.found.len();
             listing.items = Items::AmuleSearch(tab.found);
             listing.selected = 0;
+            self.status = if n == 0 {
+                String::new()
+            } else {
+                format!("{n} {}", self.tr("resultados · Enter descarga", "results · Enter downloads"))
+            };
         }
     }
 

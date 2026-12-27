@@ -47,6 +47,12 @@ own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 
 ![The trash: what tubetui deleted, to bring back or delete for good](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/trash.png)
 
+![P2P search: every search opens its own coloured tab on top, with the files found](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-search.png)
+
+![P2P servers: users, files and ping of each eD2k server, sortable, with the list downloaded by tubetui](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-servers.png)
+
+![P2P finished downloads: play them here, or mark and send them to the trash](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-done.png)
+
 ## The menu
 
 Six entries; each one's pages are **sub-tabs** above the list. `↑` `↓` choose
@@ -174,7 +180,8 @@ stays on top inside a tab too, with the open one highlighted.
     by itself. `Enter` pauses or resumes, and plays a finished video or song in
     tubetui's player; `n` adds an `ed2k://` link, `x` cancels (asks first).
   - **Finished**: what is already in the folder of finished downloads, newest
-    first; `Enter` plays a video or song here, or tells you where any other file is.
+    first; `Enter` plays a video or song here, or tells you where any other file is;
+    `x` sends it to the trash (space marks several), and from the Trash you bring it back or delete it for good.
   - **Search**: each search opens a little coloured tab on top (`[` `]` or a
     click to switch, `x` or the right-click menu to close or edit it): `/` looks for files (`t` picks where: your server, all servers
     or Kad), `o` sorts by sources, size, name or type, `Enter` downloads.

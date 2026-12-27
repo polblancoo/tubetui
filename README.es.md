@@ -44,6 +44,12 @@ Cada video se abre en su propia pestaña. La interfaz está en español e inglé
 
 ![La papelera: lo que borró tubetui, para devolver o borrar para siempre](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/trash.png)
 
+![Búsqueda P2P: cada búsqueda abre su solapa de color arriba, con los archivos encontrados](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-search.png)
+
+![Servidores P2P: usuarios, archivos y ping de cada servidor eD2k, ordenables, con la lista bajada por tubetui](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-servers.png)
+
+![Terminadas P2P: se reproducen acá, o se marcan y se mandan a la papelera](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-done.png)
+
 > Esta es una versión resumida. La referencia completa (modo overlay, bandeja del
 > sistema, tmux/zellij, configuración, proxy, Invidious…) está en el
 > [README en inglés](https://github.com/polblancoo/tubetui/blob/main/README.md).
@@ -134,7 +140,8 @@ vuelve.
     video o una canción ya terminados; `n` agrega un link `ed2k://`, `x`
     cancela (pide confirmar).
   - **Terminadas**: lo que ya está en la carpeta de descargas terminadas, lo más
-    nuevo primero; `Enter` reproduce un video o canción acá, o dice dónde está otro archivo.
+    nuevo primero; `Enter` reproduce un video o canción acá, o dice dónde está otro archivo;
+    `x` lo manda a la papelera (espacio marca varios) y desde Papelera lo devolvés o lo borrás para siempre.
   - **Buscar**: cada búsqueda abre una solapa de color arriba (`[` `]` o un clic
     para cambiar, `x` o el menú del clic derecho para cerrarla o editarla): `/` busca archivos (`t` elige dónde: tu servidor, todos o Kad),
     `o` ordena por fuentes, tamaño, nombre o tipo, `Enter` descarga.

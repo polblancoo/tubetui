@@ -37,20 +37,7 @@ impl Theme {
     ];
 
     pub fn next(self) -> Self {
-        crate::domain::cycle(
-            &[
-                Self::Tokyo,
-                Self::Catppuccin,
-                Self::Gruvbox,
-                Self::Light,
-                Self::Nord,
-                Self::Dracula,
-                Self::RosePine,
-                Self::Everforest,
-                Self::Kanagawa,
-            ],
-            self,
-        )
+        crate::domain::cycle(&Self::ALL, self)
     }
 
     /// Value as written in `config.toml`.

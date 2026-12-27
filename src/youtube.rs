@@ -378,10 +378,21 @@ fn channel_playlists(url: &str, limit: u32) -> Result<Vec<Playlist>, YoutubeErro
     let client = InnerTube::anonymous();
     let id = channel_id(&client, url)?;
     // The channel's "Playlists" page.
-    let mut page = client.call("browse", json!({ "browseId": id, "params": "EglwbGF5bGlzdHPyBgQKAkIA" }))?;
+    let page = client.call("browse", json!({ "browseId": id, "params": "EglwbGF5bGlzdHPyBgQKAkIA" }))?;
+    browse_pages(&client, page, limit, collect_playlists, |p| p.id.clone())
+}
+
+/// Follows a browse page's continuations until `limit` items are found, each once (told apart by `id`).
+fn browse_pages<T>(
+    client: &InnerTube,
+    mut page: Value,
+    limit: u32,
+    mut collect: impl FnMut(&Value) -> Vec<T>,
+    id: impl Fn(&T) -> String,
+) -> Result<Vec<T>, YoutubeError> {
     let (mut found, mut seen) = (Vec::new(), HashSet::new());
     loop {
-        found.extend(collect_playlists(&page).into_iter().filter(|p| seen.insert(p.id.clone())));
+        found.extend(collect(&page).into_iter().filter(|item| seen.insert(id(item))));
         match next_page_token(&page) {
             Some(token) if found.len() < limit as usize => page = client.call("browse", json!({ "continuation": token }))?,
             _ => break,
@@ -405,25 +416,16 @@ fn channel_sorted(url: &str, tab: ChannelTab, order: ChannelOrder, limit: u32) -
     let first = client.call("browse", json!({ "browseId": id, "params": params }))?;
     let meta = &first["metadata"]["channelMetadataRenderer"];
     let (name, channel_url) = (meta["title"].as_str().unwrap_or_default(), meta["channelUrl"].as_str());
-    let mut page = match sort_token(&first, order) {
+    let page = match sort_token(&first, order) {
         Some(token) => client.call("browse", json!({ "continuation": token }))?,
         None if order == ChannelOrder::Latest => first.clone(),
         None => return Err(YoutubeError::Failed("YouTube has no such order for this page".into())),
     };
-    let (mut videos, mut seen) = (Vec::new(), HashSet::new());
-    loop {
-        let hits = parse_everything(&page, unix_now());
-        videos.extend(hits.into_iter().filter_map(|h| match h {
-            Hit::Video(v) if seen.insert(v.id.clone()) => Some(v),
-            _ => None,
-        }));
-        let next = next_page_token(&page);
-        match next {
-            Some(token) if videos.len() < limit as usize => page = client.call("browse", json!({ "continuation": token }))?,
-            _ => break,
-        }
-    }
-    videos.truncate(limit as usize);
+    let now = unix_now();
+    let only_videos = |page: &Value| -> Vec<Video> {
+        parse_everything(page, now).into_iter().filter_map(|h| if let Hit::Video(v) = h { Some(v) } else { None }).collect()
+    };
+    let mut videos = browse_pages(&client, page, limit, only_videos, |v| v.id.clone())?;
     for video in &mut videos {
         if video.channel.is_empty() {
             video.channel = name.to_owned();

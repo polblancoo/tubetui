@@ -459,13 +459,16 @@ fn sort_token(page: &Value, order: ChannelOrder) -> Option<String> {
     found
 }
 
+/// The token a `continuationItemRenderer` in `object` gives for the next page.
+fn continuation_token(object: &serde_json::Map<String, Value>) -> Option<&str> {
+    object.get("continuationItemRenderer")?["continuationEndpoint"]["continuationCommand"]["token"].as_str()
+}
+
 /// The token of the next page of a list.
 fn next_page_token(page: &Value) -> Option<String> {
     let mut found = None;
     walk(page, &mut |map| {
-        if let Some(c) = map.get("continuationItemRenderer")
-            && let Some(token) = c["continuationEndpoint"]["continuationCommand"]["token"].as_str()
-        {
+        if let Some(token) = continuation_token(map) {
             found = Some(token.to_owned());
         }
     });
@@ -761,10 +764,7 @@ pub fn parse_history(reply: &Value, now: i64) -> Result<HistoryPage, YoutubeErro
                 }
             }
         }
-        if let Some(token) = object
-            .get("continuationItemRenderer")
-            .and_then(|c| c["continuationEndpoint"]["continuationCommand"]["token"].as_str())
-        {
+        if let Some(token) = continuation_token(object) {
             page.next = Some(token.to_owned());
         }
     });
@@ -1029,10 +1029,7 @@ pub fn parse_search(reply: &Value, now: i64) -> SearchPage {
         {
             page.videos.push(video);
         }
-        if let Some(token) = object
-            .get("continuationItemRenderer")
-            .and_then(|c| c["continuationEndpoint"]["continuationCommand"]["token"].as_str())
-        {
+        if let Some(token) = continuation_token(object) {
             page.next = Some(token.to_owned());
         }
     });

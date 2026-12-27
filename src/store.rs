@@ -69,14 +69,19 @@ pub fn save_later(path: &Path, videos: &[Video]) -> io::Result<()> {
     write_atomic(path, &serde_json::to_string_pretty(videos).map_err(io::Error::other)?)
 }
 
-/// The channels followed on this computer; a damaged file is set aside
-/// rather than overwritten on the next save.
-pub fn load_channels(path: &Path) -> Vec<Channel> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+/// Reads a JSON file; nothing (the default) if it is missing. A damaged file is set aside
+/// (`.json.bak`) rather than overwritten on the next save.
+fn load_or_set_aside<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    let Ok(text) = std::fs::read_to_string(path) else { return T::default() };
     serde_json::from_str(&text).unwrap_or_else(|_| {
         let _ = std::fs::rename(path, path.with_extension("json.bak"));
-        Vec::new()
+        T::default()
     })
+}
+
+/// The channels followed on this computer.
+pub fn load_channels(path: &Path) -> Vec<Channel> {
+    load_or_set_aside(path)
 }
 
 pub fn save_channels(path: &Path, channels: &[Channel]) -> io::Result<()> {
@@ -85,11 +90,7 @@ pub fn save_channels(path: &Path, channels: &[Channel]) -> io::Result<()> {
 
 /// My groups of channels: name → channel ids. A damaged file is set aside.
 pub fn load_groups(path: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Default::default() };
-    serde_json::from_str(&text).unwrap_or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("json.bak"));
-        Default::default()
-    })
+    load_or_set_aside(path)
 }
 
 pub fn save_groups(path: &Path, groups: &std::collections::BTreeMap<String, Vec<String>>) -> io::Result<()> {
@@ -115,14 +116,9 @@ pub fn save_subs(path: &Path, subs: &HashSet<String>) -> io::Result<()> {
     write_atomic(path, &(ids.join("\n") + "\n"))
 }
 
-/// My history; a damaged file is set aside (`history.json.bak`) rather than
-/// overwritten on the next save.
+/// My history.
 pub fn load_history(path: &Path) -> Vec<HistoryEntry> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    serde_json::from_str(&text).unwrap_or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("json.bak"));
-        Vec::new()
-    })
+    load_or_set_aside(path)
 }
 
 pub fn save_history(path: &Path, history: &[HistoryEntry]) -> io::Result<()> {

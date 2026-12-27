@@ -5933,12 +5933,7 @@ impl State {
         }
         match next {
             Some(code) => {
-                self.status = format!(
-                    "{} {}… {}",
-                    lang.pick("🗣 Traduciendo la voz al", "🗣 Translating the voice to"),
-                    voice_name(code, lang),
-                    lang.pick("(la primera vez puede tardar unos minutos)", "(the first time can take a few minutes)")
-                );
+                self.status = translating_voice(code, lang);
                 vec![Effect::Voice(id, None), Effect::Translate { tab: id, url: video.url(), lang: code }]
             }
             None => {
@@ -5966,12 +5961,7 @@ impl State {
         }
         tab.voice_tried = true;
         tab.translating = true;
-        self.status = format!(
-            "{} {}… {}",
-            lang.pick("🗣 Traduciendo la voz al", "🗣 Translating the voice to"),
-            voice_name(code, lang),
-            lang.pick("(la primera vez puede tardar unos minutos)", "(the first time can take a few minutes)")
-        );
+        self.status = translating_voice(code, lang);
         vec![Effect::Translate { tab: id, url: video.url(), lang: code }]
     }
 
@@ -6324,6 +6314,16 @@ fn effect_flag(effects: &mut EffectsConfig, setting: Setting) -> Option<(&'stati
 /// "sí"/"no" in both languages.
 fn on_off(on: bool) -> (&'static str, &'static str) {
     if on { ("sí", "on") } else { ("no", "off") }
+}
+
+/// The status line while a translated voice is being made.
+fn translating_voice(code: &str, lang: Lang) -> String {
+    format!(
+        "{} {}… {}",
+        lang.pick("🗣 Traduciendo la voz al", "🗣 Translating the voice to"),
+        voice_name(code, lang),
+        lang.pick("(la primera vez puede tardar unos minutos)", "(the first time can take a few minutes)")
+    )
 }
 
 /// The language a voice translation goes to.

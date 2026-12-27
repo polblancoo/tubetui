@@ -229,6 +229,13 @@ fn managed_conf_text(incoming: &str, temp: &str, password_hash: &str, download_l
     )
 }
 
+/// Where a new daemon keeps what it downloads: `Incoming` (finished) and `Temp` (unfinished) beside
+/// tubetui's `config.toml`, or in the daemon's own folder when there is no config folder.
+fn default_folders(daemon_dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let base = directories::ProjectDirs::from("", "", "tubetui").map_or_else(|| daemon_dir.to_owned(), |d| d.config_dir().to_owned());
+    (base.join("Incoming"), base.join("Temp"))
+}
+
 /// Sets the daemon up (`amuled` only, no aMule window): its own folder and config, with the folders of
 /// `[amule]` or sensible ones, and starts it. The lists of servers and Kad nodes of an aMule the user has are copied.
 pub fn setup_managed(lang: crate::i18n::Lang, config: &AmuleConfig) -> Result<Setup, String> {
@@ -238,12 +245,10 @@ pub fn setup_managed(lang: crate::i18n::Lang, config: &AmuleConfig) -> Result<Se
     let Some(dir) = managed_dir() else { return Err("no data folder".into()) };
     let existed = dir.join("amule.conf").is_file();
     if !existed {
-        let incoming = if config.incoming_dir.trim().is_empty() {
-            directories::UserDirs::new().and_then(|d| d.download_dir().map(|p| p.join("P2P"))).unwrap_or_else(|| dir.join("Incoming"))
-        } else {
-            config.incoming_dir.trim().into()
-        };
-        let temp = if config.temp_dir.trim().is_empty() { dir.join("Temp") } else { config.temp_dir.trim().into() };
+        let (default_incoming, default_temp) = default_folders(&dir);
+        let pick = |set: &str, default: std::path::PathBuf| if set.trim().is_empty() { default } else { set.trim().into() };
+        let incoming = pick(&config.incoming_dir, default_incoming);
+        let temp = pick(&config.temp_dir, default_temp);
         let io = |e: std::io::Error| format!("{}: {e}", dir.display());
         for folder in [&dir, &incoming, &temp] {
             std::fs::create_dir_all(folder).map_err(io)?;
@@ -767,6 +772,14 @@ pub fn download_result(config: &AmuleConfig, hash: &[u8; 16]) -> Result<(), Stri
 mod tests {
     /// A `server.met` as the network serves it: a header, a count, and per server an
     /// address, a port and tags (the name is one of them).
+    #[test]
+    fn a_new_daemon_downloads_into_incoming_and_temp_beside_the_config() {
+        let (incoming, temp) = default_folders(std::path::Path::new("/data/amule"));
+        assert!(incoming.ends_with("Incoming") && temp.ends_with("Temp"));
+        assert_eq!(incoming.parent(), temp.parent());
+        assert!(incoming.parent().is_some_and(|p| p.ends_with("tubetui")), "{incoming:?}");
+    }
+
     #[test]
     fn a_server_met_gives_the_address_and_name_of_each_server() {
         let mut met = vec![0xE0, 2, 0, 0, 0];

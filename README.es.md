@@ -133,7 +133,8 @@ vuelve.
   red eD2k con un *daemon* de aMule (`amuled`): no hace falta la ventana de
   aMule. Instalá el daemon (un paquete de tu sistema, o aMule 3.x, que baja
   mucho más rápido) y apretá `Enter` en la sección: tubetui lo configura con
-  sus propias carpetas y puertos (no toca un aMule que ya uses), lo arranca y
+  sus propias carpetas y puertos (lo terminado va a `~/.config/tubetui/Incoming`
+  y las partes a `Temp`, al lado; no toca un aMule que ya uses), lo arranca y
   se conecta solo. Solapas:
   - **Descargas**: la cola con progreso, velocidad y fuentes, que se refresca
     sola. `Enter` pausa o reanuda, y reproduce en el reproductor de tubetui un

@@ -174,7 +174,8 @@ stays on top inside a tab too, with the open one highlighted.
   network through an aMule *daemon* (`amuled`): you do not need aMule's window.
   Install the daemon (a package of your system, or aMule 3.x, which downloads
   much faster) and press `Enter` in the section: tubetui sets it up with its
-  own folders and ports (it does not touch an aMule you may already use),
+  own folders and ports (finished files go to `~/.config/tubetui/Incoming`, parts to
+  `Temp` beside it; it does not touch an aMule you may already use),
   starts it, and it connects by itself. Tabs:
   - **Downloads**: the queue with progress, speed and sources, refreshed
     by itself. `Enter` pauses or resumes, and plays a finished video or song in

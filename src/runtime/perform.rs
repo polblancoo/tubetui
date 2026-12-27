@@ -349,30 +349,21 @@ impl Runtime {
             Effect::Rate { video, title, rating } => {
                 let cookies = self.cookies.clone();
                 self.background(move || {
-                    let result = match cookies {
-                        Some(cookies) => youtube::rate(&cookies, &video, rating).map_err(|e| e.to_string()),
-                        None => Err(youtube::YoutubeError::NoSession.to_string()),
-                    };
+                    let result = signed_in(cookies, |c| youtube::rate(c, &video, rating));
                     Action::Rated { video, title, rating, result }
                 });
             }
             Effect::EditPlaylist { playlist, video, title, add } => {
                 let cookies = self.cookies.clone();
                 self.background(move || {
-                    let result = match cookies {
-                        Some(cookies) => youtube::edit_playlist(&cookies, &playlist, &video, add).map_err(|e| e.to_string()),
-                        None => Err(youtube::YoutubeError::NoSession.to_string()),
-                    };
+                    let result = signed_in(cookies, |c| youtube::edit_playlist(c, &playlist, &video, add));
                     Action::PlaylistEdited { playlist, video, title, added: add, result }
                 });
             }
             Effect::DeletePlaylist { id, title } => {
                 let cookies = self.cookies.clone();
                 self.background(move || {
-                    let result = match cookies {
-                        Some(cookies) => youtube::delete_playlist(&cookies, &id).map_err(|e| e.to_string()),
-                        None => Err(youtube::YoutubeError::NoSession.to_string()),
-                    };
+                    let result = signed_in(cookies, |c| youtube::delete_playlist(c, &id));
                     Action::PlaylistDeleted { id, title, result }
                 });
             }
@@ -473,12 +464,7 @@ impl Runtime {
             Effect::Subscribe { channel_id, name, subscribe } => {
                 let cookies = self.cookies.clone();
                 self.background(move || {
-                    let result = match cookies {
-                        Some(cookies) => {
-                            youtube::set_subscription(&cookies, &channel_id, subscribe).map_err(|e| e.to_string())
-                        }
-                        None => Err(youtube::YoutubeError::NoSession.to_string()),
-                    };
+                    let result = signed_in(cookies, |c| youtube::set_subscription(c, &channel_id, subscribe));
                     Action::SubscriptionDone { channel_id, name, result }
                 });
             }
@@ -491,17 +477,10 @@ impl Runtime {
                 let position = self.players.get(&tab).and_then(|p| p.info().position).unwrap_or(0.0);
                 if let Some(video) = video {
                     let link = youtube::link_at(&video.id, position.max(0.0) as u32);
-                    let copied = copy_to_clipboard(&link);
-                    let note = self.state.lang().pick("Link copiado", "Link copied");
-                    let note = if copied { format!("📋 {note}: {link}") } else { format!("🔗 {link}") };
-                    self.send(Action::Status(note));
+                    self.send(Action::Status(copy_note(&link, self.state.lang())));
                 }
             }
-            Effect::CopyText(link) => {
-                let note = self.state.lang().pick("Link copiado", "Link copied");
-                let note = if copy_to_clipboard(&link) { format!("📋 {note}: {link}") } else { format!("🔗 {link}") };
-                self.send(Action::Status(note));
-            }
+            Effect::CopyText(link) => self.send(Action::Status(copy_note(&link, self.state.lang()))),
             Effect::OriginalHeight(video) => {
                 let cookies = self.cookies.clone();
                 self.background(move || {
@@ -644,5 +623,22 @@ impl Runtime {
             }
         }
         Ok(())
+    }
+}
+
+/// A change to the YouTube account: needs the session's cookies.
+fn signed_in<T>(cookies: Option<PathBuf>, change: impl FnOnce(&Path) -> Result<T, youtube::YoutubeError>) -> Result<T, String> {
+    match cookies {
+        Some(cookies) => change(&cookies).map_err(|e| e.to_string()),
+        None => Err(youtube::YoutubeError::NoSession.to_string()),
+    }
+}
+
+/// Copies a link and says so (or just shows it when there is no clipboard).
+fn copy_note(link: &str, lang: Lang) -> String {
+    if copy_to_clipboard(link) {
+        format!("📋 {}: {link}", lang.pick("Link copiado", "Link copied"))
+    } else {
+        format!("🔗 {link}")
     }
 }

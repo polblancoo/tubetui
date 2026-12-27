@@ -199,6 +199,41 @@ impl Runtime {
         });
     }
 
+    /// An aMule job in the background; when it works the status says `done` (in the app's language).
+    pub(crate) fn amule_change<T>(
+        &self,
+        job: impl FnOnce(&tubetui::config::AmuleConfig) -> Result<T, String> + Send + 'static,
+        done: (&'static str, &'static str),
+    ) {
+        let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+        self.background(move || Action::AmuleChanged(job(&config).map(|_| lang.pick(done.0, done.1).to_owned())));
+    }
+
+    /// A list of an aMule tab. When the daemon does not answer, the list opens empty with the guide
+    /// to get it going, and the status says why.
+    pub(crate) fn amule_list<T>(
+        &mut self,
+        id: u64,
+        fetch: impl FnOnce(&tubetui::config::AmuleConfig) -> Result<T, String> + Send + 'static,
+        items: impl FnOnce(T) -> Items + Send + 'static,
+        empty: Items,
+    ) {
+        let config = self.state.config.amule.clone();
+        self.amule_next = Instant::now() + AMULE_POLL;
+        let (tx, lang) = (self.tx.clone(), self.state.lang());
+        self.background(move || match fetch(&config) {
+            Ok(found) => {
+                let _ = tx.send(Action::AmuleHelp(Vec::new()));
+                Action::Loaded(id, Ok(items(found)))
+            }
+            Err(error) => {
+                let _ = tx.send(Action::AmuleHelp(tubetui::amule::setup_help(lang)));
+                let _ = tx.send(Action::Loaded(id, Ok(empty)));
+                Action::AmuleChanged(Err(error))
+            }
+        });
+    }
+
     pub(crate) fn send(&self, action: Action) {
         let _ = self.tx.send(action);
     }

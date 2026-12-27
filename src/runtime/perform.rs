@@ -184,25 +184,7 @@ impl Runtime {
                     Action::Loaded(id, tubetui::trashbin::list((!whole).then_some(&known)).map(Items::Trash))
                 });
             }
-            Effect::ListAmule { id } => {
-                let config = self.state.config.amule.clone();
-                self.amule_next = Instant::now() + AMULE_POLL;
-                let (tx, lang) = (self.tx.clone(), self.state.lang());
-                self.background(move || {
-                    match tubetui::amule::list(&config) {
-                        Ok(downloads) => {
-                            let _ = tx.send(Action::AmuleHelp(Vec::new()));
-                            Action::Loaded(id, Ok(Items::Amule(downloads)))
-                        }
-                        // Not there: the list opens empty, with how to get aMule going, and the reason.
-                        Err(error) => {
-                            let _ = tx.send(Action::AmuleHelp(tubetui::amule::setup_help(lang)));
-                            let _ = tx.send(Action::Loaded(id, Ok(Items::Amule(Vec::new()))));
-                            Action::AmuleChanged(Err(error))
-                        }
-                    }
-                });
-            }
+            Effect::ListAmule { id } => self.amule_list(id, tubetui::amule::list, Items::Amule, Items::Amule(Vec::new())),
             Effect::ListAmuleDone { id } => {
                 let config = self.state.config.amule.clone();
                 self.background(move || match tubetui::amule::finished_files(&config) {
@@ -210,22 +192,12 @@ impl Runtime {
                     Err(error) => Action::Loaded(id, Err(error)),
                 });
             }
-            Effect::ListAmuleServers { id } => {
-                let config = self.state.config.amule.clone();
-                self.amule_next = Instant::now() + AMULE_POLL;
-                let (tx, lang) = (self.tx.clone(), self.state.lang());
-                self.background(move || match tubetui::amule::servers(&config) {
-                    Ok((servers, on)) => {
-                        let _ = tx.send(Action::AmuleHelp(Vec::new()));
-                        Action::Loaded(id, Ok(Items::AmuleServers(servers, on)))
-                    }
-                    Err(error) => {
-                        let _ = tx.send(Action::AmuleHelp(tubetui::amule::setup_help(lang)));
-                        let _ = tx.send(Action::Loaded(id, Ok(Items::AmuleServers(Vec::new(), None))));
-                        Action::AmuleChanged(Err(error))
-                    }
-                });
-            }
+            Effect::ListAmuleServers { id } => self.amule_list(
+                id,
+                tubetui::amule::servers,
+                |(servers, on)| Items::AmuleServers(servers, on),
+                Items::AmuleServers(Vec::new(), None),
+            ),
             Effect::ReadAmuleServers => {
                 let config = self.state.config.amule.clone();
                 self.background(move || Action::AmuleServersRead(tubetui::amule::servers(&config)));
@@ -240,17 +212,12 @@ impl Runtime {
             }
             Effect::AmuleDo { op, hashes } => {
                 use tubetui::amule::Op;
-                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
-                self.background(move || {
-                    Action::AmuleChanged(tubetui::amule::act(&config, op, &hashes).map(|_| {
-                        match op {
-                            Op::Pause => lang.pick("descarga pausada", "download paused"),
-                            Op::Resume => lang.pick("descarga reanudada", "download resumed"),
-                            Op::Cancel => lang.pick("descarga cancelada", "download cancelled"),
-                        }
-                        .to_owned()
-                    }))
-                });
+                let done = match op {
+                    Op::Pause => ("descarga pausada", "download paused"),
+                    Op::Resume => ("descarga reanudada", "download resumed"),
+                    Op::Cancel => ("descarga cancelada", "download cancelled"),
+                };
+                self.amule_change(move |config| tubetui::amule::act(config, op, &hashes), done);
             }
             Effect::AmuleAdd(link) => {
                 let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
@@ -264,15 +231,10 @@ impl Runtime {
                 let config = self.state.config.amule.clone();
                 self.background(move || Action::AmuleSearched(tubetui::amule::search(&config, &text, kind)));
             }
-            Effect::AmuleGet(hash) => {
-                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
-                self.background(move || {
-                    Action::AmuleChanged(
-                        tubetui::amule::download_result(&config, &hash)
-                            .map(|_| lang.pick("descarga pedida: está en la solapa Descargas", "download asked for: it is in the Downloads tab").to_owned()),
-                    )
-                });
-            }
+            Effect::AmuleGet(hash) => self.amule_change(
+                move |config| tubetui::amule::download_result(config, &hash),
+                ("descarga pedida: está en la solapa Descargas", "download asked for: it is in the Downloads tab"),
+            ),
             Effect::AmuleOverview => {
                 let config = self.state.config.amule.clone();
                 let (tx, lang) = (self.tx.clone(), self.state.lang());
@@ -283,23 +245,18 @@ impl Runtime {
                     Action::AmuleOverview(overview)
                 });
             }
-            Effect::AmuleFolders => {
-                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
-                self.background(move || {
-                    Action::AmuleChanged(
-                        tubetui::amule::send_folders(&config).map(|_| lang.pick("carpetas guardadas y enviadas a aMule", "folders saved and sent to aMule").to_owned()),
-                    )
-                });
-            }
-            Effect::AmuleNetworks(connect) => {
-                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
-                self.background(move || {
-                    Action::AmuleChanged(tubetui::amule::networks(&config, connect).map(|_| {
-                        if connect { lang.pick("conectando aMule a las redes…", "connecting aMule to the networks…") } else { lang.pick("aMule desconectado de las redes", "aMule disconnected from the networks") }
-                            .to_owned()
-                    }))
-                });
-            }
+            Effect::AmuleFolders => self.amule_change(
+                tubetui::amule::send_folders,
+                ("carpetas guardadas y enviadas a aMule", "folders saved and sent to aMule"),
+            ),
+            Effect::AmuleNetworks(connect) => self.amule_change(
+                move |config| tubetui::amule::networks(config, connect),
+                if connect {
+                    ("conectando aMule a las redes…", "connecting aMule to the networks…")
+                } else {
+                    ("aMule desconectado de las redes", "aMule disconnected from the networks")
+                },
+            ),
             Effect::AmuleBoot(enable) => {
                 let lang = self.state.lang();
                 self.background(move || Action::AmuleBootDone { enable, result: tubetui::amule::set_boot(lang, enable) });
@@ -312,14 +269,10 @@ impl Runtime {
                 let config = self.state.config.amule.clone();
                 self.background(move || Action::AmuleFile(tubetui::amule::finished_path(&config, &name)));
             }
-            Effect::AmuleClear => {
-                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
-                self.background(move || {
-                    Action::AmuleChanged(
-                        tubetui::amule::clear_completed(&config).map(|_| lang.pick("terminadas quitadas de la lista", "finished ones taken off the list").to_owned()),
-                    )
-                });
-            }
+            Effect::AmuleClear => self.amule_change(
+                tubetui::amule::clear_completed,
+                ("terminadas quitadas de la lista", "finished ones taken off the list"),
+            ),
             Effect::RestoreTrash(ids) => {
                 let lang = self.state.lang();
                 let file = self.paths.trashed.clone();

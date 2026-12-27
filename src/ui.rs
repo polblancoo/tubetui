@@ -544,6 +544,19 @@ pub fn draw(frame: &mut Frame, state: &State, view: &View) {
     if let Some(menu) = &state.context {
         draw_context_menu(frame, menu, lang);
     }
+    draw_build_label(frame);
+}
+
+/// A test build says which branch it was built from (`TUBETUI_BRANCH` at compile time), top right;
+/// releases are built without it and show nothing.
+fn draw_build_label(frame: &mut Frame) {
+    let Some(branch) = option_env!("TUBETUI_BRANCH").filter(|b| !b.is_empty()) else { return };
+    let text = format!(" rama {branch} ");
+    let area = frame.area();
+    let width = (text.chars().count() as u16).min(area.width);
+    let at = Rect { x: area.width.saturating_sub(width + 1), y: area.y, width, height: 1 };
+    frame.render_widget(Clear, at);
+    frame.render_widget(Paragraph::new(text).style(Style::new().fg(Color::Black).bg(Color::Yellow).bold()), at);
 }
 
 /// What a section has waiting, shown after its name.

@@ -2376,7 +2376,7 @@ dependencies = [
 
 [[package]]
 name = "tubetui"
-version = "0.14.3"
+version = "0.14.4"
 dependencies = [
  "amule-ec",
  "anyhow",

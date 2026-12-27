@@ -850,7 +850,7 @@ pub enum Action {
     /// A `cookies.txt` was validated and copied; carries its new path.
     CookiesImported(Result<String, String>),
     /// `config.toml` was edited outside the app.
-    ConfigReloaded(Result<Config, String>),
+    ConfigReloaded(Result<Box<Config>, String>),
     ToggleLater,
     /// Adds the video to the queue, or takes it out.
     ToggleQueue,
@@ -2323,7 +2323,7 @@ impl State {
             Action::ConfigReloaded(Ok(config)) => {
                 let session_changed = config.session != self.config.session;
                 self.home_cache = None;
-                self.config = config;
+                self.config = *config;
                 self.status = self.tr("Configuración recargada", "Settings reloaded").into();
                 if session_changed {
                     return vec![Effect::StartSession { force: true }];

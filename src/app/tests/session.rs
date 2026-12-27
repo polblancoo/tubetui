@@ -112,10 +112,10 @@ fn reloaded_config_restarts_session_only_when_it_changed() {
     let mut s = state();
     let mut edited = Config::default();
     edited.player.max_height = 480;
-    assert!(s.update(Action::ConfigReloaded(Ok(edited.clone()))).is_empty());
+    assert!(s.update(Action::ConfigReloaded(Ok(Box::new(edited.clone())))).is_empty());
     assert_eq!(s.config.player.max_height, 480);
     edited.session.browser = "firefox".into();
-    assert_eq!(s.update(Action::ConfigReloaded(Ok(edited))), [Effect::StartSession { force: true }]);
+    assert_eq!(s.update(Action::ConfigReloaded(Ok(Box::new(edited)))), [Effect::StartSession { force: true }]);
     s.update(Action::ConfigReloaded(Err("línea 3".into())));
     assert_eq!(s.status, "línea 3");
 }

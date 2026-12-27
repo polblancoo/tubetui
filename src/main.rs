@@ -1974,7 +1974,7 @@ impl Runtime {
             }),
             Err(e) => Err(format!("{} {program}: {e}", self.tr("no se pudo abrir", "could not open"))),
         };
-        self.send(Action::ConfigReloaded(result));
+        self.send(Action::ConfigReloaded(result.map(Box::new)));
         Ok(())
     }
 

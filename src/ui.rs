@@ -381,11 +381,11 @@ fn draw_player(frame: &mut Frame, state: &State, area: Rect) {
         for column in 0..columns {
             let value = state.vis[column * state.vis.len() / columns].clamp(0.0, 1.0);
             let level = (value * 24.0).round() as usize;
-            for line in 0..3usize {
+            for (line, color) in colors.iter().enumerate() {
                 let from_bottom = 2 - line;
                 let fill = level.saturating_sub(from_bottom * 8).min(8);
                 let x = bars.x + (column * 2) as u16;
-                frame.buffer_mut().set_string(x, bars.y + line as u16, EIGHTHS[fill], Style::new().fg(colors[line]));
+                frame.buffer_mut().set_string(x, bars.y + line as u16, EIGHTHS[fill], Style::new().fg(*color));
             }
         }
     }

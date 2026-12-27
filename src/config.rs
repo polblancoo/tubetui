@@ -199,12 +199,7 @@ pub enum PlayerMode {
 
 impl PlayerMode {
     pub fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::Embedded,
-            Self::Embedded => Self::Window,
-            Self::Window => Self::Overlay,
-            Self::Overlay => Self::Auto,
-        }
+        crate::domain::cycle(&[Self::Auto, Self::Embedded, Self::Window, Self::Overlay], self)
     }
 
     /// Value as written in `config.toml`.
@@ -232,11 +227,7 @@ pub enum Language {
 
 impl Language {
     pub fn next(self) -> Self {
-        match self {
-            Self::Subtitles => Self::Original,
-            Self::Original => Self::Dubbed,
-            Self::Dubbed => Self::Subtitles,
-        }
+        crate::domain::cycle(&[Self::Subtitles, Self::Original, Self::Dubbed], self)
     }
 
     /// Value as written in `config.toml`.
@@ -341,12 +332,7 @@ pub enum IconSet {
 
 impl IconSet {
     pub fn next(self) -> Self {
-        match self {
-            Self::Emoji => Self::Nerd,
-            Self::Nerd => Self::Unicode,
-            Self::Unicode => Self::Off,
-            Self::Off => Self::Emoji,
-        }
+        crate::domain::cycle(&[Self::Emoji, Self::Nerd, Self::Unicode, Self::Off], self)
     }
 
     /// Value as written in `config.toml`.
@@ -495,12 +481,7 @@ pub enum SearchStart {
 
 impl SearchStart {
     pub fn next(self) -> Self {
-        match self {
-            Self::All => Self::Videos,
-            Self::Videos => Self::Channels,
-            Self::Channels => Self::Playlists,
-            Self::Playlists => Self::All,
-        }
+        crate::domain::cycle(&[Self::All, Self::Videos, Self::Channels, Self::Playlists], self)
     }
 
     /// Value as written in `config.toml`.

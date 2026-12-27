@@ -370,9 +370,22 @@ pub(crate) fn channel(id: &str) -> Channel {
     }
 }
 
+/// The value after `current` in `all`, going round to the first after the last.
+pub fn cycle<T: Copy + PartialEq>(all: &[T], current: T) -> T {
+    let at = all.iter().position(|v| *v == current).unwrap_or(all.len() - 1);
+    all[(at + 1) % all.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cycle_goes_round() {
+        assert_eq!(cycle(&[1, 2, 3], 1), 2);
+        assert_eq!(cycle(&[1, 2, 3], 3), 1);
+        assert_eq!(cycle(&[7], 7), 7);
+    }
 
     #[test]
     fn url_points_to_watch_page() {

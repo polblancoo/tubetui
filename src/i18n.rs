@@ -13,10 +13,7 @@ pub enum Lang {
 
 impl Lang {
     pub fn next(self) -> Self {
-        match self {
-            Self::Es => Self::En,
-            Self::En => Self::Es,
-        }
+        crate::domain::cycle(&[Self::Es, Self::En], self)
     }
 
     /// Value as written in `config.toml`.

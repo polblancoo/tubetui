@@ -37,17 +37,20 @@ impl Theme {
     ];
 
     pub fn next(self) -> Self {
-        match self {
-            Self::Tokyo => Self::Catppuccin,
-            Self::Catppuccin => Self::Gruvbox,
-            Self::Gruvbox => Self::Light,
-            Self::Light => Self::Nord,
-            Self::Nord => Self::Dracula,
-            Self::Dracula => Self::RosePine,
-            Self::RosePine => Self::Everforest,
-            Self::Everforest => Self::Kanagawa,
-            Self::Kanagawa => Self::Tokyo,
-        }
+        crate::domain::cycle(
+            &[
+                Self::Tokyo,
+                Self::Catppuccin,
+                Self::Gruvbox,
+                Self::Light,
+                Self::Nord,
+                Self::Dracula,
+                Self::RosePine,
+                Self::Everforest,
+                Self::Kanagawa,
+            ],
+            self,
+        )
     }
 
     /// Value as written in `config.toml`.
@@ -115,12 +118,7 @@ pub enum Border {
 
 impl Border {
     pub fn next(self) -> Self {
-        match self {
-            Self::Rounded => Self::Plain,
-            Self::Plain => Self::Double,
-            Self::Double => Self::Thick,
-            Self::Thick => Self::Rounded,
-        }
+        crate::domain::cycle(&[Self::Rounded, Self::Plain, Self::Double, Self::Thick], self)
     }
 
     /// Value as written in `config.toml`.

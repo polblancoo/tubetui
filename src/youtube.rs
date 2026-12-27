@@ -91,11 +91,7 @@ pub enum ChannelOrder {
 
 impl ChannelOrder {
     pub fn next(self) -> Self {
-        match self {
-            Self::Latest => Self::Popular,
-            Self::Popular => Self::Oldest,
-            Self::Oldest => Self::Latest,
-        }
+        crate::domain::cycle(&[Self::Latest, Self::Popular, Self::Oldest], self)
     }
 
     pub fn label(self, lang: crate::i18n::Lang) -> &'static str {

@@ -531,12 +531,7 @@ pub enum ResultSort {
 
 impl ResultSort {
     pub fn next(self) -> Self {
-        match self {
-            Self::Sources => Self::Size,
-            Self::Size => Self::Name,
-            Self::Name => Self::Type,
-            Self::Type => Self::Sources,
-        }
+        crate::domain::cycle(&[Self::Sources, Self::Size, Self::Name, Self::Type], self)
     }
 
     pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
@@ -655,12 +650,7 @@ pub enum ServerSort {
 
 impl ServerSort {
     pub fn next(self) -> Self {
-        match self {
-            Self::Users => Self::Files,
-            Self::Files => Self::Ping,
-            Self::Ping => Self::Name,
-            Self::Name => Self::Users,
-        }
+        crate::domain::cycle(&[Self::Users, Self::Files, Self::Ping, Self::Name], self)
     }
 
     pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
@@ -696,12 +686,7 @@ pub enum DownloadSort {
 
 impl DownloadSort {
     pub fn next(self) -> Self {
-        match self {
-            Self::Queue => Self::Progress,
-            Self::Progress => Self::Speed,
-            Self::Speed => Self::Name,
-            Self::Name => Self::Queue,
-        }
+        crate::domain::cycle(&[Self::Queue, Self::Progress, Self::Speed, Self::Name], self)
     }
 
     pub fn label(self, lang: crate::i18n::Lang) -> &'static str {

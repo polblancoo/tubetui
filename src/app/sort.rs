@@ -12,11 +12,7 @@ pub enum FileSort {
 
 impl FileSort {
     pub(super) fn next(self) -> Self {
-        match self {
-            Self::Folder => Self::Name,
-            Self::Name => Self::Size,
-            Self::Size => Self::Folder,
-        }
+        crate::domain::cycle(&[Self::Folder, Self::Name, Self::Size], self)
     }
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -51,14 +47,17 @@ pub enum VideoSort {
 
 impl VideoSort {
     pub(super) fn next(self) -> Self {
-        match self {
-            Self::Original => Self::Newest,
-            Self::Newest => Self::Oldest,
-            Self::Oldest => Self::Longest,
-            Self::Longest => Self::Views,
-            Self::Views => Self::Title,
-            Self::Title => Self::Original,
-        }
+        crate::domain::cycle(
+            &[
+                Self::Original,
+                Self::Newest,
+                Self::Oldest,
+                Self::Longest,
+                Self::Views,
+                Self::Title,
+            ],
+            self,
+        )
     }
 
     pub fn label(self, lang: Lang) -> &'static str {

@@ -14,6 +14,27 @@ pub enum Op {
     Cancel,
 }
 
+/// An error from the daemon, as the message the screen shows.
+fn fail(e: impl std::fmt::Display) -> String {
+    format!("aMule: {e}")
+}
+
+/// The folder of the daemon tubetui set up, once it has a config (`None` before that).
+fn managed_installed() -> Option<std::path::PathBuf> {
+    managed_dir().filter(|dir| dir.join("amule.conf").is_file())
+}
+
+/// The version `amuled --version` says, when it says one.
+fn amuled_version(amuled: &std::path::Path) -> Option<String> {
+    let output = std::process::Command::new(amuled)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    crate::doctor::parse_version(crate::doctor::Tool::Amuled, &String::from_utf8_lossy(&output.stdout))
+}
+
 /// The message for a daemon that does not answer (the screen under it says what to do).
 fn unreachable(config: &AmuleConfig, why: &dyn std::fmt::Display) -> String {
     format!("aMule daemon does not answer at {} ({why})", effective(config).address)
@@ -28,7 +49,7 @@ fn is_local(address: &str) -> bool {
 /// Nothing answers: starts the daemon tubetui set up and waits a few seconds for its port.
 /// `forced` starts it even with the setting off (the user just asked for it).
 fn start_daemon(config: &AmuleConfig, forced: bool) -> bool {
-    let managed = managed_dir().filter(|dir| dir.join("amule.conf").is_file());
+    let managed = managed_installed();
     let effective_address = effective(config).address;
     if managed.is_none() || !(config.start_daemon || forced) || !is_local(&effective_address) {
         return false;
@@ -99,7 +120,7 @@ pub fn set_boot(lang: crate::i18n::Lang, enable: bool) -> Result<String, String>
         let _ = run("systemctl", &["--user", "daemon-reload"]);
         return Ok(lang.pick("El daemon ya no arranca con la compu", "The daemon no longer starts with the computer").into());
     }
-    let dir = managed_dir().filter(|d| d.join("amule.conf").is_file()).ok_or_else(|| {
+    let dir = managed_installed().ok_or_else(|| {
         lang.pick("Primero configurá el daemon: en Descargas P2P apretá Enter", "Set the daemon up first: press Enter in P2P downloads").to_owned()
     })?;
     let amuled = crate::doctor::find("amuled").ok_or_else(|| lang.pick("Falta amuled", "amuled is missing").to_owned())?;
@@ -232,14 +253,7 @@ pub fn setup_managed(lang: crate::i18n::Lang, config: &AmuleConfig) -> Result<Se
                 let _ = std::fs::copy(home.join(".aMule").join(file), dir.join(file));
             }
         }
-        let version = std::process::Command::new(&amuled)
-            .arg("--version")
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .and_then(|o| crate::doctor::parse_version(crate::doctor::Tool::Amuled, &String::from_utf8_lossy(&o.stdout)));
-        let current_3 = version.is_some_and(|v| !v.starts_with("2."));
+        let current_3 = amuled_version(&amuled).is_some_and(|v| !v.starts_with("2."));
         let text = managed_conf_text(&incoming.display().to_string(), &temp.display().to_string(), &hex_md5(&random_password()), current_3);
         std::fs::write(dir.join("amule.conf"), text).map_err(io)?;
     }
@@ -309,18 +323,11 @@ pub fn setup_help(lang: crate::i18n::Lang) -> Vec<String> {
     let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let manager = crate::doctor::manager(os, &release);
     let found = crate::doctor::find("amuled").map(|path| {
-        let path = path.display().to_string();
-        let version = std::process::Command::new(&path)
-            .arg("--version")
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .and_then(|o| crate::doctor::parse_version(crate::doctor::Tool::Amuled, &String::from_utf8_lossy(&o.stdout)));
-        (path, version)
+        let version = amuled_version(&path);
+        (path.display().to_string(), version)
     });
     let install = crate::doctor::install_command(crate::doctor::Tool::Amuled, manager);
-    let managed = managed_dir().filter(|dir| dir.join("amule.conf").is_file());
+    let managed = managed_installed();
     setup_lines(lang, found.as_ref().map(|(p, v)| (p.as_str(), v.as_deref())), install.as_deref(), managed.as_deref())
 }
 
@@ -331,20 +338,26 @@ fn wanted_directories(config: &AmuleConfig, has: &Directories) -> Option<Directo
     (wanted != *has).then_some(wanted)
 }
 
+/// Sends the folders of `config.toml` when `has` (what aMule has) differs.
+fn push_folders(client: &mut Client, config: &AmuleConfig, has: &Directories) -> Result<(), String> {
+    if let Some(wanted) = wanted_directories(config, has) {
+        client.set_directories(&wanted).map_err(|e| format!("aMule: could not set the folders: {e}"))?;
+    }
+    Ok(())
+}
+
 /// The download queue. Sends the folders of `config.toml` when aMule has others.
 pub fn list(config: &AmuleConfig) -> Result<Vec<Download>, String> {
     let mut client = connect(config)?;
-    if let Ok(has) = client.directories()
-        && let Some(wanted) = wanted_directories(config, &has)
-    {
-        client.set_directories(&wanted).map_err(|e| format!("aMule: could not set the folders: {e}"))?;
+    if let Ok(has) = client.directories() {
+        push_folders(&mut client, config, &has)?;
     }
-    client.downloads().map_err(|e| format!("aMule: {e}"))
+    client.downloads().map_err(fail)
 }
 
 /// The queue again, without touching anything (what the list does every few seconds).
 pub fn poll(config: &AmuleConfig) -> Result<Vec<Download>, String> {
-    connect(config)?.downloads().map_err(|e| format!("aMule: {e}"))
+    connect(config)?.downloads().map_err(fail)
 }
 
 /// Pauses, resumes or cancels downloads.
@@ -356,7 +369,7 @@ pub fn act(config: &AmuleConfig, op: Op, hashes: &[[u8; 16]]) -> Result<usize, S
             Op::Resume => client.resume(hash),
             Op::Cancel => client.cancel(hash),
         };
-        done.map_err(|e| format!("aMule: {e}"))?;
+        done.map_err(fail)?;
     }
     Ok(hashes.len())
 }
@@ -366,7 +379,7 @@ pub fn add_link(config: &AmuleConfig, link: &str) -> Result<String, String> {
     if !link.trim_start().starts_with("ed2k://") {
         return Err("aMule takes ed2k:// links (ed2k://|file|name|size|hash|/)".into());
     }
-    connect(config)?.add_link(link).map_err(|e| format!("aMule: {e}"))
+    connect(config)?.add_link(link).map_err(fail)
 }
 
 /// What the "Settings" tab shows: where the networks stand and the folders in use.
@@ -378,18 +391,16 @@ pub struct Overview {
 
 pub fn overview(config: &AmuleConfig) -> Result<Overview, String> {
     let mut client = connect(config)?;
-    let status = client.status().map_err(|e| format!("aMule: {e}"))?;
-    let dirs = client.directories().map_err(|e| format!("aMule: {e}"))?;
+    let status = client.status().map_err(fail)?;
+    let dirs = client.directories().map_err(fail)?;
     Ok(Overview { status, dirs })
 }
 
 /// Sends the folders of `config.toml` now (the ones left empty stay as aMule has them).
 pub fn send_folders(config: &AmuleConfig) -> Result<String, String> {
     let mut client = connect(config)?;
-    let has = client.directories().map_err(|e| format!("aMule: {e}"))?;
-    if let Some(wanted) = wanted_directories(config, &has) {
-        client.set_directories(&wanted).map_err(|e| format!("aMule: could not set the folders: {e}"))?;
-    }
+    let has = client.directories().map_err(fail)?;
+    push_folders(&mut client, config, &has)?;
     Ok(String::new())
 }
 
@@ -397,13 +408,13 @@ pub fn send_folders(config: &AmuleConfig) -> Result<String, String> {
 pub fn networks(config: &AmuleConfig, connect_them: bool) -> Result<(), String> {
     let mut client = connect(config)?;
     let done = if connect_them { client.connect_networks() } else { client.disconnect_networks() };
-    done.map_err(|e| format!("aMule: {e}"))
+    done.map_err(fail)
 }
 
 /// The folder where the finished files are (`config.toml`'s, or the one aMule has).
 pub fn incoming_dir(config: &AmuleConfig) -> Result<String, String> {
     if config.incoming_dir.trim().is_empty() {
-        connect(config)?.directories().map(|d| d.incoming).map_err(|e| format!("aMule: {e}"))
+        connect(config)?.directories().map(|d| d.incoming).map_err(fail)
     } else {
         Ok(config.incoming_dir.trim().to_owned())
     }
@@ -443,7 +454,7 @@ pub fn finished_path(config: &AmuleConfig, name: &str) -> Result<std::path::Path
 
 /// Takes the finished downloads off aMule's list.
 pub fn clear_completed(config: &AmuleConfig) -> Result<(), String> {
-    connect(config)?.clear_completed().map_err(|e| format!("aMule: {e}"))
+    connect(config)?.clear_completed().map_err(fail)
 }
 
 /// How long a search gets before what it has found is shown.
@@ -454,7 +465,6 @@ fn search_time(kind: SearchKind) -> std::time::Duration {
 /// Looks for files in the eD2k (or Kad) network: waits for the search to finish or run out of time.
 pub fn search(config: &AmuleConfig, text: &str, kind: SearchKind) -> Result<Vec<SearchResult>, String> {
     let mut client = connect(config)?;
-    let fail = |e: amule_ec::Error| format!("aMule: {e}");
     client.search(&SearchQuery { kind, ..SearchQuery::new(text) }).map_err(fail)?;
     let until = std::time::Instant::now() + search_time(kind);
     while std::time::Instant::now() < until {
@@ -559,10 +569,9 @@ pub enum ServerOp {
     Update,
 }
 
-/// The list the daemon gets when asked to update (the one aMule itself offers).
+/// The server list tubetui downloads (the one aMule itself offers).
 const SERVERS_URL: &str = "http://upd.emule-security.org/server.met";
 
-/// The servers the daemon knows, the busiest first, and the address of the one it is on.
 /// The server list of the eDonkey network (a `server.met` file).
 fn fetch_server_met() -> Result<Vec<u8>, String> {
     use std::io::Read;
@@ -716,7 +725,6 @@ pub fn sort_downloads(downloads: &mut [Download], sort: DownloadSort) {
 
 pub fn servers(config: &AmuleConfig) -> Result<(Vec<Server>, Option<String>), String> {
     let mut client = connect(config)?;
-    let fail = |e: amule_ec::Error| format!("aMule: {e}");
     let mut list = client.servers().map_err(fail)?;
     list.sort_by_key(|s| std::cmp::Reverse(s.users));
     let on = client.status().map_err(fail)?.connection.server.map(|s| s.address());
@@ -724,7 +732,6 @@ pub fn servers(config: &AmuleConfig) -> Result<(Vec<Server>, Option<String>), St
 }
 
 pub fn server_op(config: &AmuleConfig, lang: crate::i18n::Lang, op: ServerOp) -> Result<String, String> {
-    let fail = |e: amule_ec::Error| format!("aMule: {e}");
     match op {
         ServerOp::Update => {
             // tubetui downloads the list itself and adds the servers one by one: aMule 2.3 stops when
@@ -768,7 +775,7 @@ pub fn server_op(config: &AmuleConfig, lang: crate::i18n::Lang, op: ServerOp) ->
 
 /// Starts downloading a file a search found.
 pub fn download_result(config: &AmuleConfig, hash: &[u8; 16]) -> Result<(), String> {
-    connect(config)?.download_result(hash).map_err(|e| format!("aMule: {e}"))
+    connect(config)?.download_result(hash).map_err(fail)
 }
 
 #[cfg(test)]

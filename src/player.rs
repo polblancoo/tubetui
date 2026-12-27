@@ -160,16 +160,21 @@ pub fn cell_size() -> (u16, u16) {
     }
 }
 
+/// The audio streams to pair with a video, in order: the dubbing language first when that is the mode.
+fn audio_choices(config: &PlayerConfig) -> Vec<String> {
+    match config.language {
+        Language::Dubbed => vec![format!("ba[language^={}]", config.sub_lang), "ba".into()],
+        Language::Subtitles | Language::Original => vec!["ba".into()],
+    }
+}
+
 /// yt-dlp format selector: preferred codec first, then anything that fits.
 /// Dubbed audio prefers the `sub_lang` track and falls back to the original.
 pub fn ytdl_format(config: &PlayerConfig, mode: Mode) -> String {
     let fits = format!("[height<={}]", config.max_height);
     // Each choice must be a whole `video+audio`: a bare `ba` between slashes
     // would be a choice of its own, sound without picture.
-    let audios = match config.language {
-        Language::Dubbed => vec![format!("ba[language^={}]", config.sub_lang), "ba".into()],
-        Language::Subtitles | Language::Original => vec!["ba".into()],
-    };
+    let audios = audio_choices(config);
     let codecs: Vec<String> = match config.prefer_codec.as_str() {
         "" => vec![String::new()],
         codec => vec![format!("[vcodec^={codec}]"), String::new()],
@@ -193,11 +198,7 @@ pub fn ytdl_format(config: &PlayerConfig, mode: Mode) -> String {
 /// must not keep a 4K video from being chosen).
 pub fn download_format(config: &PlayerConfig) -> (String, String) {
     let fits = format!("[height<={}]", config.max_height);
-    let audios = match config.language {
-        Language::Dubbed => vec![format!("ba[language^={}]", config.sub_lang), "ba".into()],
-        Language::Subtitles | Language::Original => vec!["ba".into()],
-    };
-    let mut choices: Vec<String> = audios.iter().map(|audio| format!("bv*{fits}+{audio}")).collect();
+    let mut choices: Vec<String> = audio_choices(config).iter().map(|audio| format!("bv*{fits}+{audio}")).collect();
     choices.extend([format!("b{fits}"), "b".into()]);
     let sort = match config.prefer_codec.as_str() {
         "" => "res,fps".to_owned(),

@@ -3211,7 +3211,7 @@ impl State {
         let title = section.label(self.lang()).to_owned();
         match section {
             // YouTube's home feed, only my channels; "Descubrir canales" has the rest.
-            Section::Inicio if !self.logged_in() => {
+            Section::Inicio | Section::MisListas if !self.logged_in() => {
                 let hint = self
                     .tr("Sin sesión: elegí un navegador en Configuración", "Not logged in: pick a browser in Settings");
                 self.status = hint.into();
@@ -3257,12 +3257,6 @@ impl State {
                 self.load_feed(Source::Subscriptions, title, Filter::None)
             }
             Section::Canales => self.load(Source::MyChannels, title, Filter::None, false, ListKind::MyChannels),
-            Section::MisListas if !self.logged_in() => {
-                let hint = self
-                    .tr("Sin sesión: elegí un navegador en Configuración", "Not logged in: pick a browser in Settings");
-                self.status = hint.into();
-                Vec::new()
-            }
             Section::MisListas => self.load(Source::MyPlaylists, title, Filter::None, false, ListKind::Plain),
             Section::VerDespues => {
                 let items = Items::Videos(self.later.clone());

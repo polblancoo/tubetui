@@ -29,15 +29,9 @@ impl Runtime {
             self.size_wait = None;
             return;
         };
-        match &self.size_wait {
-            Some((id, since)) if *id == video.id && since.elapsed() >= SIZE_DELAY => {}
-            Some((id, _)) if *id == video.id => return,
-            _ => {
-                self.size_wait = Some((video.id, Instant::now()));
-                return;
-            }
+        if !settled(&mut self.size_wait, &video.id) {
+            return;
         }
-        self.size_wait = None;
         self.sizing = true;
         let format = player::ytdl_format(&self.state.config.player, Mode::Window);
         let cookies = self.cookies.clone();
@@ -58,15 +52,9 @@ impl Runtime {
             self.prefetch_wait = None;
             return;
         };
-        match &self.prefetch_wait {
-            Some((id, since)) if *id == video.id && since.elapsed() >= SIZE_DELAY => {}
-            Some((id, _)) if *id == video.id => return,
-            _ => {
-                self.prefetch_wait = Some((video.id, Instant::now()));
-                return;
-            }
+        if !settled(&mut self.prefetch_wait, &video.id) {
+            return;
         }
-        self.prefetch_wait = None;
         self.prefetch_inflight = Some(video.id.clone());
         let cookies = self.cookies.clone();
         let sponsorblock = self.state.config.player.sponsorblock;
@@ -236,5 +224,39 @@ impl Runtime {
 
     pub(crate) fn send(&self, action: Action) {
         let _ = self.tx.send(action);
+    }
+}
+
+/// The selection has rested on `id` long enough (`SIZE_DELAY`) to ask about it. `wait` keeps
+/// which one it is on and since when; it is cleared once the answer is yes.
+fn settled(wait: &mut Option<(String, Instant)>, id: &str) -> bool {
+    match wait {
+        Some((on, since)) if on == id && since.elapsed() >= SIZE_DELAY => {
+            *wait = None;
+            true
+        }
+        Some((on, _)) if on == id => false,
+        _ => {
+            *wait = Some((id.to_owned(), Instant::now()));
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_video_is_asked_about_once_the_selection_rests_on_it() {
+        let mut wait = None;
+        assert!(!settled(&mut wait, "a"), "the first look only starts the wait");
+        assert!(!settled(&mut wait, "a"), "too soon");
+        wait = Some(("a".to_owned(), Instant::now() - SIZE_DELAY));
+        assert!(settled(&mut wait, "a"));
+        assert_eq!(wait, None, "asked: the wait is over");
+        wait = Some(("a".to_owned(), Instant::now() - SIZE_DELAY));
+        assert!(!settled(&mut wait, "b"), "another video starts again");
+        assert_eq!(wait.as_ref().map(|(id, _)| id.as_str()), Some("b"));
     }
 }

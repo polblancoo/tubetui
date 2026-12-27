@@ -512,7 +512,7 @@ fn each_search_gets_its_own_little_tab_and_the_ones_before_stay() {
     s.update(Action::SubTab(1));
     s.update(Action::SubTab(1));
     let found = |name: &str| SearchResult { hash: [1; 16], name: name.into(), size: 1, sources: 1, complete_sources: 0, known: false };
-    let mut look_for = |s: &mut State, text: &str, name: &str| {
+    let look_for = |s: &mut State, text: &str, name: &str| {
         s.update(Action::FocusSearch);
         assert!(s.query.is_empty(), "a search starts from an empty box");
         s.query = text.into();

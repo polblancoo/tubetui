@@ -94,7 +94,7 @@ mod tests {
     fn a_playlist_is_made_added_to_and_read_back_in_order() {
         let dir = temp_dir("lists");
         let (a, b) = (PathBuf::from("/m/a.mp3"), PathBuf::from("/m/b.mp3"));
-        assert_eq!(add(&dir, "Cena", &[a.clone()]).unwrap(), 1);
+        assert_eq!(add(&dir, "Cena", std::slice::from_ref(&a)).unwrap(), 1);
         assert_eq!(add(&dir, "Cena", &[a.clone(), b.clone()]).unwrap(), 2, "no repeats");
         assert_eq!(read(&dir.join("Cena.m3u")), [a.clone(), b.clone()]);
         let lists = all(&dir);

@@ -632,7 +632,7 @@ impl Runtime {
             }
             // Redraw only on change: every redraw competes with mpv for the terminal.
             if dirty || self.animations.running() {
-                let erased;
+                
                 let loading = self.loading_since.map(|t| t.elapsed());
                 let embedded = self.mode().in_pane();
                 // Thumbnails need a terminal with images, whatever the video mode.
@@ -660,7 +660,7 @@ impl Runtime {
                 let t = Instant::now();
                 self.place_videos(terminal.size()?.into());
                 dbg(|| format!("place {:?}", t.elapsed()));
-                if thumbnails {
+                let erased = if thumbnails {
                     let tab = self.state.active_tab();
                     let current = tab.and_then(|t| t.playback.video.as_ref()).map(|v| v.id.as_str());
                     let selected = self.state.picture_selected().map(|(picture, _)| picture);
@@ -673,10 +673,10 @@ impl Runtime {
                     if let Some(graphics) = graphics {
                         self.thumbs.set_graphics(graphics, player::cell_size());
                     }
-                    erased = self.thumbs.show(ui::thumbnail_area(&self.state, terminal.size()?.into()));
+                    self.thumbs.show(ui::thumbnail_area(&self.state, terminal.size()?.into()))
                 } else {
-                    erased = self.thumbs.show(None);
-                }
+                    self.thumbs.show(None)
+                };
                 dirty = false;
                 if erased {
                     // iTerm2 and Sixel images stay until something paints over them.
@@ -859,10 +859,8 @@ impl Runtime {
                 }
                 for effect in effects {
                     let t = Instant::now();
-                    let name = debug_path()
-                        .is_some()
-                        .then(|| format!("{effect:?}").chars().take(40).collect::<String>())
-                        .unwrap_or_default();
+                    let name = if debug_path()
+                        .is_some() { format!("{effect:?}").chars().take(40).collect::<String>() } else { Default::default() };
                     self.perform(effect, terminal)?;
                     let elapsed = t.elapsed();
                     dbg(move || format!("effect {name} {elapsed:?}"));

@@ -229,7 +229,7 @@ pub fn update_for(current: &str, tag: &str, assets: &[String], exe: &str, os: &s
         _ => cargo,
     };
     // The .deb needs root, and the Windows installer is run by hand.
-    let automatic = package(os, arch).is_some_and(|name| has(name)) && !exe.starts_with("/usr/");
+    let automatic = package(os, arch).is_some_and(has) && !exe.starts_with("/usr/");
     Some(Update { version: tag.trim_start_matches('v').to_owned(), how, automatic })
 }
 

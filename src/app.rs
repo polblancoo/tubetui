@@ -2687,11 +2687,10 @@ impl State {
                 return vec![Effect::OpenFast(id, playback, direct)];
             }
             Action::PlayerClosed(id, error, finished) => {
-                if error.is_none() && finished && (self.config.player.autoplay || !self.queue.is_empty()) {
-                    if let Some(effects) = self.autoplay(id) {
+                if error.is_none() && finished && (self.config.player.autoplay || !self.queue.is_empty())
+                    && let Some(effects) = self.autoplay(id) {
                         return effects;
                     }
-                }
                 if let Some(reason) = error {
                     if let Some(tab) = self.active_tab_mut().filter(|t| t.id == id && t.playback.video.is_some()) {
                         tab.ended = true;
@@ -3477,7 +3476,7 @@ impl State {
             }
             Setting::AmuleBoot => {
                 self.status = self.tr("Configurando el arranque…", "Setting up the start…").into();
-                return vec![Effect::AmuleBoot(!self.config.amule.boot)];
+                vec![Effect::AmuleBoot(!self.config.amule.boot)]
             }
             Setting::AmuleDaemon => {
                 self.config.amule.start_daemon = !self.config.amule.start_daemon;
@@ -5457,11 +5456,10 @@ impl State {
         }
         if let Some(p) = prefetched {
             if let Some(watch) = p.watch {
-                if let Some(rating) = watch.rating {
-                    if let Some(video) = &playback.video {
+                if let Some(rating) = watch.rating
+                    && let Some(video) = &playback.video {
                         self.ratings.insert(video.id.clone(), rating);
                     }
-                }
                 let token = watch.comments_token.clone();
                 if let Some(tab) = self.tabs.last_mut() {
                     tab.watch = Some(watch);
@@ -5475,11 +5473,10 @@ impl State {
             }
         }
         effects.extend(history);
-        if !has_prefetch {
-            if let Some(video) = playback.video.as_ref().filter(|_| self.config.player.sponsorblock) {
+        if !has_prefetch
+            && let Some(video) = playback.video.as_ref().filter(|_| self.config.player.sponsorblock) {
                 effects.push(Effect::Segments { tab: id, video: video.id.clone() });
             }
-        }
         effects
     }
 
@@ -5580,9 +5577,7 @@ impl State {
     /// Plays the first unwatched Up next video in the same tab, if any.
     fn autoplay(&mut self, id: TabId) -> Option<Vec<Effect>> {
         let index = self.tabs.iter().position(|t| t.id == id)?;
-        if self.tabs[index].playback.video.is_none() {
-            return None;
-        }
+        self.tabs[index].playback.video.as_ref()?;
         let current = self.tabs[index].playback.video.as_ref().map(|v| v.id.clone());
         let open: Vec<String> =
             self.tabs.iter().filter_map(|t| t.playback.video.as_ref().map(|v| v.id.clone())).collect();

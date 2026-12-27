@@ -468,7 +468,7 @@ fn bar_tabs(state: &State) -> Vec<(usize, String)> {
         .iter()
         .enumerate()
         .filter(|(_, t)| Some(t.id) != state.music)
-        .map(|(i, t)| (i + 1, format!(" {} {} {} ", i + 1, tab_icon(&icons, t), truncate(&t.playback.title, 16))))
+        .map(|(i, t)| (i + 1, format!(" {} {} {} ", i + 1, tab_icon(icons, t), truncate(&t.playback.title, 16))))
         .collect()
 }
 
@@ -3722,7 +3722,7 @@ mod tests {
     #[test]
     fn the_tab_bar_can_be_asked_for_with_the_menu_showing() {
         let mut s = with_tab();
-        assert_eq!(s.tab_bar(), false);
+        assert!(!s.tab_bar());
         s.config.ui.tabs_bar = true;
         assert!(s.tab_bar());
         let screen = render(&s);

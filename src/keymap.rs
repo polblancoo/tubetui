@@ -103,7 +103,7 @@ pub const IN_TAB: &[(&str, Text)] = &[
     ("v", Text::new("calidad: 360p → 480p → 720p → 1080p …", "quality: 360p → 480p → 720p → 1080p …")),
     ("b", Text::new("compresión: H.264 → VP9 → AV1 → cualquiera", "codec: H.264 → VP9 → AV1 → any")),
     ("f  Esc", Text::new("pantalla completa / salir", "fullscreen / leave")),
-    ("← →  ⇧← ⇧→", Text::new("±5 s · con Shift: otra pestaña", "seek 5 s · with Shift: other tab")),
+    ("← →  ⇧← ⇧→", Text::new("±5 s · con Shift (o en la lista): pestañas", "seek 5 s · with Shift (or in the list): tabs")),
     ("[ ]", Text::new("capítulo anterior / siguiente", "previous / next chapter")),
     ("↑ ↓  m", Text::new("subir / bajar volumen · silenciar", "volume up / down · mute")),
     ("j", Text::new("subtítulos sí / no", "subtitles on / off")),
@@ -386,6 +386,9 @@ fn related(code: KeyCode) -> Option<Action> {
         KeyCode::Enter => Some(Action::Enter),
         KeyCode::Tab => Some(Action::NextFocus),
         KeyCode::Esc => Some(Action::ToggleFocus),
+        // Not on the video, so nothing to seek: the sideways arrows go round the tabs.
+        KeyCode::Left => Some(Action::PrevTab),
+        KeyCode::Right => Some(Action::NextTab),
         _ => None,
     }
 }
@@ -497,6 +500,16 @@ mod tests {
             assert_eq!(map(shifted(KeyCode::Left), ctx), Some(Action::PrevTab));
         }
         assert_eq!(map(key(KeyCode::Right), tab), Some(Action::Seek(SEEK_SECONDS)));
+    }
+
+    #[test]
+    fn on_the_list_below_a_video_the_sideways_arrows_change_tab_and_on_the_video_they_seek() {
+        let tab = KeyContext { in_tab: true, ..LISTS };
+        let below = KeyContext { related: true, ..tab };
+        assert_eq!(map(key(KeyCode::Right), below), Some(Action::NextTab));
+        assert_eq!(map(key(KeyCode::Left), below), Some(Action::PrevTab));
+        assert_eq!(map(key(KeyCode::Right), tab), Some(Action::Seek(SEEK_SECONDS)));
+        assert_eq!(map(key(KeyCode::Left), tab), Some(Action::Seek(-SEEK_SECONDS)));
     }
 
     #[test]

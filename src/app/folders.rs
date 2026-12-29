@@ -101,8 +101,8 @@ impl State {
 mod tests {
     use super::*;
 
-    fn tree() -> std::path::PathBuf {
-        let root = crate::config::temp_dir("folders");
+    fn tree(name: &str) -> std::path::PathBuf {
+        let root = crate::config::temp_dir(name);
         for dir in ["Videos/Series", "Videos/Peliculas", "Musica", "Documentos", ".oculta", "archivo"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn the_folders_that_begin_with_what_is_typed_come_first_and_files_and_hidden_ones_are_left_out() {
-        let root = tree();
+        let root = tree("folders-order");
         let at = |typed: &str| matches(&format!("{}/{typed}", root.display()), None, false);
         let name = |list: Vec<String>| list.iter().map(|p| p.trim_end_matches('/').rsplit('/').next().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(name(at("")), ["archivo", "Documentos", "Musica", "Videos"]);
@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn files_are_offered_too_when_a_file_is_asked_for() {
-        let root = tree();
+        let root = tree("folders-files");
         let found = matches(&format!("{}/Videos/no", root.display()), None, true);
         assert_eq!(found.len(), 1);
         assert!(found[0].ends_with("Videos/nota.txt"), "{found:?}");
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn a_tilde_means_home() {
-        let root = tree();
+        let root = tree("folders-tilde");
         assert_eq!(matches("~/Vi", Some(&root), false), ["~/Videos/"]);
     }
 }

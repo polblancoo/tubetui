@@ -497,6 +497,9 @@ pub fn clear_completed(config: &AmuleConfig) -> Result<(), String> {
     connect(config)?.clear_completed().map_err(fail)
 }
 
+/// A search is not over before this, whatever the progress says (it can be the last search's 100).
+const SEARCH_FLOOR: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// How long a search gets before what it has found is shown.
 fn search_time(kind: SearchKind) -> std::time::Duration {
     std::time::Duration::from_secs(if kind == SearchKind::Local { 8 } else { 25 })
@@ -506,10 +509,12 @@ fn search_time(kind: SearchKind) -> std::time::Duration {
 pub fn search(config: &AmuleConfig, text: &str, kind: SearchKind) -> Result<Vec<SearchResult>, String> {
     let mut client = connect(config)?;
     client.search(&SearchQuery { kind, ..SearchQuery::new(text) }).map_err(fail)?;
-    let until = std::time::Instant::now() + search_time(kind);
+    let started = std::time::Instant::now();
+    let until = started + search_time(kind);
     while std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(1000));
-        if client.search_progress().map_err(fail)? >= 100 {
+        // The daemon still says "100" of the search before this one for a moment: that is not an end.
+        if client.search_progress().map_err(fail)? >= 100 && started.elapsed() >= SEARCH_FLOOR {
             break;
         }
     }

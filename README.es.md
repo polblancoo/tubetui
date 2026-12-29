@@ -49,6 +49,8 @@ Cada video se abre en su propia pestaña. La interfaz está en español e inglé
 ![Servidores P2P: usuarios, archivos y ping de cada servidor eD2k, ordenables, con la lista bajada por tubetui](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-servers.png)
 
 ![Terminadas P2P: se reproducen acá, o se marcan y se mandan a la papelera](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-done.png)
+![Buscador de carpetas bajo cada caja que pide una ruta: escribí unas letras y elegí con las flechas](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/folder-search.png)
+![Encuentra letras que no están juntas](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/folder-search-fuzzy.png)
 
 > Esta es una versión resumida. La referencia completa (modo overlay, bandeja del
 > sistema, tmux/zellij, configuración, proxy, Invidious…) está en el

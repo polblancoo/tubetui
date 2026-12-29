@@ -52,6 +52,8 @@ own tab. The interface comes in English and Spanish (`Ctrl+y l` switches).
 ![P2P servers: users, files and ping of each eD2k server, sortable, with the list downloaded by tubetui](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-servers.png)
 
 ![P2P finished downloads: play them here, or mark and send them to the trash](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/p2p-done.png)
+![A folder search under every box that asks for a path: type a few letters, pick with the arrows](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/folder-search.png)
+![It matches letters that are not together](https://raw.githubusercontent.com/polblancoo/tubetui/main/docs/folder-search-fuzzy.png)
 
 ## The menu
 

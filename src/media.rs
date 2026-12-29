@@ -61,6 +61,13 @@ pub fn scan(roots: &[PathBuf], kind: MediaKind) -> Vec<LocalFile> {
     files
 }
 
+/// `2026-12-27`: the day a file was last written (a download lands with that date).
+fn modified_label(meta: &std::fs::Metadata) -> String {
+    let secs = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let (y, m, d) = crate::domain::civil_from_days((secs / 86_400) as i64);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 fn walk(root: &Path, dir: &Path, kind: MediaKind, depth: usize, files: &mut Vec<LocalFile>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -75,12 +82,14 @@ fn walk(root: &Path, dir: &Path, kind: MediaKind, depth: usize, files: &mut Vec<
             }
         } else if has_extension(&path, kind.extensions()) {
             let folder = dir.strip_prefix(root).unwrap_or(dir).display().to_string();
-            let root_name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let size = entry.metadata().map_or(0, |m| m.len());
+            let meta = entry.metadata().ok();
+            let size = meta.as_ref().map_or(0, |m| m.len());
+            // A file straight in the root has no folder to name: its date says more.
+            let folder = if folder.is_empty() { meta.as_ref().map(modified_label).unwrap_or_default() } else { folder };
             let mut file = LocalFile {
                 size,
                 name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-                folder: if folder.is_empty() { root_name } else { folder },
+                folder,
                 path,
             };
             if kind == MediaKind::Music
@@ -188,12 +197,12 @@ mod tests {
         }
         let videos = scan(std::slice::from_ref(&root), MediaKind::Video);
         let names: Vec<_> = videos.iter().map(|f| (f.folder.as_str(), f.name.as_str())).collect();
-        let root_name = root.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(names, [("Serie/T1", "e01"), (root_name.as_str(), "a"), (root_name.as_str(), "b")]);
+        let today = modified_label(&std::fs::metadata(&root).unwrap());
+        assert_eq!(names, [(today.as_str(), "a"), (today.as_str(), "b"), ("Serie/T1", "e01")]);
         let music = scan(&[root], MediaKind::Music);
         let found: Vec<_> = music.iter().map(|f| f.name.as_str()).collect();
         // A music folder takes the video containers too; notes and hidden folders stay out.
-        assert_eq!(found, ["01 Tema", "e01", "a", "b"], "{found:?}");
+        assert_eq!(found, ["a", "b", "01 Tema", "e01"], "{found:?}");
     }
 
     #[test]

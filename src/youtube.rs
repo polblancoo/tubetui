@@ -1038,6 +1038,10 @@ fn video_renderer(r: &Value, now: i64) -> Option<Video> {
     let owner = &r["ownerText"]["runs"][0];
     let channel_id = owner["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().map(str::to_owned);
     let badges = r["badges"].to_string() + &r["thumbnailOverlays"].to_string();
+    // Members-only videos can't be played without joining the channel: left out of the lists.
+    if badges.contains("MEMBERS_ONLY") {
+        return None;
+    }
     let live = if r.get("upcomingEventData").is_some() {
         Live::Upcoming
     } else if badges.contains("LIVE") {
@@ -1297,6 +1301,9 @@ fn lockup_video(lockup: &Value, now: i64) -> Option<Video> {
         .collect();
     let channel = &metadata["image"]["decoratedAvatarViewModel"]["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"]
         ["browseEndpoint"];
+    if metadata["metadata"].to_string().contains("BADGE_MEMBERS_ONLY") {
+        return None; // members-only: can't be played without joining the channel
+    }
     let mut badges = Vec::new();
     walk(&lockup["contentImage"], &mut |o| {
         if let Some(text) = o.get("thumbnailBadgeViewModel").and_then(|b| b["text"].as_str()) {
@@ -2384,6 +2391,29 @@ mod tests {
         assert_eq!(videos[0].channel_id.as_deref(), Some("UCx"));
         assert_eq!((videos[1].live, videos[1].duration), (Live::Now, None));
         assert_eq!(parse_invidious(&json!({ "error": "API disabled" })), None);
+    }
+
+    #[test]
+    fn members_only_videos_are_left_out_of_the_lists() {
+        let lockup = |id: &str, badges: Value| {
+            json!({ "contentId": id, "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "metadata": { "lockupMetadataViewModel": { "title": { "content": "t" },
+                    "metadata": { "contentMetadataViewModel": { "metadataRows": [{ "badges": badges }] } } } } })
+        };
+        let members = json!([{ "badgeViewModel": { "badgeStyle": "BADGE_MEMBERS_ONLY", "badgeText": "Members only" } }]);
+        assert!(lockup_video(&lockup("a", members), 0).is_none());
+        assert!(lockup_video(&lockup("b", json!([])), 0).is_some());
+        let renderer = |badge: &str| json!({ "videoId": "c", "title": { "simpleText": "t" }, "badges": [{ "metadataBadgeRenderer": { "style": badge } }] });
+        assert!(video_renderer(&renderer("BADGE_STYLE_TYPE_MEMBERS_ONLY"), 0).is_none());
+        assert!(video_renderer(&renderer("BADGE_STYLE_TYPE_SIMPLE"), 0).is_some());
+    }
+
+    #[test]
+    #[ignore = "needs network"]
+    fn a_channel_with_members_only_videos_lists_none_of_them() {
+        let videos = channel_sorted("https://www.youtube.com/channel/UCXrqdGL4wIIfBVrrjQuu6jw", ChannelTab::Videos, ChannelOrder::Latest, 60).unwrap();
+        assert!(!videos.is_empty());
+        assert!(videos.iter().all(|v| !v.title.ends_with("- Members")), "{:?}", videos.iter().map(|v| &v.title).collect::<Vec<_>>());
     }
 
     /// Same shape as a real `next` reply (trimmed).

@@ -10,6 +10,7 @@ mod types;
 mod amule;
 mod trash;
 mod lists;
+mod folders;
 mod music;
 mod menus;
 mod settings;
@@ -139,6 +140,9 @@ pub struct State {
     pub music_info: Option<crate::player::Info>,
     /// The music playlists there are and their songs, shown by the `p` prompt.
     pub music_lists: Vec<(String, usize)>,
+    /// The folders that fit what a folder prompt has typed, and the one the arrows are on.
+    pub folder_options: Vec<String>,
+    pub folder_picked: Option<usize>,
     /// Where an aMule search goes, and what it looked for last.
     pub amule_kind: crate::amule::SearchKind,
     pub amule_query: String,
@@ -183,6 +187,8 @@ impl State {
             vis: Vec::new(),
             music_info: None,
             music_lists: Vec::new(),
+            folder_options: Vec::new(),
+            folder_picked: None,
             amule_kind: crate::amule::SearchKind::Global,
             amule_query: String::new(),
             amule_sort: crate::amule::ResultSort::default(),
@@ -916,6 +922,7 @@ impl State {
             Action::EmptyTrash => self.ask_empty_trash(),
             Action::AddToList => return self.ask_add_to_list(),
             Action::MusicListNames(names) => self.music_lists = names,
+            Action::PromptStep(delta) if self.folder_prompt() => self.step_folder(delta),
             Action::PromptStep(delta) => self.step_music_list(delta),
             Action::MusicPause => return self.music_pause(),
             Action::MusicPrev => return self.music_command(PlayerCommand::PrevTrack),

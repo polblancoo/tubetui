@@ -661,6 +661,7 @@ fn split_prompt(state: &State, area: Rect) -> (Option<Rect>, Rect) {
             // Adding to a playlist: the ones there are, under the box.
             let options = match state.prompt {
                 Some(Prompt::AddToList(_)) => state.music_lists.len().clamp(1, 6) as u16 + 2,
+                _ if state.folder_prompt() => state.folder_options.len().clamp(1, 8) as u16 + 2,
                 _ => 0,
             };
             let [input, rest] =

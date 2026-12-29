@@ -137,6 +137,8 @@ pub(super) fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view:
             frame.set_cursor_position(Position::new(x.min(input.right().saturating_sub(2)), input.y + 1));
             if matches!(prompt, Prompt::AddToList(_)) && options.height > 2 {
                 draw_music_list_options(frame, state, options);
+            } else if state.folder_prompt() && options.height > 2 {
+                draw_folder_options(frame, state, options);
             }
             if *prompt == Prompt::CookiesFile {
                 draw_cookies_help(frame, rest, lang);
@@ -185,6 +187,36 @@ pub(super) fn draw_music_list_options(frame: &mut Frame, state: &State, area: Re
                     Style::new().fg(fg())
                 };
                 ListItem::new(line).style(style)
+            })
+            .collect()
+    };
+    frame.render_widget(List::new(items).block(panel(title, muted())), area);
+}
+
+/// The folders that fit what is typed, under the box: ↑ ↓ walk them, Tab goes into the one on,
+/// Enter takes it (or what is written, when the arrows were not used).
+pub(super) fn draw_folder_options(frame: &mut Frame, state: &State, area: Rect) {
+    let lang = state.lang();
+    let title = lang.pick(
+        " Carpetas · ↑ ↓ eligen · Tab entra · Enter acepta ",
+        " Folders · ↑ ↓ pick · Tab goes in · Enter accepts ",
+    );
+    let rows = usize::from(area.height.saturating_sub(2));
+    let items: Vec<ListItem> = if state.folder_options.is_empty() {
+        vec![ListItem::new(lang.pick("(ninguna que coincida: Enter usa lo escrito)", "(none match: Enter uses what is typed)")).fg(muted())]
+    } else {
+        let on = state.folder_picked;
+        let offset = on.map_or(0, |i| i.saturating_sub(rows.saturating_sub(1)));
+        state
+            .folder_options
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(rows)
+            .map(|(i, path)| {
+                let marked = on == Some(i);
+                let style = if marked { Style::new().fg(magenta()).bg(highlight()).bold() } else { Style::new().fg(fg()) };
+                ListItem::new(format!("{}{path}", if marked { "▌" } else { " " })).style(style)
             })
             .collect()
     };

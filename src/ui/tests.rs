@@ -369,6 +369,25 @@ fn the_prompt_to_add_songs_lists_the_playlists_and_marks_the_one_written() {
 }
 
 #[test]
+fn a_folder_prompt_lists_the_folders_that_fit_and_marks_the_one_the_arrows_are_on() {
+    let root = crate::config::temp_dir("pick-folder");
+    for dir in ["Videos", "Videoteca", "Musica"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let mut s = with_items(Items::Videos(Vec::new()));
+    s.prompt = Some(Prompt::AmuleIncoming);
+    s.query = format!("{}/vi", root.display());
+    s.update(Action::Input('d'));
+    let screen = render(&s);
+    assert!(screen.contains("Videos/") && screen.contains("Videoteca/") && !screen.contains("Musica/"), "{screen}");
+    s.update(Action::PromptStep(1));
+    s.update(Action::PromptStep(1));
+    assert!(render(&s).contains("▌") && render(&s).contains("Videoteca/"));
+    s.update(Action::CycleScope);
+    assert_eq!(s.query, format!("{}/Videoteca/", root.display()), "Tab goes into the folder on");
+}
+
+#[test]
 fn the_tab_bar_can_be_asked_for_with_the_menu_showing() {
     let mut s = with_tab();
     assert!(!s.tab_bar());

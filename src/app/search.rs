@@ -41,6 +41,9 @@ impl State {
     }
 
     pub(super) fn cycle_scope(&mut self) {
+        if self.folder_prompt() {
+            return self.complete_folder();
+        }
         if matches!(self.prompt, Some(Prompt::AddToList(_))) {
             return self.step_music_list(1);
         }
@@ -60,9 +63,11 @@ impl State {
         self.active = 0;
         self.prompt = Some(prompt);
         self.query = query;
+        self.refresh_folders();
     }
 
     pub(super) fn submit(&mut self, prompt: Prompt) -> Vec<Effect> {
+        self.take_picked_folder();
         let query = self.query.trim().to_owned();
         if query.is_empty()
             && !matches!(prompt, Prompt::DownloadDir | Prompt::MediaDirs(_) | Prompt::Topics | Prompt::Proxy | Prompt::Invidious | Prompt::Filter | Prompt::AmuleIncoming | Prompt::AmuleTemp)

@@ -90,6 +90,7 @@ impl State {
 
     /// While the filter box is open the list follows what I type.
     pub(super) fn narrow(&mut self) {
+        self.refresh_folders();
         if self.prompt == Some(Prompt::Filter) {
             let query = self.query.clone();
             self.apply_filter(&query);

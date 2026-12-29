@@ -48,6 +48,10 @@ pub struct AmuleConfig {
     pub start_daemon: bool,
     /// The daemon starts with the computer (a systemd user service; Linux). Set from the settings.
     pub boot: bool,
+    /// The ports of the daemon tubetui sets up (TCP and UDP). Open these in the router to be reachable
+    /// (a "high ID", much faster); 4662 and 4672 are aMule's usual ones. Read when the daemon starts.
+    pub tcp_port: u16,
+    pub udp_port: u16,
 }
 
 impl Default for AmuleConfig {
@@ -60,6 +64,8 @@ impl Default for AmuleConfig {
             temp_dir: String::new(),
             start_daemon: true,
             boot: false,
+            tcp_port: 14662,
+            udp_port: 14672,
         }
     }
 }

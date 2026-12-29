@@ -135,7 +135,9 @@ vuelve.
   mucho más rápido) y apretá `Enter` en la sección: tubetui lo configura con
   sus propias carpetas y puertos (lo terminado va a `~/.config/tubetui/Incoming`
   y las partes a `Temp`, al lado; no toca un aMule que ya uses), lo arranca y
-  se conecta solo. Solapas:
+  se conecta solo. Sus puertos son TCP 14662 y UDP 14672; abrilos en el router (o poné
+  `tcp_port` y `udp_port` en `[amule]`) o queda con ID bajo y baja lento: la solapa de
+  Ajustes dice cuál tenés. Solapas:
   - **Descargas**: la cola con progreso, velocidad y fuentes, que se refresca
     sola. `Enter` pausa o reanuda, y reproduce en el reproductor de tubetui un
     video o una canción ya terminados; `n` agrega un link `ed2k://`, `x`

@@ -176,7 +176,9 @@ stays on top inside a tab too, with the open one highlighted.
   much faster) and press `Enter` in the section: tubetui sets it up with its
   own folders and ports (finished files go to `~/.config/tubetui/Incoming`, parts to
   `Temp` beside it; it does not touch an aMule you may already use),
-  starts it, and it connects by itself. Tabs:
+  starts it, and it connects by itself. Its ports are TCP 14662 and UDP 14672; open them
+  in your router (or set `tcp_port` and `udp_port` in `[amule]`) or it gets a low ID and
+  downloads slowly: the Settings tab says which one you have. Tabs:
   - **Downloads**: the queue with progress, speed and sources, refreshed
     by itself. `Enter` pauses or resumes, and plays a finished video or song in
     tubetui's player; `n` adds an `ed2k://` link, `x` cancels (asks first).

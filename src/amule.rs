@@ -57,6 +57,14 @@ fn start_daemon(config: &AmuleConfig, forced: bool) -> bool {
     let Some(amuled) = crate::doctor::find("amuled") else { return false };
     let mut command = std::process::Command::new(amuled);
     if let Some(dir) = &managed {
+        // The ports of `config.toml` are the ones it listens on.
+        let path = dir.join("amule.conf");
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let set = with_ports(&text, config.tcp_port, config.udp_port);
+            if set != text {
+                let _ = std::fs::write(&path, set);
+            }
+        }
         command.arg("-c").arg(dir);
     }
     let started = command
@@ -180,7 +188,7 @@ pub fn managed_dir() -> Option<std::path::PathBuf> {
 }
 
 /// The ports of that daemon: not aMule's usual ones, so it can live beside an aMule the user runs.
-const MANAGED_PORTS: (u16, u16, u16) = (14662, 14672, 14712);
+const MANAGED_EC_PORT: u16 = 14712;
 
 fn managed_conf() -> Option<Conf> {
     let path = managed_dir()?.join("amule.conf");
@@ -216,8 +224,8 @@ pub enum Setup {
 
 /// The `amule.conf` of the daemon tubetui sets up: no window, the networks on, the remote control on
 /// with the md5 of a password nobody has to know.
-fn managed_conf_text(incoming: &str, temp: &str, password_hash: &str, download_lists: bool) -> String {
-    let (tcp, udp, ec) = MANAGED_PORTS;
+fn managed_conf_text(incoming: &str, temp: &str, password_hash: &str, download_lists: bool, ports: (u16, u16)) -> String {
+    let ((tcp, udp), ec) = (ports, MANAGED_EC_PORT);
     // aMule 2.3 stops when it downloads the lists itself; 3.x does it well.
     let urls = if download_lists {
         "KadNodesUrl=http://upd.emule-security.org/nodes.dat\nEd2kServersUrl=http://upd.emule-security.org/server.met\n"
@@ -227,6 +235,27 @@ fn managed_conf_text(incoming: &str, temp: &str, password_hash: &str, download_l
     format!(
         "[eMule]\nPort={tcp}\nUDPPort={udp}\nIncomingDir={incoming}\nTempDir={temp}\nConnectToED2K=1\nConnectToKad=1\nAutoConnect=1\nReconnect=1\nAddServersFromServer=1\nAddServersFromClient=1\n{urls}[ExternalConnect]\nAcceptExternalConnections=1\nECAddress=127.0.0.1\nECPort={ec}\nECPassword={password_hash}\n[WebServer]\nEnabled=0\n"
     )
+}
+
+/// The `amule.conf` text with its listening ports set, in the `[eMule]` section only (the web
+/// server has a `Port` of its own); the other lines stay.
+fn with_ports(text: &str, tcp: u16, udp: u16) -> String {
+    let mut in_emule = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if line.starts_with('[') {
+                in_emule = line.trim() == "[eMule]";
+            }
+            match line.split_once('=') {
+                Some(("Port", _)) if in_emule => format!("Port={tcp}"),
+                Some(("UDPPort", _)) if in_emule => format!("UDPPort={udp}"),
+                _ => line.to_owned(),
+            }
+        })
+        .collect();
+    out.push(String::new());
+    out.join("\n")
 }
 
 /// Where a new daemon keeps what it downloads: `Incoming` (finished) and `Temp` (unfinished) beside
@@ -259,7 +288,7 @@ pub fn setup_managed(lang: crate::i18n::Lang, config: &AmuleConfig) -> Result<Se
             }
         }
         let current_3 = amuled_version(&amuled).is_some_and(|v| !v.starts_with("2."));
-        let text = managed_conf_text(&incoming.display().to_string(), &temp.display().to_string(), &hex_md5(&random_password()), current_3);
+        let text = managed_conf_text(&incoming.display().to_string(), &temp.display().to_string(), &hex_md5(&random_password()), current_3, (config.tcp_port, config.udp_port));
         std::fs::write(dir.join("amule.conf"), text).map_err(io)?;
     }
     if connect_once(config).is_ok() || start_daemon(config, true) {
@@ -346,6 +375,12 @@ fn wanted_directories(config: &AmuleConfig, has: &Directories) -> Option<Directo
 /// Sends the folders of `config.toml` when `has` (what aMule has) differs.
 fn push_folders(client: &mut Client, config: &AmuleConfig, has: &Directories) -> Result<(), String> {
     if let Some(wanted) = wanted_directories(config, has) {
+        // A folder that is not there (a typo) makes aMule lose the finished files: it is made.
+        if is_local(&config.address) {
+            for dir in [&wanted.incoming, &wanted.temp] {
+                let _ = std::fs::create_dir_all(dir);
+            }
+        }
         client.set_directories(&wanted).map_err(|e| format!("aMule: could not set the folders: {e}"))?;
     }
     Ok(())
@@ -764,14 +799,29 @@ pub fn server_op(config: &AmuleConfig, lang: crate::i18n::Lang, op: ServerOp) ->
 }
 
 /// Starts downloading a file a search found.
-pub fn download_result(config: &AmuleConfig, hash: &[u8; 16]) -> Result<(), String> {
-    connect(config)?.download_result(hash).map_err(fail)
+/// Asking twice for the same file does nothing in aMule (it logs "already downloading" and says
+/// no more), so the queue is read first and the answer is said here.
+pub fn download_result(config: &AmuleConfig, hash: &[u8; 16]) -> Result<String, String> {
+    let mut client = connect(config)?;
+    if client.downloads().map_err(fail)?.iter().any(|d| d.hash.as_ref() == Some(hash)) {
+        return Ok("already in the queue".into());
+    }
+    client.download_result(hash).map_err(fail)?;
+    Ok(String::new())
 }
 
 #[cfg(test)]
 mod tests {
     /// A `server.met` as the network serves it: a header, a count, and per server an
     /// address, a port and tags (the name is one of them).
+    #[test]
+    fn the_ports_of_the_config_replace_the_emule_ones_and_not_the_web_servers() {
+        let text = "[eMule]\nPort=14662\nUDPPort=14672\nTempDir=/t\n[WebServer]\nPort=4711\n";
+        let set = with_ports(text, 4662, 4672);
+        assert_eq!(set, "[eMule]\nPort=4662\nUDPPort=4672\nTempDir=/t\n[WebServer]\nPort=4711\n");
+        assert_eq!(with_ports(&set, 4662, 4672), set, "again changes nothing");
+    }
+
     #[test]
     fn a_new_daemon_downloads_into_incoming_and_temp_beside_the_config() {
         let (incoming, temp) = default_folders(std::path::Path::new("/data/amule"));
@@ -865,12 +915,12 @@ mod tests {
 
     #[test]
     fn the_daemon_config_has_the_networks_and_the_remote_control_on() {
-        let text = managed_conf_text("/in", "/tmp", "abc", true);
+        let text = managed_conf_text("/in", "/tmp", "abc", true, (14662, 14672));
         let conf = parse_conf("/x".into(), &text);
         assert!(conf.accept && conf.port == 14712 && conf.password_hash == "abc", "{text}");
         assert!(text.contains("ConnectToED2K=1") && text.contains("ConnectToKad=1") && text.contains("IncomingDir=/in"), "{text}");
         assert!(text.contains("Ed2kServersUrl="), "3.x downloads its lists");
-        assert!(!managed_conf_text("/in", "/tmp", "abc", false).contains("Url="), "2.3 stops when it does: it gets the copied lists");
+        assert!(!managed_conf_text("/in", "/tmp", "abc", false, (14662, 14672)).contains("Url="), "2.3 stops when it does: it gets the copied lists");
         assert_eq!(hex_md5("test"), "098f6bcd4621d373cade4e832627b4f6");
         assert_ne!(random_password(), random_password());
     }

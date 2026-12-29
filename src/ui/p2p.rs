@@ -93,7 +93,18 @@ pub(super) fn amule_setting_rows(state: &State, overview: Option<&crate::amule::
         Some(o) => {
             let c = &o.status.connection;
             (
-                format!("ed2k: {}{} · Kad: {}", yes_no(c.ed2k_connected), c.server.as_ref().map_or(String::new(), |s| format!(" ({})", s.name)), yes_no(c.kad_connected)),
+                format!(
+                    "ed2k: {}{} · Kad: {}{}",
+                    yes_no(c.ed2k_connected),
+                    c.server.as_ref().map_or(String::new(), |s| format!(" ({})", s.name)),
+                    yes_no(c.kad_connected),
+                    // A low id (under 2^24) means nobody can connect to us: slow. Open the ports in the router.
+                    match (c.ed2k_connected, c.client_id) {
+                        (false, _) => String::new(),
+                        (true, id) if id < 16_777_216 => lang.pick(" · ID BAJO ⚠ (abrí los puertos en el router)", " · LOW ID ⚠ (open the ports in the router)").to_owned(),
+                        _ => lang.pick(" · ID alto ✓", " · high ID ✓").to_owned(),
+                    }
+                ),
                 format!(
                     "⬇ {}/s ({})  ⬆ {}/s ({})",
                     bytes_label(o.status.download_speed),

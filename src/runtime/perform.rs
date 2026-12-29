@@ -231,10 +231,19 @@ impl Runtime {
                 let config = self.state.config.amule.clone();
                 self.background(move || Action::AmuleSearched(tubetui::amule::search(&config, &text, kind)));
             }
-            Effect::AmuleGet(hash) => self.amule_change(
-                move |config| tubetui::amule::download_result(config, &hash),
-                ("descarga pedida: está en la solapa Descargas", "download asked for: it is in the Downloads tab"),
-            ),
+            Effect::AmuleGet(hash) => {
+                let (config, lang) = (self.state.config.amule.clone(), self.state.lang());
+                self.background(move || {
+                    Action::AmuleChanged(tubetui::amule::download_result(&config, &hash).map(|said| {
+                        if said.is_empty() {
+                            lang.pick("descarga pedida: está en la solapa Descargas", "download asked for: it is in the Downloads tab")
+                        } else {
+                            lang.pick("ese archivo ya está en la cola de descargas", "that file is already in the download queue")
+                        }
+                        .to_owned()
+                    }))
+                });
+            }
             Effect::AmuleOverview => {
                 let config = self.state.config.amule.clone();
                 let (tx, lang) = (self.tx.clone(), self.state.lang());

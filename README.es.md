@@ -170,7 +170,8 @@ vuelve.
   (Listarla requiere Linux o Windows; en macOS los archivos igual van a la papelera)
 - Ordená con el teclado: `espacio` marca, `m` mueve a una carpeta (un nombre
   nuevo la crea). Donde escribas la ruta de una carpeta o archivo, las que coinciden
-  salen debajo de la caja: `↑` `↓` eligen, `Tab` entra a una, `Enter` acepta.
+  salen debajo de la caja: `↑` `↓` eligen, `Tab` entra a una, `Enter` acepta. En cualquier
+  caja de texto `←` `→` `Home` `End` mueven el cursor y `Delete` y `Backspace` editan en cualquier punto.
   `Ctrl+y r` recarga la lista donde estés
 - **Descargas** con progreso, velocidad y tiempo restante; `x` cancela
 

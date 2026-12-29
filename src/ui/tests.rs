@@ -377,6 +377,7 @@ fn a_folder_prompt_lists_the_folders_that_fit_and_marks_the_one_the_arrows_are_o
     let mut s = with_items(Items::Videos(Vec::new()));
     s.prompt = Some(Prompt::AmuleIncoming);
     s.query = format!("{}/vi", root.display());
+    s.update(Action::CursorEnd);
     s.update(Action::Input('d'));
     let screen = render(&s);
     assert!(screen.contains("Videos/") && screen.contains("Videoteca/") && !screen.contains("Musica/"), "{screen}");

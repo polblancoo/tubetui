@@ -59,10 +59,43 @@ impl State {
         }
     }
 
+    /// The cursor of the box, inside the text.
+    pub fn cursor(&self) -> usize {
+        self.cursor.min(self.query.chars().count())
+    }
+
+    /// The byte of `query` where the `chars`-th character starts.
+    fn byte_at(&self, chars: usize) -> usize {
+        self.query.char_indices().nth(chars).map_or(self.query.len(), |(i, _)| i)
+    }
+
+    /// Text typed (or pasted) at the cursor, which goes after it.
+    pub(super) fn insert_typed(&mut self, text: &str) {
+        let at = self.cursor();
+        self.query.insert_str(self.byte_at(at), text);
+        self.cursor = at + text.chars().count();
+    }
+
+    /// Takes out the character before the cursor (`Backspace`) or under it (`Delete`).
+    pub(super) fn delete_typed(&mut self, before: bool) {
+        let at = self.cursor();
+        let target = if before { at.checked_sub(1) } else { Some(at) };
+        if let Some(n) = target.filter(|n| *n < self.query.chars().count()) {
+            self.query.remove(self.byte_at(n));
+            self.cursor = n;
+        }
+    }
+
+    /// The cursor goes to the end of the box (after the text was set by the app).
+    pub(super) fn cursor_to_end(&mut self) {
+        self.cursor = self.query.chars().count();
+    }
+
     pub(super) fn start_prompt(&mut self, prompt: Prompt, query: String) {
         self.active = 0;
         self.prompt = Some(prompt);
         self.query = query;
+        self.cursor_to_end();
         self.refresh_folders();
     }
 

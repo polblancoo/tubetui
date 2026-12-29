@@ -338,8 +338,11 @@ fn typing(code: KeyCode) -> Option<Action> {
         KeyCode::Tab => Some(Action::CycleScope),
         KeyCode::Up => Some(Action::PromptStep(-1)),
         KeyCode::Down => Some(Action::PromptStep(1)),
-        KeyCode::Left => Some(Action::SubTab(-1)),
-        KeyCode::Right => Some(Action::SubTab(1)),
+        KeyCode::Left => Some(Action::CursorMove(-1)),
+        KeyCode::Right => Some(Action::CursorMove(1)),
+        KeyCode::Home => Some(Action::CursorHome),
+        KeyCode::End => Some(Action::CursorEnd),
+        KeyCode::Delete => Some(Action::DeleteChar),
         _ => None,
     }
 }
@@ -640,6 +643,15 @@ mod tests {
         assert_eq!(map(key(KeyCode::Enter), TYPING), Some(Action::Enter));
         assert_eq!(map(key(KeyCode::Esc), TYPING), Some(Action::Back));
         assert_eq!(map(key(KeyCode::Tab), TYPING), Some(Action::CycleScope));
+    }
+
+    #[test]
+    fn typing_moves_the_cursor_and_deletes_under_it() {
+        assert_eq!(map(key(KeyCode::Left), TYPING), Some(Action::CursorMove(-1)));
+        assert_eq!(map(key(KeyCode::Right), TYPING), Some(Action::CursorMove(1)));
+        assert_eq!(map(key(KeyCode::Home), TYPING), Some(Action::CursorHome));
+        assert_eq!(map(key(KeyCode::End), TYPING), Some(Action::CursorEnd));
+        assert_eq!(map(key(KeyCode::Delete), TYPING), Some(Action::DeleteChar));
     }
 
     #[test]

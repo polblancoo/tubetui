@@ -82,6 +82,7 @@ impl State {
         let start = segment_start(&self.query);
         self.query.truncate(start);
         self.query.push_str(&path);
+        self.cursor_to_end();
         self.refresh_folders();
     }
 
@@ -92,6 +93,7 @@ impl State {
             if let Some(path) = self.folder_options.get(i).cloned() {
                 self.query.truncate(start);
                 self.query.push_str(path.trim_end_matches('/'));
+                self.cursor_to_end();
             }
         }
     }

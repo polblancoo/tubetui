@@ -230,3 +230,45 @@ fn a_general_search_opens_whatever_is_picked() {
     s.update(Action::Select(0));
     assert!(matches!(s.update(Action::Enter).first(), Some(Effect::Open(..))));
 }
+
+#[test]
+fn the_box_can_be_walked_and_edited_in_the_middle() {
+    let mut s = state();
+    s.prompt = Some(Prompt::Everything);
+    for c in "silent plnet".chars() {
+        s.update(Action::Input(c));
+    }
+    // Back over "net" and "l", then the missing "a".
+    for _ in 0..3 {
+        s.update(Action::CursorMove(-1));
+    }
+    s.update(Action::Input('a'));
+    assert_eq!(s.query, "silent planet");
+    assert_eq!(s.cursor(), 10, "the cursor stays after what was typed");
+    // Backspace takes the one before, Delete the one under.
+    s.update(Action::Backspace);
+    assert_eq!(s.query, "silent plnet");
+    s.update(Action::DeleteChar);
+    assert_eq!(s.query, "silent plet");
+    s.update(Action::CursorHome);
+    s.update(Action::DeleteChar);
+    s.update(Action::Backspace);
+    assert_eq!(s.query, "ilent plet", "nothing before the start");
+    s.update(Action::CursorEnd);
+    s.update(Action::Input('á'));
+    s.update(Action::CursorMove(-1));
+    s.update(Action::Backspace);
+    assert_eq!(s.query, "ilent pleá", "letters with accents are one character");
+    s.update(Action::CursorMove(5));
+    assert_eq!(s.cursor(), 10, "it cannot go past the end");
+}
+
+#[test]
+fn the_arrows_of_a_box_with_text_move_the_cursor_and_do_not_leave_the_box() {
+    let mut s = state();
+    s.prompt = Some(Prompt::Everything);
+    s.update(Action::Input('x'));
+    s.update(Action::CursorMove(-1));
+    assert_eq!((s.query.as_str(), s.cursor()), ("x", 0));
+    assert!(s.prompt.is_some());
+}

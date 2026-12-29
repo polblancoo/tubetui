@@ -133,7 +133,7 @@ pub(super) fn draw_inicio(frame: &mut Frame, state: &State, icons: &Icons, view:
                 )),
             };
             frame.render_widget(Paragraph::new(state.query.as_str()).block(panel(title, cyan())), input);
-            let x = input.x + 1 + state.query.chars().count() as u16;
+            let x = input.x + 1 + state.cursor() as u16;
             frame.set_cursor_position(Position::new(x.min(input.right().saturating_sub(2)), input.y + 1));
             if matches!(prompt, Prompt::AddToList(_)) && options.height > 2 {
                 draw_music_list_options(frame, state, options);

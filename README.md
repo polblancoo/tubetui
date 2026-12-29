@@ -210,7 +210,8 @@ stays on top inside a tab too, with the open one highlighted.
   the trash needs Linux or Windows; on macOS files still go to the trash)
 - Organize with the keyboard: `space` marks files, `m` moves them to a folder
   (a new name creates it). Wherever you type a folder or file path, the ones that fit
-  show under the box: `↑` `↓` pick, `Tab` goes into one, `Enter` accepts.
+  show under the box: `↑` `↓` pick, `Tab` goes into one, `Enter` accepts. In any text box
+  `←` `→` `Home` `End` move the cursor and `Delete` and `Backspace` edit anywhere in it.
   `Ctrl+y r` reloads the list you are in
 - **Downloads**: what you download with `d`, with live progress, speed and
   time left, and its size. `x` cancels one (its half-downloaded pieces are

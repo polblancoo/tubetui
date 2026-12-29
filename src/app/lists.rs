@@ -18,6 +18,7 @@ impl State {
             None => count - 1,
         };
         self.query = self.music_lists[next as usize].0.clone();
+        self.cursor_to_end();
     }
 
     pub(super) fn ask_add_to_list(&mut self) -> Vec<Effect> {

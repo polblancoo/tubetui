@@ -142,6 +142,8 @@ pub struct State {
     pub music_lists: Vec<(String, usize)>,
     /// The folders that fit what a folder prompt has typed, and the one the arrows are on.
     pub folder_options: Vec<String>,
+    /// Where the cursor is in the box being typed in, in characters (it is kept inside the text).
+    pub cursor: usize,
     pub folder_picked: Option<usize>,
     /// Where an aMule search goes, and what it looked for last.
     pub amule_kind: crate::amule::SearchKind,
@@ -188,6 +190,7 @@ impl State {
             music_info: None,
             music_lists: Vec::new(),
             folder_options: Vec::new(),
+            cursor: 0,
             folder_picked: None,
             amule_kind: crate::amule::SearchKind::Global,
             amule_query: String::new(),
@@ -574,18 +577,29 @@ impl State {
             Action::Relocated(outcome) => return self.relocated(outcome),
             Action::CycleScope => self.cycle_scope(),
             Action::Input(c) => {
-                self.query.push(c);
+                self.insert_typed(&c.to_string());
                 self.narrow();
             }
             Action::Paste(text) if self.prompt.is_some() => {
-                self.query.extend(text.chars().filter(|c| !c.is_control()));
+                self.insert_typed(&text.chars().filter(|c| !c.is_control()).collect::<String>());
                 self.narrow();
             }
             Action::Paste(_) => {}
             Action::Backspace => {
-                self.query.pop();
+                self.delete_typed(true);
                 self.narrow();
             }
+            Action::DeleteChar => {
+                self.delete_typed(false);
+                self.narrow();
+            }
+            // With the box empty the arrows still go round the sub-tabs.
+            Action::CursorMove(delta) if self.query.is_empty() => return self.switch_sub_tab(delta),
+            Action::CursorMove(delta) => {
+                self.cursor = self.cursor().saturating_add_signed(delta).min(self.query.chars().count());
+            }
+            Action::CursorHome => self.cursor = 0,
+            Action::CursorEnd => self.cursor = self.query.chars().count(),
             Action::Loaded(id, result) => return self.loaded(id, result, None),
             Action::Page(id, result) => return self.page(id, result),
             Action::YoutubeHistory(id, result) => self.youtube_history_page(id, result),

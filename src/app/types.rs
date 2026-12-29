@@ -787,6 +787,12 @@ pub enum Action {
     Input(char),
     Paste(String),
     Backspace,
+    /// `Delete` in a box: the character under the cursor.
+    DeleteChar,
+    /// `←` / `→` in a box: the cursor moves (with the box empty they switch the sub-tab).
+    CursorMove(isize),
+    CursorHome,
+    CursorEnd,
     /// A list requested with `Effect::Load` / `Effect::ScanBrowsers` arrived.
     Loaded(u64, Result<Items, String>),
     /// A page requested with `Effect::Search`: a new list, or more of one.

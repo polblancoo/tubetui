@@ -339,7 +339,7 @@ audio only. In **My playlists**, `x` takes a video out of the open list, after a
 the download (or forgets a finished one). In **My videos**
 and **My music**: `space` marks files, `x` / `Del` moves the marked ones (or
 the selected one) to the system trash, after asking. `o` sorts the files by
-folder, name or size (largest first). With music playing: `;` pause,
+folder, name, size (largest first) or download date (newest first). With music playing: `;` pause,
 `,` previous, `.` next, `S` stop, `+` `-` volume.
 While watching: `space` pause, `←→` seek, `↑↓` volume, `m` mute, `j`
 subtitles, `i` original / subtitles / dubbed, `o` language and subtitles menu, `M` more options, `T` voice translation, `v` quality
@@ -614,6 +614,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
+| 0.15 | A folder search under every box that asks for a path; the cursor moves and edits anywhere in a box; local files sort by download date; P2P searches no longer end empty; members-only videos are not listed |
 | 0.14 | P2P downloads (eD2k): tubetui sets up and starts an aMule daemon, no window, with tabs for downloads, search, servers and settings, and plays what finishes; a trash with everything the system has; the song's tab opens My music |
 | 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse, a music player with covers, spectrum and playlists, the trash bin |
 | 0.12 | history search, channel pictures, resizable columns |

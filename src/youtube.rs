@@ -1775,6 +1775,8 @@ struct VideoEntry {
     view_count: Option<u64>,
     /// `https://www.youtube.com/shorts/…` for Shorts.
     url: Option<String>,
+    /// `subscriber_only` for a members-only video.
+    availability: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1797,6 +1799,9 @@ pub fn parse_videos(json: &str) -> Result<Vec<Video>, serde_json::Error> {
 }
 
 fn video_from_entry(e: VideoEntry) -> Option<Video> {
+    if e.availability.as_deref() == Some("subscriber_only") {
+        return None;
+    }
     Some(Video {
         title: e.title?,
         channel: e.channel.or(e.uploader).unwrap_or_default(),
@@ -2406,6 +2411,25 @@ mod tests {
         let renderer = |badge: &str| json!({ "videoId": "c", "title": { "simpleText": "t" }, "badges": [{ "metadataBadgeRenderer": { "style": badge } }] });
         assert!(video_renderer(&renderer("BADGE_STYLE_TYPE_MEMBERS_ONLY"), 0).is_none());
         assert!(video_renderer(&renderer("BADGE_STYLE_TYPE_SIMPLE"), 0).is_some());
+    }
+
+    #[test]
+    fn yt_dlp_entries_of_members_only_videos_are_left_out() {
+        let json = r#"{"entries":[
+            {"id":"a","title":"open"},
+            {"id":"b","title":"for members","availability":"subscriber_only"},
+            {"id":"c","title":"public","availability":"public"}]}"#;
+        let ids: Vec<String> = parse_videos(json).unwrap().into_iter().map(|v| v.id).collect();
+        assert_eq!(ids, ["a", "c"]);
+    }
+
+    #[test]
+    #[ignore = "needs network"]
+    fn a_channel_page_through_yt_dlp_lists_no_members_only_videos() {
+        let source = Source::ChannelTab { tab: ChannelTab::Videos, url: "https://www.youtube.com/channel/UCXrqdGL4wIIfBVrrjQuu6jw".into() };
+        let Items::Videos(videos) = fetch(&source, 40, None).unwrap() else { panic!("videos") };
+        assert!(!videos.is_empty());
+        assert!(videos.iter().all(|v| !v.title.ends_with("- Members") && !v.title.contains("Boss Members")), "{:?}", videos.iter().map(|v| &v.title).collect::<Vec<_>>());
     }
 
     #[test]

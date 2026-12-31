@@ -291,6 +291,7 @@ están en la [página de releases](https://github.com/polblancoo/tubetui/release
 
 | Versión | Qué trajo |
 |---|---|
+| 0.15 | Buscador de carpetas bajo cada caja que pide una ruta; el cursor se mueve y se edita en cualquier lugar de la caja; los archivos locales se ordenan por fecha de descarga; las búsquedas P2P ya no terminan vacías; los videos solo para miembros no se listan |
 | 0.14 | Descargas P2P (eD2k): tubetui configura y arranca un daemon de aMule, sin su ventana, con solapas de descargas, búsqueda, servidores y ajustes, y reproduce lo terminado; la papelera con todo lo del sistema; la pestaña de la canción abre Mi música |
 | 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse, reproductor de música con portadas, espectro y listas, papelera |
 | 0.12 | buscar en el historial, fotos de canales, columnas ajustables |

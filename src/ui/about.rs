@@ -271,6 +271,11 @@ pub(super) fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: 
 /// them equal. A new `0.N` goes on top; a patch release adds to its line.
 pub const RELEASES: &[(&str, &str, &str)] = &[
     (
+        "0.15",
+        "Buscador de carpetas bajo cada caja que pide una ruta; el cursor se mueve y se edita en cualquier lugar de la caja; los archivos locales se ordenan por fecha de descarga; las búsquedas P2P ya no terminan vacías; los videos solo para miembros no se listan",
+        "A folder search under every box that asks for a path; the cursor moves and edits anywhere in a box; local files sort by download date; P2P searches no longer end empty; members-only videos are not listed",
+    ),
+    (
         "0.14",
         "Descargas P2P (eD2k): tubetui configura y arranca un daemon de aMule, sin su ventana, con solapas de descargas, búsqueda, servidores y ajustes, y reproduce lo terminado; la papelera con todo lo del sistema; la pestaña de la canción abre Mi música",
         "P2P downloads (eD2k): tubetui sets up and starts an aMule daemon, no window, with tabs for downloads, search, servers and settings, and plays what finishes; a trash with everything the system has; the song's tab opens My music",

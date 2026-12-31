@@ -270,10 +270,12 @@ pub enum Setting {
     PreferCodec,
     SearchStart,
     Results,
+    /// The language of the video titles YouTube answers in.
+    TitlesLang,
 }
 
 impl Setting {
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::Browser,
         Self::ImportCookies,
         Self::Refresh,
@@ -327,6 +329,7 @@ impl Setting {
         Self::WholeTrash,
         Self::AmuleDaemon,
         Self::AmuleBoot,
+        Self::TitlesLang,
     ];
 
     pub fn label(self, lang: Lang) -> &'static str {
@@ -383,6 +386,7 @@ impl Setting {
             Self::FavoritesFirst => ("Primero mis canales más vistos", "My most watched channels first"),
             Self::PreferCodec => ("Códec preferido", "Preferred codec"),
             Self::Results => ("Resultados por lista", "Results per list"),
+            Self::TitlesLang => ("Idioma de los títulos de YouTube", "Language of YouTube titles"),
             Self::SearchStart => ("Qué busca la tecla /", "What the / key searches"),
             Self::KeepHistory => ("Guardar mi historial en este equipo", "Keep my history on this computer"),
             Self::CheckUpdates => ("Buscar versiones nuevas (una vez por día)", "Look for new versions (once a day)"),
@@ -431,7 +435,7 @@ impl SettingsGroup {
                 SponsorBlock, Voice, PreferCodec,
             ],
             Self::Lists => &[HideWatched, HideShorts, HideRelated, HideComments, FavoritesFirst, NotifyNew, DiscoverTopics, Invidious, SearchStart, Results],
-            Self::Look => &[AppLang, Theme, Icons, Border, TabsBar, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
+            Self::Look => &[AppLang, TitlesLang, Theme, Icons, Border, TabsBar, Thumbnails, Mouse, Keys, Splash, FxStartup, FxPages, FxDialogs],
             Self::Files => &[VideoDirs, MusicDirs, DownloadDir, WholeTrash, AmuleDaemon, AmuleBoot, Proxy],
             Self::App => &[CheckUpdates, UpdateNow, AutoUpdate, Rollback, SystemCheck, EditFile],
         }

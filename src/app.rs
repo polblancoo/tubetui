@@ -257,6 +257,11 @@ impl State {
         self.config.ui.lang.unwrap_or_default()
     }
 
+    /// The language YouTube is asked to answer in.
+    pub fn titles_lang(&self) -> Lang {
+        self.config.ui.titles.resolve(self.lang())
+    }
+
     /// `es` or `en`, in the interface language.
     fn tr(&self, es: &'static str, en: &'static str) -> &'static str {
         self.lang().pick(es, en)

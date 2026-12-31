@@ -2,6 +2,19 @@ use super::*;
 use crate::config::IconSet;
 
 #[test]
+fn the_title_language_follows_the_app_until_one_is_picked() {
+    let mut s = state();
+    assert_eq!(s.titles_lang(), Lang::Es);
+    s.config.ui.lang = Some(Lang::En);
+    assert_eq!(s.titles_lang(), Lang::En, "as the app");
+    assert_eq!(change(&mut s, Setting::TitlesLang), vec![saved("ui", "titles", text("es"))]);
+    assert_eq!(s.titles_lang(), Lang::Es, "Spanish titles in an English app");
+    assert_eq!(change(&mut s, Setting::TitlesLang), vec![saved("ui", "titles", text("en"))]);
+    assert_eq!(change(&mut s, Setting::TitlesLang), vec![saved("ui", "titles", text("app"))]);
+    assert_eq!(s.titles_lang(), Lang::En);
+}
+
+#[test]
 fn ui_language_toggles_and_is_saved() {
     let mut s = state();
     assert_eq!(s.lang(), Lang::Es, "Spanish until the runtime picks the system's");

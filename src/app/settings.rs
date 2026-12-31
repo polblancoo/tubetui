@@ -83,6 +83,10 @@ impl State {
                 self.tr(es, en).into()
             }
             Setting::AppLang => lang.name().into(),
+            Setting::TitlesLang => match self.config.ui.titles {
+                crate::config::Titles::App => format!("{} ({})", lang.pick("como la app", "as the app"), self.titles_lang().name()),
+                other => other.resolve(lang).name().into(),
+            },
             Setting::Icons => self.config.ui.icons.as_str().into(),
             Setting::Theme => self.config.ui.theme.name().into(),
             Setting::Border => match self.config.ui.border {
@@ -328,6 +332,13 @@ impl State {
                 save("player", "sync_youtube_history", SettingValue::Bool(enabled))
             }
             Setting::AppLang => self.toggle_ui_lang(),
+            Setting::TitlesLang => {
+                self.config.ui.titles = self.config.ui.titles.next();
+                self.status = self
+                    .tr("Los títulos cambian al recargar la lista (Ctrl+y r)", "Titles change when the list reloads (Ctrl+y r)")
+                    .into();
+                save("ui", "titles", SettingValue::Text(self.config.ui.titles.as_str().into()))
+            }
             Setting::Icons => {
                 self.config.ui.icons = self.config.ui.icons.next();
                 save("ui", "icons", SettingValue::Text(self.config.ui.icons.as_str().into()))

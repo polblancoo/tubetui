@@ -768,7 +768,7 @@ impl Runtime {
                 let _ = store::save_tabs(&self.paths.tabs, &tabs);
                 self.kept_tabs = tabs;
             }
-            youtube::speak(self.state.lang());
+            youtube::speak(self.state.titles_lang());
             pending.extend(self.segments_to_skip());
             pending.extend(self.voices_to_translate());
             self.poll_subs();

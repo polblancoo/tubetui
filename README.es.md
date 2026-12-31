@@ -91,6 +91,7 @@ vuelve.
   nuevos se anuncian en la barra de estado, se cuentan en el menú y, con
   `notify-send`, salen como notificación de escritorio
 - **Shorts ocultos** en todas las listas (un ajuste los vuelve a mostrar)
+- **Títulos en tu idioma**: YouTube muestra el título de un video en el idioma que se le pide, así que uno con título en el tuyo ya no sale en inglés. *Ajustes → Aspecto → Idioma de los títulos de YouTube* elige español o inglés (el de la app por defecto; el historial siempre va en inglés)
 - **Tus canales favoritos primero**: los que más mirás se marcan con ⭐
 - **Búsqueda** en todo YouTube, solo en tus canales o dentro de un canal (`Tab`
   cambia el alcance); también de canales y de listas
@@ -291,6 +292,7 @@ están en la [página de releases](https://github.com/polblancoo/tubetui/release
 
 | Versión | Qué trajo |
 |---|---|
+| 0.16 | El idioma de los títulos de YouTube se elige en Ajustes (por defecto el de la app): un video con título en tu idioma lo muestra, no el inglés; las fechas y los conteos se leen en español |
 | 0.15 | Buscador de carpetas bajo cada caja que pide una ruta; el cursor se mueve y se edita en cualquier lugar de la caja; los archivos locales se ordenan por fecha de descarga; las búsquedas P2P ya no terminan vacías; los videos solo para miembros no se listan |
 | 0.14 | Descargas P2P (eD2k): tubetui configura y arranca un daemon de aMule, sin su ventana, con solapas de descargas, búsqueda, servidores y ajustes, y reproduce lo terminado; la papelera con todo lo del sistema; la pestaña de la canción abre Mi música |
 | 0.13 | cola, orden, capítulos, clips, grupos, resumen con IA, menú de calidad al descargar, parámetros de mpv, motivo de fallo y reintento, paneles que se arrastran con el mouse, reproductor de música con portadas, espectro y listas, papelera |

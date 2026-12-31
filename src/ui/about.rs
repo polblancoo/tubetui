@@ -271,6 +271,11 @@ pub(super) fn draw_about(frame: &mut Frame, state: &State, icons: &Icons, area: 
 /// them equal. A new `0.N` goes on top; a patch release adds to its line.
 pub const RELEASES: &[(&str, &str, &str)] = &[
     (
+        "0.16",
+        "El idioma de los títulos de YouTube se elige en Ajustes (por defecto el de la app): un video con título en tu idioma lo muestra, no el inglés; las fechas y los conteos se leen en español",
+        "The language of YouTube titles is chosen in Settings (the app's by default): a video with a title in your language shows it, not the English one; dates and counts are read in Spanish too",
+    ),
+    (
         "0.15",
         "Buscador de carpetas bajo cada caja que pide una ruta; el cursor se mueve y se edita en cualquier lugar de la caja; los archivos locales se ordenan por fecha de descarga; las búsquedas P2P ya no terminan vacías; los videos solo para miembros no se listan",
         "A folder search under every box that asks for a path; the cursor moves and edits anywhere in a box; local files sort by download date; P2P searches no longer end empty; members-only videos are not listed",

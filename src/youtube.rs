@@ -1171,8 +1171,7 @@ impl Rating {
 /// The watch page of `id`: details and related videos (about a second).
 /// With a login it also says how I rated the video.
 pub fn watch(id: &str, cookies: Option<&Path>) -> Result<Watch, YoutubeError> {
-    // English, like anonymous calls, so the dates and counts can be read.
-    let signed = cookies.and_then(|c| InnerTube::new(c).ok()).map(|client| InnerTube { hl: "en", ..client });
+    let signed = cookies.and_then(|c| InnerTube::new(c).ok());
     let logged_in = signed.is_some();
     let reply = signed.unwrap_or_else(InnerTube::anonymous).call("next", json!({ "videoId": id }))?;
     let mut watch = parse_watch(&reply, unix_now());
@@ -1426,7 +1425,8 @@ fn parse_views(text: &str) -> Option<u64> {
     } else if rest.starts_with('b') {
         1e9
     } else {
-        return first_number(&number);
+        // `5,771` and `81.605.110` both write thousands with a separator.
+        return number.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok();
     };
     let value: f64 = number.replace(',', ".").parse().ok()?;
     Some((value * scale).round() as u64)
@@ -1469,6 +1469,9 @@ fn parse_clock(text: &str) -> Option<u32> {
 /// `"3 weeks ago"`, `"Streamed 1 year ago"`, and the short form of suggested
 /// videos, `"3h ago"`, `"2mo ago"` → an approximate Unix time.
 fn parse_age(text: &str, now: i64) -> Option<i64> {
+    if let Some((_, after)) = text.split_once("hace ") {
+        return parse_age_es(after, now);
+    }
     let text = text.trim_start_matches("Streamed ");
     let digits = text.find(|c: char| !c.is_ascii_digit()).filter(|end| *end > 0)?;
     let n: i64 = text[..digits].parse().ok()?;
@@ -1489,15 +1492,37 @@ fn parse_age(text: &str, now: i64) -> Option<i64> {
     Some(now - n * unit)
 }
 
+/// `"3 semanas"`, `"1 año"`, `"5 h"` (what follows "hace ") → an approximate Unix time.
+fn parse_age_es(text: &str, now: i64) -> Option<i64> {
+    let digits = text.find(|c: char| !c.is_ascii_digit()).filter(|end| *end > 0)?;
+    let n: i64 = text[..digits].parse().ok()?;
+    let unit = match text[digits..].split_whitespace().next()?.to_lowercase().as_str() {
+        "segundo" | "segundos" | "s" => 1,
+        "minuto" | "minutos" | "min" => 60,
+        "hora" | "horas" | "h" => 3_600,
+        "día" | "días" | "dia" | "dias" | "d" => 86_400,
+        "semana" | "semanas" | "sem" => 7 * 86_400,
+        "mes" | "meses" => 30 * 86_400,
+        "año" | "años" | "ano" | "anos" | "a" => 365 * 86_400,
+        _ => return None,
+    };
+    Some(now - n * unit)
+}
+
 fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Whether signed-in requests ask for Spanish (see [`speak`]).
+/// The `hl` YouTube is asked for: Spanish or English (see [`speak`]).
+fn spoken() -> &'static str {
+    if SPANISH.load(std::sync::atomic::Ordering::Relaxed) { "es" } else { "en" }
+}
+
+/// Whether requests ask for Spanish (see [`speak`]).
 static SPANISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The language YouTube answers signed-in requests in: the app's, so the
-/// lists it names itself read like the rest of the screen.
+/// The language YouTube answers in: the one chosen for titles, so a video
+/// with a title in that language shows it and not the English one.
 pub fn speak(lang: crate::i18n::Lang) {
     SPANISH.store(lang == crate::i18n::Lang::Es, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1507,8 +1532,8 @@ struct InnerTube {
     agent: ureq::Agent,
     cookie_header: String,
     jar: std::collections::HashMap<String, String>,
-    /// Interface language of the answers; anonymous calls use English so
-    /// relative dates ("3 weeks ago") can be read.
+    /// Interface language of the answers: the one chosen for titles (see
+    /// [`speak`]); the history is always asked in English to read its days.
     hl: &'static str,
 }
 
@@ -1518,13 +1543,13 @@ impl InnerTube {
         let jar = session::parse_cookies(&text);
         session::authorization(&jar, 0).ok_or(YoutubeError::NoSession)?;
         let cookie_header = jar.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
-        let hl = if SPANISH.load(std::sync::atomic::Ordering::Relaxed) { "es" } else { "en" };
+        let hl = spoken();
         Ok(Self { agent: agent(), cookie_header, jar, hl })
     }
 
     /// Without login, for public data like searches.
     fn anonymous() -> Self {
-        Self { agent: agent(), cookie_header: String::new(), jar: Default::default(), hl: "en" }
+        Self { agent: agent(), cookie_header: String::new(), jar: Default::default(), hl: spoken() }
     }
 
     fn call(&self, endpoint: &str, mut body: Value) -> Result<Value, YoutubeError> {
@@ -2291,6 +2316,11 @@ mod tests {
         assert_eq!(parse_age("3h ago", 100_000), Some(100_000 - 3 * 3_600));
         assert_eq!(parse_age("2mo ago", 100_000_000), Some(100_000_000 - 60 * 86_400));
         assert_eq!(parse_age("8.2K", 100), None, "view counts are not ages");
+        assert_eq!(parse_age("hace 3 semanas", 1_000_000_000), Some(1_000_000_000 - 21 * 86_400));
+        assert_eq!(parse_age("Transmitido hace 1 año", 1_000_000_000), Some(1_000_000_000 - 365 * 86_400));
+        assert_eq!(parse_age("hace 5 h", 100_000), Some(100_000 - 5 * 3_600));
+        assert_eq!(parse_age("hace 2 meses", 100_000_000), Some(100_000_000 - 60 * 86_400));
+        assert_eq!(parse_age("hace un rato", 0), None);
     }
 
     #[test]
@@ -2421,6 +2451,18 @@ mod tests {
             {"id":"c","title":"public","availability":"public"}]}"#;
         let ids: Vec<String> = parse_videos(json).unwrap().into_iter().map(|v| v.id).collect();
         assert_eq!(ids, ["a", "c"]);
+    }
+
+    #[test]
+    #[ignore = "needs network"]
+    fn spanish_titles_come_with_their_dates_and_views() {
+        speak(crate::i18n::Lang::Es);
+        let page = search("mr beast", None).unwrap();
+        speak(crate::i18n::Lang::En);
+        let dated = page.videos.iter().filter(|v| v.published.is_some()).count();
+        let viewed = page.videos.iter().filter(|v| v.views.is_some()).count();
+        eprintln!("{:?}", page.videos.iter().take(4).map(|v| (&v.title, v.published, v.views)).collect::<Vec<_>>());
+        assert!(page.videos.len() > 10 && dated * 2 > page.videos.len() && viewed * 2 > page.videos.len(), "{dated}/{viewed}/{}", page.videos.len());
     }
 
     #[test]
@@ -2582,6 +2624,8 @@ mod tests {
             ("1,234 views", Some(1234)),
             ("1 view", Some(1)),
             ("No views", Some(0)),
+            ("81.605.110 visualizaciones", Some(81_605_110)),
+            ("81\u{a0}M de visualizaciones", Some(81_000_000)),
             ("1.2M views", Some(1_200_000)),
             ("52K views", Some(52_000)),
             ("1,2 M de vistas", Some(1_200_000)),

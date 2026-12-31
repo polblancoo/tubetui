@@ -101,6 +101,7 @@ stays on top inside a tab too, with the open one highlighted.
   (*Subscriptions (3 new)*), marked NEW in the list and, with
   `notify-send`, as a desktop notification
 - **Shorts hidden** from every list (a setting turns them back on)
+- **Titles in your language**: YouTube shows a video's title in the language it is asked for, so one with a title in yours no longer shows the English one. *Settings → Look → Language of YouTube titles* picks Spanish or English (the app's by default; history is always in English)
 - **Your favorite channels first**: the channels you watch most (3 videos or
   more in the last 30 days, up to 10) are marked ⭐. Their videos from the last
   week go first in *Subscriptions* (after live ones), they top *My channels*
@@ -614,6 +615,7 @@ The same list is on the **About** page (the details of each feature are in the s
 
 | Version | What it brought |
 |---|---|
+| 0.16 | The language of YouTube titles is chosen in Settings (the app's by default): a video with a title in your language shows it, not the English one; dates and counts are read in Spanish too |
 | 0.15 | A folder search under every box that asks for a path; the cursor moves and edits anywhere in a box; local files sort by download date; P2P searches no longer end empty; members-only videos are not listed |
 | 0.14 | P2P downloads (eD2k): tubetui sets up and starts an aMule daemon, no window, with tabs for downloads, search, servers and settings, and plays what finishes; a trash with everything the system has; the song's tab opens My music |
 | 0.13 | queue, sort, chapters, clips, groups, AI summary, download quality menu, mpv parameters, failure reasons and retry, panels you drag with the mouse, a music player with covers, spectrum and playlists, the trash bin |

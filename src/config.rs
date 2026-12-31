@@ -246,9 +246,46 @@ impl Language {
     }
 }
 
+/// The language YouTube writes titles, dates and counts in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Titles {
+    /// The app's language.
+    #[default]
+    App,
+    Es,
+    En,
+}
+
+impl Titles {
+    pub fn next(self) -> Self {
+        crate::domain::cycle(&[Self::App, Self::Es, Self::En], self)
+    }
+
+    /// Value as written in `config.toml`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Es => "es",
+            Self::En => "en",
+        }
+    }
+
+    /// The language to ask YouTube for, given the app's.
+    pub fn resolve(self, app: Lang) -> Lang {
+        match self {
+            Self::App => app,
+            Self::Es => Lang::Es,
+            Self::En => Lang::En,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
+    /// The language of the video titles YouTube answers in.
+    pub titles: Titles,
     pub sidebar: bool,
     /// Columns of the menu (`{` and `}` change it).
     pub sidebar_width: u16,
@@ -555,6 +592,7 @@ impl Default for UiConfig {
             theme: Theme::default(),
             border: Border::default(),
             lang: None,
+            titles: Titles::App,
             sidebar_width: 26,
             preview_width: 46,
             thumbnails: true,

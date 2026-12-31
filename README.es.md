@@ -91,7 +91,7 @@ vuelve.
   nuevos se anuncian en la barra de estado, se cuentan en el menú y, con
   `notify-send`, salen como notificación de escritorio
 - **Shorts ocultos** en todas las listas (un ajuste los vuelve a mostrar)
-- **Títulos en tu idioma**: YouTube muestra el título de un video en el idioma que se le pide, así que uno con título en el tuyo ya no sale en inglés. *Ajustes → Aspecto → Idioma de los títulos de YouTube* elige español o inglés (el de la app por defecto; el historial siempre va en inglés)
+- **Títulos en tu idioma**: YouTube muestra el título de un video en el idioma que se le pide, así que uno con título en el tuyo ya no sale en inglés. *Ajustes → Apariencia y teclado → Idioma de los títulos de YouTube* elige español o inglés (el de la app por defecto; el historial siempre va en inglés)
 - **Tus canales favoritos primero**: los que más mirás se marcan con ⭐
 - **Búsqueda** en todo YouTube, solo en tus canales o dentro de un canal (`Tab`
   cambia el alcance); también de canales y de listas

@@ -101,7 +101,7 @@ stays on top inside a tab too, with the open one highlighted.
   (*Subscriptions (3 new)*), marked NEW in the list and, with
   `notify-send`, as a desktop notification
 - **Shorts hidden** from every list (a setting turns them back on)
-- **Titles in your language**: YouTube shows a video's title in the language it is asked for, so one with a title in yours no longer shows the English one. *Settings → Look → Language of YouTube titles* picks Spanish or English (the app's by default; history is always in English)
+- **Titles in your language**: YouTube shows a video's title in the language it is asked for, so one with a title in yours no longer shows the English one. *Settings → Look and keyboard → Language of YouTube titles* picks Spanish or English (the app's by default; history is always in English)
 - **Your favorite channels first**: the channels you watch most (3 videos or
   more in the last 30 days, up to 10) are marked ⭐. Their videos from the last
   week go first in *Subscriptions* (after live ones), they top *My channels*
